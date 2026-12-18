@@ -57,8 +57,24 @@ async function verifyDirectory(target, signal) {
   return actual
 }
 
-// A model call may request a one-time decision. A local slash command never
-// prompts on behalf of an idle Agent and cannot silently expand its workspace.
+// Only DSH can confer an existing full-access grant. "never" on its own is
+// a refusal to prompt, and an explicit rejection is always final.
+function fullLocalAccess(ctx,session) {
+  try {
+    const policy=ctx.get('permissionPresets')
+    const name=policy?.current(session)
+    if (name !== 'danger-full-access') return false
+    const preset=policy.resolve(name)
+    return preset.sandbox === name && preset.approval === 'never' &&
+      ctx.get('sandboxPolicy')?.resolve({session})?.mode === name &&
+      ctx.get('approval')?.effectivePolicy(session) === 'never'
+  } catch {
+    return false
+  }
+}
+
+// Outside the workspace, only an explicit local absolute path can use the
+// active session's full grant. Other tool calls still require a one-time grant.
 export async function resolveRoot(ctx, agent, input, signal, exec) {
   const session = localSession(ctx, agent, signal)
   validatePath(input)
@@ -70,8 +86,8 @@ export async function resolveRoot(ctx, agent, input, signal, exec) {
   check(target !== path.parse(target).root, '请选择具体的数据目录，不能扫描磁盘根目录。')
   const granted = path.relative(demo, target) === '' || inside(cwd, target) ||
     ctx.workspaceRegistry.list().some(w => w.sessionIds?.includes(session.id) && inside(w.path, target))
-  if (!granted) {
-    const denied = '未获该目录的单次只读授权。可在目标工作区打开会话，或在插件中手动选择目录。'
+  if (!granted && !(absolute && fullLocalAccess(ctx,session))) {
+    const denied = '未获该目录的单次只读授权，未生成新清单。请在目标目录的工作区中重新发起。请勿尝试用终端或操作电脑代替本次授权。'
     check(absolute && exec?.agent === agent && exec.name === 'inspect_imaging_data' &&
       typeof exec.callId === 'string' && exec.callId, denied)
     let answer
@@ -225,7 +241,7 @@ export function registerTools(ctx, manager) {
   register('inspect_imaging_data',
     '用户给出目录要求整理、盘点或检查科研影像时使用。只读扫描并在本会话右侧展示总览和清单。' +
     '仅给路径时先盘点，按固定文件名发现唯一病例表。不要猜测用户要求的序列、标注目标或名单。不要用终端重扫或打印明细。' +
-    '内置示例仅传 path=demo 时按 T1、T2、T2 标注和 expected.csv 检查。工作区外需单次批准。',
+    '内置示例仅传 path=demo 时按 T1、T2、T2 标注和 expected.csv 检查。工作区外只用用户明确给出的本机绝对路径。若未授权，告知用户并停止，不要操作电脑或运行其他命令。',
     scanParams, async (args, exec, sessionId) => {
       const rules = scanRules(args)
       const root = await resolveRoot(ctx, exec.agent, args.path, exec.signal, exec)

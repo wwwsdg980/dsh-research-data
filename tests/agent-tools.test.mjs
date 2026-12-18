@@ -126,6 +126,42 @@ test('workspace membership and single-use approval have distinct boundaries', as
   assert.equal(await resolveRoot(ctx, exec.agent, p2, exec.signal), p2)
 })
 
+test('only the active local full-access preset authorizes external reads without a prompt',async()=>{
+  const {ctx,exec,inspect,approval,approvals,scans}=setup(path.join(demo,'P001'))
+  const outside=path.join(demo,'P002')
+  const full='danger-full-access'
+  let profile=full, mode=full, policy='never'
+  const services={
+    permissionPresets:{
+      current:s=>s===exec.agent.session?profile:undefined,
+      resolve:name=>({sandbox:name,approval:'never'})
+    },
+    sandboxPolicy:{resolve:({session})=>({mode:session===exec.agent.session?mode:'read-only'})},
+    approval
+  }
+  approval.effectivePolicy=s=>s===exec.agent.session?policy:'ask'
+  ctx.get=key=>services[key]
+  await inspect({path:outside})
+  assert.equal(scans[0].root,outside)
+  assert.equal(await resolveRoot(ctx,exec.agent,outside,exec.signal),outside)
+  assert.equal(approvals.length,0)
+  for(const args of [{path:path.parse(outside).root},{path:'../P002'},{path:outside,full:true}])
+    await assert.rejects(inspect(args))
+  for(const preset of ['workspace-write','read-only','auto','custom',undefined]){
+    profile=preset
+    await assert.rejects(inspect({path:outside}),/授权/)
+    await assert.rejects(resolveRoot(ctx,exec.agent,outside,exec.signal),/授权/)
+  }
+  profile=full
+  mode='workspace-write'
+  await assert.rejects(inspect({path:outside}),/授权/)
+  mode=full
+  policy='ask'
+  await assert.rejects(inspect({path:outside}),/授权/)
+  assert.equal(approvals.length,7)
+  assert.equal(scans.length,1)
+})
+
 test('rejects ancestor symlinks, sibling path prefixes, missing folders and ordinary files', async t => {
   const tmp = await mkdtemp(path.join(await realpath(tmpdir()), 'research-data-test-'))
   t.after(() => rm(tmp, {recursive:true, force:true}))

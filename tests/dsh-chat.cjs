@@ -19,7 +19,8 @@ const exe=path.join(folder,'DeepSeek Harness.exe')
 const launcher=['--expose-internals',path.join(folder,'resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js'),'web']
 const run=fs.mkdtempSync(path.join(process.env.DSH_CHAT_TEST_DIR || os.tmpdir(),'dsh-imaging-'))
 const home=path.join(run,'home'), profile=path.join(home,'profiles/web')
-const workspace=path.join(run,'synthetic'),target=path.join(workspace,'示例 影像')
+const external=process.argv.includes('--full-access-fixture')
+const workspace=path.join(run,'synthetic'),target=path.join(external?run:workspace,'示例（2) 影像 √')
 const noPane=process.argv.includes('--host-only')
 const demo=process.argv.includes('--demo')
 const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>
@@ -29,12 +30,14 @@ Object.assign(env,{ELECTRON_RUN_AS_NODE:'1',DSH_HOME:home,HOME:home,USERPROFILE:
   NO_UPDATE_NOTIFIER:'1',npm_config_update_notifier:'false',npm_config_offline:'true',
   HTTP_PROXY:'http://127.0.0.1:1',HTTPS_PROXY:'http://127.0.0.1:1',NO_PROXY:'127.0.0.1,localhost'})
 const clean=v=>String(v).replace(/([?&]token=)[^&\s"']+/g,'$1[redacted]').slice(0,800)
+if(external)env.DSH_PERMISSION_MODE='danger-full-access' // confined to this disposable fixture
 const hashFiles=()=>Object.fromEntries(fs.readdirSync(target,{recursive:true}).sort().map(entry=>{
   const file=path.join(target,entry),stat=fs.lstatSync(file)
   return [entry,stat.isFile()?[stat.mtimeMs,createHash('sha256').update(fs.readFileSync(file)).digest('hex')]:stat.isDirectory()?'dir':'other']
 }))
 function prepare(port){
   fs.mkdirSync(home,{recursive:true})
+  fs.mkdirSync(workspace,{recursive:true})
   fs.cpSync(path.join(root,'demo-data'),target,{recursive:true})
   const init=spawnSync(exe,[...launcher,'--dump-config'],{cwd:home,windowsHide:true,env,encoding:'utf8',timeout:30000})
   if(init.status!==0)throw Error('DSH profile bootstrap failed. '+clean(init.stderr))
