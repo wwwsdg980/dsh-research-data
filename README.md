@@ -10,26 +10,34 @@
 
 ## Windows 快速开始
 
-已在 Windows、DeepSeek Harness 0.2.2-rc.1 桌面版附带的 Web 模式和 Python 3.13 中实测。建议使用 Python 3.10 及以上版本。其他 DSH 版本的插件接口可能不同。
+**日常使用请直接在 DeepSeek Harness 桌面客户端安装。** 装好后，在客户端左栏打开「影像数据检查」。无需双击启动器或另开浏览器。
 
-### 已装好依赖
+### 1. 准备本地目录和 Python
 
-双击 [Start-DSH.cmd](./Start-DSH.cmd)，保留命令窗口。在打开的浏览器中点左栏 **影像数据检查**。首次出现预览说明时点「继续」，如看到登录浮窗可直接关闭。页面会带入一批合成数据，不会自动扫描你的工作区。
+安装 DeepSeek Harness 桌面版和 Python，建议 Python 3.10 及以上版本。下载并完整解压本仓库，或用 Git 克隆。找到包含 `package.json`、`client.js` 和 `engine` 的文件夹，把它放在固定位置。DSH 会链接到这个目录，安装后请保留。仓库里已有编译好的界面和合成示例，试用无需安装 Node.js。
 
-### 第一次安装
-
-1. 安装 DeepSeek Harness 桌面版和 Python。下载并完整解压本仓库，或用 Git 克隆。已包含前端构建产物和合成示例，普通试用无需安装 Node.js。
-2. 在包含 `package.json` 的目录打开 PowerShell。以下命令为插件创建独立 Python 环境并启动。若电脑上使用 `py` 启动 Python，可将第一行的 `python` 换成 `py -3`。
+已配好 Python 依赖可直接进入第 2 步。首次使用时，在该文件夹中打开 PowerShell，执行以下命令。若电脑上使用 `py` 启动 Python，可将第一行的 `python` 换成 `py -3`。
 
 ```powershell
 python -m venv .venv
 & .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-& .\Start-DSH.cmd
+(Get-Location).Path
 ```
 
-3. 左栏打开「影像数据检查」。以后双击启动器即可。结束时在命令窗口按 Ctrl+C。
+### 2. 在 DSH 桌面客户端安装
 
-启动器使用独立的 `%LOCALAPPDATA%\ResearchAgent\DataCheck-v01` 目录，在本机回环地址的随机端口启动 DSH Web。日常桌面配置不会被改动。启动网址包含本机访问令牌，请勿转发。**原生桌面窗口的手动安装、文件夹选择和下载需要另行验证。**
+1. 打开 DeepSeek Harness，点左栏 **插件 → 添加插件**。也可以点旁边的箭头，选「安装第三方插件」。
+2. 在包名输入框粘贴上一步输出的**完整文件夹路径**，例如 `D:\Plugins\dsh-research-data`，点「安装」。请换成你自己的实际路径，粘贴时不加引号。
+3. 安装完成后点 **立即启用**。若已关闭弹窗，在「插件 → 已安装」中找到 `dsh-research-data` 并开启。若 DSH 提示重启，请按提示操作。
+4. 点左栏 **影像数据检查**，应看到 9 个合成编号，未见异常、有缺项、待复核各 3 个。点「选择数据」可改用自己的脱敏目录。
+
+以上步骤对应 DeepSeek Harness 0.2.2-rc.1 的[插件管理器](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.1/packages/client/ui-plugin-manager/README.zh.md#L52-L69)。桌面客户端和 Web 模式有[各自的插件配置](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.1/apps/desktop/README.zh.md#L118-L144)。已用桌面版自带的命令行在独立桌面配置中验证本地安装和模块加载，用 Web 模式验证页面交互和导出。
+
+### 可选 · 在浏览器中单独试用
+
+双击 [Start-DSH.cmd](./Start-DSH.cmd)，保留命令窗口。在打开的浏览器中点左栏 **影像数据检查**。首次出现预览说明时点「继续」，如看到登录浮窗可直接关闭。结束时在命令窗口按 Ctrl+C。
+
+启动器使用独立的 `%LOCALAPPDATA%\ResearchAgent\DataCheck-v01` 目录，在本机回环地址的随机端口启动 DSH Web。运行它不会给桌面客户端安装插件。启动网址包含本机访问令牌，请勿转发。
 
 <details>
 <summary>找不到 DSH，或提示 Python 缺少依赖</summary>
