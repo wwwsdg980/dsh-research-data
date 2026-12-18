@@ -6,12 +6,15 @@ import {homedir} from 'node:os'
 import path from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {createInterface} from 'node:readline'
+import {createCatalog} from './catalog.mjs'
+import {registerTools,toolInject} from './host-tools.mjs'
+import {registerCommands} from './commands.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const channel = '/research-data'
 const DEMO = path.join(here,'demo-data')
 export const name = 'research-data'
-export const inject = ['connection','webServer','workspaceRegistry']
+export const inject = ['connection','webServer','commands',...toolInject]
 const needPython = '影像引擎未启动。请按 README 配置 Python 及 requirements.txt 并重启 DSH。'
 const check = (ok,msg) => { if (!ok) throw new Error(msg) }
 const python = () => {
@@ -96,6 +99,7 @@ export async function safeRoot(root,sub=''){
 
 export function createService(ctx){
   const engine=worker(), picked=new Map(), scans=new Map()
+  const catalog=createCatalog(engine,safeRoot,DEMO)
   const reg=()=>ctx.get('workspaceRegistry')
   const picker=()=>ctx.get('directoryPicker')?.capability()
   const remember=(m,v)=>{if(m.size>=12)m.delete(m.keys().next().value);const key=randomUUID();m.set(key,v);return key}
@@ -107,6 +111,7 @@ export function createService(ctx){
     return safeRoot(workspace.path,sub)
   }
   async function call(method,p={},signal) {
+    if (method.startsWith('session')) return catalog.rpc(method,p,signal)
     if(method==='sources'){
       return {native:picker()?.kind==='native',items:(reg()?.list()??[]).map(w=>({id:w.id,title:w.title||path.basename(w.path),path:w.path}))}
     }
@@ -145,12 +150,14 @@ export function createService(ctx){
     }
     throw new Error('请求不受支持。')
   }
-  return {call,close:()=>{engine.close();picked.clear();scans.clear()}}
+  return {call,catalog,close:()=>{engine.close();picked.clear();scans.clear();catalog.close()}}
 }
 
 export function apply(ctx){
   const service=createService(ctx)
   ctx.effect(()=>()=>service.close())
+  registerTools(ctx,service.catalog)
+  registerCommands(ctx,service.catalog)
   const dispatch=async(method,payload,signal,peer)=>{
     try {
       check(peer?.principal?.kind==='owner','仅限本机 DSH 所有者使用。')
@@ -160,10 +167,10 @@ export function apply(ctx){
       return {ok:false,error:{code:'research-data',message,details:{}}}
     }
   }
-  // 0.2.2-rc.1: register on this plugin's webServer context. Keep the
-  // connection's own origin, authentication and owner checks on every call.
-  const route={kind:'prefix',path:channel,async handler(req,res){
-    const auth=ctx.connection.admit(req)
+  // Since 0.3 the WebServer authenticates before dispatch. The older
+  // WebServer relied on the plugin to request admission explicitly.
+  const route={kind:'prefix',path:channel,auth:'required',async handler(req,res,peer){
+    const auth=peer?.principal ? {peer} : ctx.connection.admit(req)
     function end(code,body=''){
       res.writeHead(code,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'})
       res.end(body)

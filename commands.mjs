@@ -1,0 +1,36 @@
+import {resolveRoot,localSession} from './host-tools.mjs'
+
+const presets = {
+  '全部':{status:'all'}, '未见异常':{status:'pass'}, '缺项':{status:'miss'}, '复核':{status:'review'},
+  '缺标注':{issue:'no_mask'}, '空标注':{issue:'empty_mask'}, '缺标签':{issue:'missing_label'},
+  '整例未收':{issue:'absent_case'}, '网格不符':{issue:'grid_mismatch'}
+}
+
+// An explicit, model-free path for testing the same catalog and panel in DSH.
+export function registerCommands(ctx, manager) {
+  ctx.commands.register({
+    name:'imaging', description:'本地盘点影像，或筛选当前会话清单。输入「示例」可直接体验。',
+    input:{hint:'示例 | 目录路径 | 缺项 | 缺标注 | 缺标签 | 复核 | 全部'}, recordInput:false,
+    async handler({agent,rawInput='',signal=new AbortController().signal}) {
+      const input=rawInput.trim().replace(/^"(.+)"$/, '$1')
+      const sessionId=agent?.session?.id
+      if (!input || !sessionId) return {kind:'error',text:'请输入 /imaging 示例 或 /imaging 工作区内的目录路径。'}
+      try {
+        localSession(ctx,agent,signal)
+        let result
+        if (Object.hasOwn(presets,input)) {
+          result=await manager.filter({sessionId,filter:presets[input],signal})
+        } else {
+          const demo=input==='示例' || input==='demo'
+          const root=await resolveRoot(ctx,agent,demo?'demo':input,signal)
+          const options=demo ? {required:['T1','T2'],maskFor:'T2',manifest:'expected.csv'} : {}
+          result=await manager.scan({sessionId,root,signal,...options})
+        }
+        return {kind:'success',text:'右侧影像清单显示 '+result.shown+' / '+result.total+' 组。'+
+          (result.hasRequirements ? '按本次要求核对。' : '仅盘点，尚未指定必需序列。')}
+      } catch(e) {
+        return {kind:'error',text:e.code?'无法访问该目录，请核对工作区和权限。':e.message}
+      }
+    }
+  })
+}

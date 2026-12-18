@@ -1,0 +1,239 @@
+import {lstat, realpath} from 'node:fs/promises'
+import path from 'node:path'
+import {fileURLToPath} from 'node:url'
+
+export const toolInject = ['tools', 'workingDirectory', 'workspaceRegistry']
+const demo = fileURLToPath(new URL('./demo-data', import.meta.url))
+const modalities = ['T1','T1C','T1CE','T2','T2F','FLAIR','DWI','ADC','CT','PET','SWI','PD','T2STAR','MRA','DCE','MR','MRI']
+const issues = ['missing_modality', 'missing_mask', 'absent_case', 'extra_case', 'no_mask',
+  'empty_mask', 'invalid_mask', 'invalid_image', 'invalid_dicom', 'grid_mismatch',
+  'unmatched_mask', 'ambiguous_mask', 'multiple_images', 'multiple_masks',
+  'unknown_modality', 'unclassified', 'dicom_inventory', 'missing_label', 'has_label', 'has_mask',
+  'complete_modalities','mask_foreground','usable_mask']
+const statuses = ['all', 'pass', 'miss', 'review']
+const unsafeText = /[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/
+const device = /^(?:con|aux|nul|prn|com[1-9]|lpt[1-9])(?:\.|$)/i
+const windows = process.platform === 'win32'
+
+class RequestError extends Error {}
+function check(ok, message) {
+  if (!ok) throw new RequestError(message)
+}
+export function localSession(ctx, agent, signal) {
+  signal.throwIfAborted()
+  const session = agent?.session
+  check(typeof session?.id === 'string' && session.id && session.header?.origin !== 'subagent',
+    '请在当前 DSH 主会话使用影像数据检查。')
+  check(!ctx.workingDirectory.host?.(session), '影像数据检查只支持本机工作区。')
+  return session
+}
+function inside(base, target) {
+  if (!base || !path.isAbsolute(base) || path.resolve(base) === path.parse(base).root) return false
+  const rel = path.relative(base, target)
+  return rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel)
+}
+function validatePath(input) {
+  check(typeof input === 'string' && input.trim() && input.trim() === input &&
+    input.length <= 4096 && !unsafeText.test(input), '请提供一个明确的本机目录。')
+  const drive = windows && /^[a-z]:[\\/]/i.test(input)
+  const parts = (drive ? input.slice(2) : input).split(/[\\/]/)
+  check(!/^[\\/]{2}/.test(input) && (!windows || !path.isAbsolute(input) || drive) &&
+    !parts.some(p => p.includes(':') || p === '..' || (windows && (device.test(p) || (p !== '.' && /[. ]$/.test(p))))),
+    '请使用本机目录，不能包含上级目录、网络路径或设备路径。')
+}
+async function verifyDirectory(target, signal) {
+  // Check every component before realpath so a link never silently widens a grant.
+  const root = path.parse(target).root
+  let current = root
+  for (const part of target.slice(root.length).split(path.sep)) {
+    signal.throwIfAborted()
+    current = path.join(current, part)
+    const entry = await lstat(current)
+    check(entry.isDirectory() && !entry.isSymbolicLink(), '仅支持真实目录，请勿使用文件、链接或联接点。')
+  }
+  const actual = await realpath(target)
+  check(path.relative(target, actual) === '', '目录指向发生变化，请重新选择。')
+  signal.throwIfAborted()
+  return actual
+}
+
+// A model call may request a one-time decision. A local slash command never
+// prompts on behalf of an idle Agent and cannot silently expand its workspace.
+export async function resolveRoot(ctx, agent, input, signal, exec) {
+  const session = localSession(ctx, agent, signal)
+  validatePath(input)
+  const cwd = ctx.workingDirectory.get(session)
+  const absolute = path.isAbsolute(input)
+  check(absolute || input === 'demo' || (cwd && path.isAbsolute(cwd)), '当前会话没有可用的本机目录。')
+  const target = input === 'demo' ? demo : absolute ? path.resolve(input) : path.resolve(cwd, input)
+  validatePath(target)
+  check(target !== path.parse(target).root, '请选择具体的数据目录，不能扫描磁盘根目录。')
+  const granted = path.relative(demo, target) === '' || inside(cwd, target) ||
+    ctx.workspaceRegistry.list().some(w => w.sessionIds?.includes(session.id) && inside(w.path, target))
+  if (!granted) {
+    const denied = '未获该目录的单次只读授权。可在目标工作区打开会话，或在插件中手动选择目录。'
+    check(absolute && exec?.agent === agent && exec.name === 'inspect_imaging_data' &&
+      typeof exec.callId === 'string' && exec.callId, denied)
+    let answer
+    try {
+      const approval = ctx.get('approval')
+      answer = await approval?.request({
+        agent, toolName: exec.name, callId: exec.callId, signal,
+        reason: '允许本次只读检查以下工作区外目录及其子目录的影像、标注和指定的名单吗？\n' +
+          target + '\n不修改原件。工具只向模型返回汇总数量。'
+      })
+    } catch {
+      signal.throwIfAborted()
+    }
+    check(answer === 'allowed-once', denied)
+  }
+  try {
+    return await verifyDirectory(target, signal)
+  } catch (err) {
+    signal.throwIfAborted()
+    if (err instanceof RequestError) throw err
+    throw new RequestError('无法访问指定目录，请确认目录存在且有读取权限。')
+  }
+}
+
+const scanParams = {
+  path: {type:'string', description:'用户指定的本机目录，绝对路径或当前工作区相对路径。内置合成示例用 demo。'},
+  required: {type:'array', items:{type:'string', enum:modalities}, description:'用户明确要求的 NIfTI 序列。仅盘点时省略。'},
+  maskFor: {type:'string', enum:modalities, description:'用户明确要求核对标注的目标序列，必须在 required 中。'},
+  manifest: {type:'string', description:'用户指定的目录第一层的名单文件名，限 CSV 或 XLSX。'},
+  labelColumn: {type:'string', description:'名单中用户指定的标签列名。必须同时给出 manifest，不推测标签含义。'}
+}
+const filterParams = {
+  status: {type:'string', enum:statuses, description:'全部、未见异常、有缺项、待复核对应 all、pass、miss、review。'},
+  issue: {type:'string', enum:issues, description:'has_mask 有标注，no_mask 有影像但无任何标注，missing_mask 缺指定标注，absent_case 名单中整例未收。has_label 和 missing_label 核对指定名单标签列是否有值。'},
+  modality: {type:'string', enum:modalities, description:'筛选缺少该必需序列的病例，仅与 missing_modality 搭配。'},
+  query: {type:'string', description:'用户已明确给出的研究编号或编号片段。'},
+  refine: {type:'boolean', description:'仅在用户要求在当前筛选结果中进一步筛选时设为 true，默认为 false。'}
+}
+function validateArgs(args, params) {
+  check(args && typeof args === 'object' && !Array.isArray(args) &&
+    [Object.prototype, null].includes(Object.getPrototypeOf(args)), '参数应为 JSON 对象。')
+  for (const [key, value] of Object.entries(args)) {
+    check(Object.hasOwn(params, key), '包含不支持的参数。')
+    const spec = params[key]
+    const valid = spec.type === 'array'
+      ? Array.isArray(value) && value.length <= modalities.length && value.every(v => modalities.includes(v)) &&
+        new Set(value).size === value.length
+      : typeof value === spec.type && (!spec.enum || spec.enum.includes(value))
+    check(valid, '请核对 ' + key + ' 的类型或可选值。')
+  }
+}
+function scanRules(args) {
+  if (args.path === 'demo' && Object.keys(args).length === 1) {
+    return {required:['T1','T2'], maskFor:'T2', manifest:'expected.csv', labelColumn:''}
+  }
+  const {required = [], maskFor = '', manifest = '', labelColumn = ''} = args
+  check(!maskFor || required.includes(maskFor), '请在必需序列中包含指定的标注目标。')
+  check(!manifest || (manifest.length < 170 && !unsafeText.test(manifest) && !(windows && device.test(manifest)) &&
+    /^[^/\\:<>|"?*]+\.(csv|xlsx)$/i.test(manifest) && manifest.trim() === manifest),
+    '名单应为数据目录第一层的 CSV 或 XLSX 文件名。')
+  check(!labelColumn || (manifest && labelColumn.trim() === labelColumn &&
+    labelColumn.length <= 128 && !unsafeText.test(labelColumn)),
+    '检查标签列时，请同时指定名单文件和有效的列名。')
+  return {required, maskFor, manifest, labelColumn}
+}
+function filterRules(args) {
+  const {refine = false, ...filter} = args
+  if (filter.modality) {
+    check(!filter.issue || filter.issue === 'missing_modality', '序列筛选仅用于查找缺少该序列的病例。')
+    filter.issue = 'missing_modality'
+  }
+  if (filter.query !== undefined) {
+    check(filter.query.trim() && filter.query.length <= 128 && !unsafeText.test(filter.query),
+      '请提供有效的研究编号。')
+    filter.query = filter.query.trim()
+  }
+  return {refine, filter}
+}
+
+const counts = ['total', 'shown', 'pass', 'miss', 'review']
+const optionalCounts = ['files', 'received', 'completeModalities', 'unclassified', 'images', 'masks', 'maskCases', 'usableMaskCases', 'labelCases']
+const countFields = keys => Object.fromEntries(keys.map(k => [k, {type:'integer'}]))
+const schema = {
+  type:'object', additionalProperties:false, required:counts,
+  properties:{
+    ...countFields([...counts, ...optionalCounts]),
+    tableLabels:{oneOf:[{type:'integer'}, {type:'null'}]},
+    modalityCounts:{type:'object', additionalProperties:false, properties:countFields(modalities)},
+    hasManifest:{type:'boolean'}, hasRequirements:{type:'boolean'}
+  }
+}
+function count(value) {
+  check(Number.isSafeInteger(value) && value >= 0, '检查统计不可用，请在右侧面板重试。')
+  return value
+}
+// The canonical tool value can also reach programmatic callers. Whitelist
+// aggregate fields here, before rendering, not just in the chat display.
+function summary(result) {
+  const output = Object.fromEntries(counts.map(k => [k, count(result[k])]))
+  for (const key of optionalCounts) {
+    if (Object.hasOwn(result, key)) output[key] = count(result[key])
+  }
+  for (const key of ['hasManifest', 'hasRequirements']) {
+    if (typeof result[key] === 'boolean') output[key] = result[key]
+  }
+  if (Object.hasOwn(result, 'tableLabels')) {
+    output.tableLabels = result.tableLabels === null ? null : count(result.tableLabels)
+  }
+  if (result.modalityCounts) {
+    output.modalityCounts = {}
+    for (const key of modalities) {
+      if (Object.hasOwn(result.modalityCounts, key)) output.modalityCounts[key] = count(result.modalityCounts[key])
+    }
+  }
+  return output
+}
+
+const meaning = 'total 和 files 是整批组数和文件数，shown 及其余数量按当前筛选统计。' +
+  'received 为实收编号组，completeModalities 为所需序列均检出的组数，images 是 NIfTI 影像文件数，modalityCounts 按组计。maskCases 有标注，usableMaskCases 至少有一份可叠加，' +
+  'labelCases 含非零标注，tableLabels 是名单标签齐填的组数，null 表示未核对。' +
+  'pass 仅表示当前规则未见异常，未指定必需序列时不能宣称模态齐全，无名单不能判断整例缺失。'
+
+// Native DSH ToolDefinition uses standard JSON Schema. Keep runtime argument
+// validation here so a linked plugin needs no imports from the host's packages.
+export function registerTools(ctx, manager) {
+  function register(name, description, params, run) {
+    ctx.tools.register({
+      name, description:description + meaning,
+      parameters:{type:'object', properties:params, additionalProperties:false,
+        ...(params.path ? {required:['path']} : {})},
+      output:{schema, render:(_args, value) => [{type:'text', text:JSON.stringify(value)}]},
+      async execute(args, exec) {
+        try {
+          const session = localSession(ctx, exec.agent, exec.signal)
+          check(!exec.host, '请在本机会话中使用影像数据检查。')
+          validateArgs(args, params)
+          const result = await run(args, exec, session.id)
+          exec.signal.throwIfAborted()
+          return summary(result)
+        } catch (err) {
+          exec.signal.throwIfAborted()
+          if (err instanceof RequestError) throw err
+          // Engine and filesystem errors can contain patient IDs or full paths.
+          throw new Error(name === 'filter_imaging_data'
+            ? '当前会话无法筛选，请先完成影像数据检查并确认本批结果仍可用。'
+            : '影像检查未完成，请在本机核对目录、检查要求、名单和 Python 环境。')
+        }
+      }
+    })
+  }
+  register('inspect_imaging_data',
+    '用户给出目录要求整理、盘点或检查科研影像时使用。只读扫描并在本会话右侧展示总览和清单。' +
+    '仅给路径时先盘点，按固定文件名发现唯一病例表。不要猜测用户要求的序列、标注目标或名单。不要用终端重扫或打印明细。' +
+    '内置示例仅传 path=demo 时按 T1、T2、T2 标注和 expected.csv 检查。工作区外需单次批准。',
+    scanParams, async (args, exec, sessionId) => {
+      const rules = scanRules(args)
+      const root = await resolveRoot(ctx, exec.agent, args.path, exec.signal, exec)
+      return manager.scan({sessionId, root, ...rules, signal:exec.signal})
+    })
+  register('filter_imaging_data',
+    '用户要求筛选、查找或重置当前右侧影像病例清单时使用，不重新扫描。complete_modalities 为必需序列均有，usable_mask 至少一个可叠加标注，mask_foreground 有非零标注。' +
+    '默认替换已有筛选，空参数显示全部。多条件取交集。仅在用户要求进一步缩小时传 refine=true。',
+    filterParams, (args, exec, sessionId) =>
+      manager.filter({sessionId, ...filterRules(args), signal:exec.signal}))
+}

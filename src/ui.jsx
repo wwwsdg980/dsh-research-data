@@ -20,11 +20,12 @@ window.__ModuleLoader__.load({
     function Icon({n='stack',size=16}){return <svg aria-hidden="true" width={size} height={size} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={paths[n]}/></svg>}
     const caption={ok:'可叠加',empty:'空标注',invalid:'读取异常',grid:'网格不符',ambiguous:'多候选',unmatched:'未配对'}
     const title={missing_modality:'缺模态',missing_mask:'缺标注',grid_mismatch:'网格不符',empty_mask:'空标注',ambiguous_mask:'配对待定',absent_case:'整例未收',unmatched_mask:'未配对',multiple_images:'多套影像',multiple_masks:'多份标注',extra_case:'名单之外',unknown_modality:'模态待定',dicom_inventory:'仅清点'}
+    Object.assign(title,{missing_label:'缺病例标签',has_label:'病例标签已填',has_mask:'有标注',no_mask:'无标注',invalid_mask:'标注异常',invalid_image:'影像异常',invalid_dicom:'序列头异常',unclassified:'未分组'})
     const fmt = e=>e?.message||'操作失败，请重试。'
     const short = s=>s.split('/').pop()
     function group(r){
       if(!r.issues.length) return 'pass'
-      return r.issues.some(x=>['missing_modality','missing_mask','absent_case'].includes(x.code))?'miss':'review'
+      return r.issues.some(x=>['missing_modality','missing_mask','absent_case','missing_label'].includes(x.code))?'miss':'review'
     }
     const label = r=>(title[r.issues[0]?.code] || (r.issues.length?'需复核':'未见异常'))+(r.issues.length>1?' +'+(r.issues.length-1):'')
     function summaries(d){return {all:d.cases.length,pass:d.cases.filter(c=>group(c)==='pass').length,miss:d.cases.filter(c=>group(c)==='miss').length,review:d.cases.filter(c=>group(c)==='review').length}}
@@ -34,10 +35,11 @@ window.__ModuleLoader__.load({
       return '"'+s.replaceAll('"','""')+'"'
     }
     function exportList(d,cfg,choices){
-      const lines=[['研究编号','清点结果','待办详情','应收模态','标注目标','实收影像（相对路径）','标注 → 影像','标注检查','人工指定对应','批次提示']]
+      const lines=[['研究编号','清点结果','待办详情','应收模态','标注目标','实收影像（相对路径）','标注 → 影像','标注检查','人工指定对应','批次提示','Mask 非零标签值',...(d.labelFields||[]).map(f=>f+' 填写情况')]]
       for(const row of d.cases)lines.push([row.id,label(row),row.issues.map(x=>x.message).join(' | '),cfg.required.join('、'),cfg.maskFor,
         row.images.map(m=>m.path).join(' | '),row.masks.map(m=>m.path+' → '+(m.image||'未指定')).join(' | '),
-        row.masks.map(m=>caption[m.state]).join(' | '),row.masks.filter(m=>choices[m.path]).map(m=>m.path+' → '+choices[m.path]).join(' | '),d.warnings.join(' | ')])
+        row.masks.map(m=>caption[m.state]).join(' | '),row.masks.filter(m=>choices[m.path]).map(m=>m.path+' → '+choices[m.path]).join(' | '),d.warnings.join(' | '),
+        row.masks.map(m=>(m.labels||[]).join('、')||'—').join(' | '),...(d.labelFields||[]).map((_,j)=>!row.tableLabels?'不在名单':row.tableLabels[j]?'已填':'缺失')])
       const blob=new Blob(['\uFEFF'+lines.map(l=>l.map(csvCell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'})
       const el=document.createElement('a')
       el.href=URL.createObjectURL(blob)
@@ -92,7 +94,7 @@ window.__ModuleLoader__.load({
         </section>
       </div>
     }
-    function Detail({r,token,call,manual,assign,busy,move,total,at,focusTable}) {
+    function Detail({r,token,call,manual,assign,busy,move,total,at,focusTable,labelFields=[],seriesMode=false}) {
       const images=r.images.filter(m=>m.format==='NIfTI')
       const [mi,setMi]=state(0),m=r.masks[mi]
       const [which,pick]=state(m?.image||images.find(i=>i.modality==='T2')?.path||images[0]?.path)
@@ -112,20 +114,21 @@ window.__ModuleLoader__.load({
       const actual=frame?.key===key?frame:null
       const sel=ix??actual?.index??0
       const eligible=images.filter(i=>m?.eligible?.includes(i.path))
-      const canAssign=m&&['unmatched','ambiguous'].includes(m.state)&&eligible.length>0&&r.id!=='未分组'
+      const canAssign=assign&&m&&['unmatched','ambiguous'].includes(m.state)&&eligible.length>0&&r.id!=='未分组'
       const [choice,choose]=state('')
       return <section className="box inspector">
         <div className="between"><div className="row"><button className="mobile" onClick={focusTable}><Icon n="back"/>返回</button><h2 title={r.id}>{r.id}</h2><span className={'tag '+group(r)}>{label(r)}</span></div>
           <div className="row"><button aria-label="上一例" disabled={at<1} onClick={()=>move(-1)}><Icon n="back"/></button><button aria-label="下一例" disabled={at+1>=total} onClick={()=>move(1)}><Icon n="next"/></button></div></div>
         <div className="detailBody">
+        {!!labelFields.length&&<div className="note">病例表　{r.tableLabels?labelFields.map((f,j)=>f+' '+(r.tableLabels[j]?'已填':'缺失')).join('　'):'编号不在名单中'}</div>}
         {r.issues.length>0&&<div className={'alerts '+group(r)}>{r.issues.map((item,k)=><div key={k}>{item.message}</div>)}</div>}
-        {r.masks.length>1&&<select aria-label="选择标注" value={mi} onChange={e=>{setMi(+e.target.value);pick(r.masks[+e.target.value].image||images[0]?.path);seek(null);choose('')}}>{r.masks.map((a,i)=><option key={i} value={i}>{a.path}</option>)}</select>}
+        {!seriesMode&&r.masks.length>1&&<select aria-label="选择标注" value={mi} onChange={e=>{setMi(+e.target.value);pick(r.masks[+e.target.value].image||images[0]?.path);seek(null);choose('')}}>{r.masks.map((a,i)=><option key={i} value={i}>{a.path}</option>)}</select>}
         {canAssign&&<div className="assign"><label htmlFor="rd-choose">指定标注对应的影像</label>
           <div className="row"><select id="rd-choose" value={choice} onChange={e=>{choose(e.target.value);if(e.target.value){pick(e.target.value);seek(null)}}}><option value="">请核对来源后选择</option>
           {eligible.map(i=><option key={i.path} value={i.path}>{i.path}</option>)}</select>
           <button disabled={!choice||busy} className="accent" onClick={()=>assign(m.path,choice)}>确认并复查</button></div></div>}
         {base?<><div className="between subhead">
-          <select aria-label="预览影像" value={which} onChange={e=>{pick(e.target.value);seek(null)}}>{images.map(a=><option key={a.path} value={a.path}>{short(a.path)} · {a.modality||'未知'}</option>)}</select>
+          {seriesMode?<strong className="rd-current" title={which}>{base.modality||'未知'} · {short(which)}</strong>:<select aria-label="预览影像" value={which} onChange={e=>{pick(e.target.value);seek(null)}}>{images.map(a=><option key={a.path} value={a.path}>{short(a.path)} · {a.modality||'未知'}</option>)}</select>}
           <button className="switch" disabled={!mask} role="switch" aria-checked={!!mask&&visible} onClick={()=>show(!visible)}><i/>标注叠加</button></div>
           <div className="viewer">
             {err?<div role="alert">{err}</div>:actual?<><div className="slice" style={{'--ratio':(base.shape[0]*base.spacing[0])/(base.shape[1]*base.spacing[1])}}>
@@ -138,7 +141,7 @@ window.__ModuleLoader__.load({
           <div className="row slider"><span>切片</span><input aria-label="切片" type="range" disabled={!actual||!!err} min="1" max={actual?.depth??1} value={sel+1} onChange={e=>seek(+e.target.value-1)}/><span>{actual?(sel+1)+' / '+actual.depth:'—'}</span></div>
           <div className="meta"><div>影像</div><b>{which}</b><div>体素矩阵</div><b>{base.shape.join(' × ')||'读取失败'}</b>
             <div>间距</div><b>{base.spacing.length?base.spacing.map(n=>Number(n.toFixed(3))).join(' × ')+' '+(base.unit==='unknown'?'单位未注明':base.unit):'—'}</b>
-            <div>标注</div><b>{m?.path||'未检测到'}</b>
+            <div>标注</div><b>{m?.path||(seriesMode?'当前序列无已配对标注':'未检测到')}</b>
             {m&&<><div>对应关系</div><b>{m.image||'待确认'} {manual[m.path]?'（人工指定）':m.image?'（候选）':''}</b>
               <div>标注检查</div><b>{caption[m.state]}{m.labels?.length?' · 标签 '+m.labels.slice(0,8).join('、'):''}</b></>}
           </div>
@@ -230,7 +233,7 @@ window.__ModuleLoader__.load({
               </div>
               <footer>显示 {rows.length} / {data.cases.length} 组　·　按目录与文件名推断，需人工核对</footer>
             </section>
-            {current?<Detail key={data.token+current.id} r={current} token={data.token} call={call} manual={manual} busy={busy} assign={assign} move={step=>select(rows[at+step].id)} at={at} total={rows.length} focusTable={()=>go(false)}/>:<div className="box empty">选择病例查看原图与标注</div>}
+            {current?<Detail key={data.token+current.id} r={current} labelFields={data.labelFields} token={data.token} call={call} manual={manual} busy={busy} assign={assign} move={step=>select(rows[at+step].id)} at={at} total={rows.length} focusTable={()=>go(false)}/>:<div className="box empty">选择病例查看原图与标注</div>}
           </main>}
           {busy&&!dialog&&<div className="toast" role="status">正在整理并核对文件…</div>}
           {notice&&!busy&&<div className="toast" role="status">{notice}</div>}
@@ -238,8 +241,9 @@ window.__ModuleLoader__.load({
         </div>
       </div>
     }
+    // SESSION_COMPONENTS
     return {
-      inject:['slots','connection'],
+      inject:['slots','connection','sidebarRightTabs','sidebarRight'],
       apply(ctx){
         const call=async(method,payload={})=>{
           const res=await ctx.connection.rpc.call('/research-data',method,payload)
@@ -247,6 +251,7 @@ window.__ModuleLoader__.load({
           return res.value
         }
         const id='research-data'
+        registerSession(ctx,call,Report)
         ctx.slots.inject('main',()=>ctx.slots.register({name:'main',key:id},()=> <Page call={call}/>))
         ctx.slots.inject('sidebar.panellist',()=>ctx.slots.register({name:'sidebar.panellist',id,order:28,label:()=>'影像数据检查'},()=> <Icon size={18}/>))
       }

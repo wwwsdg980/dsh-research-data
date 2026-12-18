@@ -1,24 +1,39 @@
 """Single-user, read-only JSON-lines worker. Receives its root only from the DSH host."""
 import sys
 import csv
+import io
 import json
+import stat
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from scan import scan
 from preview import preview
-from ra_core import check_root
+from ra_core import check_root, ensure_unlinked
 
-def roster(root, name):
+ID_COLUMNS = ('case_id', '研究编号', '病例编号', 'id')
+KNOWN_LABELS = {'label', 'group', 'outcome', 'class', '标签', '分组', '组别', '结局', '分类', '分型'}
+EMPTY_LABELS = {'', 'na', 'n/a', 'null', 'nan', 'none', '缺失', '未填'}
+ROSTER_NAMES = {'expected', '应收名单'}
+TABLE_NAMES = ROSTER_NAMES | {'label', 'labels', '病例表', '分组', '结局', '标签'}
+
+
+def read_roster(root, name, label_column='', *, automatic=False):
     if not name:
-        return None
+        if label_column:
+            raise ValueError("检查病例标签时请指定应收名单。")
+        return None, [], {}
     if (Path(name).name != name or any(c in name for c in r'/\:')
             or Path(name).suffix.lower() not in ('.csv', '.xlsx')):
         raise ValueError("请输入数据目录下的 .csv 或 .xlsx 文件名。")
     source = root / name
-    if source.is_symlink() or not source.is_file() or source.resolve().parent != root:
+    try:
+        info = ensure_unlinked(source)
+    except (OSError, ValueError):
+        raise ValueError("未找到名单。请将名单放在所选目录的第一层，并核对文件名。") from None
+    if not stat.S_ISREG(info.st_mode) or source.resolve().parent != root:
         raise ValueError("未找到名单。请将名单放在所选目录的第一层，并核对文件名。")
-    if source.stat().st_size > 5 * 1024 * 1024:
+    if info.st_size > 5 * 1024 * 1024:
         raise ValueError("名单超过 5 MB，请仅保留研究编号列。")
     book = None
     try:
@@ -35,12 +50,23 @@ def roster(root, name):
                 text = source.read_text(encoding='utf-8-sig')
             except UnicodeDecodeError:
                 text = source.read_text(encoding='gb18030')
-            rows = csv.reader(text.splitlines())
-        header = [str(cell or '').strip().lower() for cell in next(rows, [])]
-        col = next((header.index(c) for c in ('case_id', '研究编号', '病例编号', 'id') if c in header), None)
+            rows = csv.reader(io.StringIO(text, newline=''), strict=automatic)
+        fields = [str(cell or '').strip() for cell in next(rows, [])]
+        header = [s.lower() for s in fields]
+        col = next((header.index(c) for c in ID_COLUMNS if c in header), None)
         if col is None:
             raise ValueError("名单首行需含 case_id、研究编号、病例编号或 ID 列。")
-        seen, ids = set(), []
+        if automatic and sum(c in ID_COLUMNS for c in header) != 1:
+            raise ValueError("无法确定唯一的研究编号列。")
+        if header.count(header[col]) != 1:
+            raise ValueError("名单包含重复的编号列。")
+        wanted = {label_column.strip().lower()} if label_column else KNOWN_LABELS
+        indices = [j for j, h in enumerate(header) if h in wanted and j != col and h]
+        if label_column and not indices:
+            raise ValueError("找不到指定的标签列，请核对名单表头。")
+        if any(header.count(header[j]) != 1 for j in indices):
+            raise ValueError("名单包含重名的标签列，请先核实表头。")
+        seen, ids, present = set(), [], {}
         for i, row in enumerate(rows, 2):
             if i > 10001:
                 raise ValueError("名单最多支持 10,000 行。")
@@ -54,9 +80,12 @@ def roster(root, name):
                 raise ValueError(f"名单第 {i} 行有重复编号。请使用每次检查唯一的编号。")
             seen.add(key)
             ids.append(key)
+            # A zero or False can be a valid outcome. Retain presence, never raw values.
+            present[key] = [j < len(row) and row[j] is not None and
+                            str(row[j]).strip().lower() not in EMPTY_LABELS for j in indices]
         if not ids:
             raise ValueError("名单没有可用的编号。")
-        return ids
+        return ids, [fields[j] for j in indices], present
     except ImportError as exc:
         raise ValueError("缺少 XLSX 依赖 openpyxl，请先安装 requirements.txt。") from exc
     except ValueError:
@@ -67,20 +96,83 @@ def roster(root, name):
         if book is not None:
             book.close()
 
+def roster(root, name):
+    return read_roster(root, name)[0]
+
+
+def discover_table(root, column, notes):
+    """Only inspect first-level filenames until a single trusted table is known."""
+    empty = ('', False, None, [], {})
+    candidates = []
+    other = False
+    try:
+        for entry in root.iterdir():
+            if entry.suffix.casefold() not in {'.csv', '.xlsx'}:
+                continue
+            try:
+                info = ensure_unlinked(entry)
+            except (OSError, ValueError):
+                continue
+            if not stat.S_ISREG(info.st_mode):
+                continue
+            if entry.stem.casefold() in TABLE_NAMES:
+                candidates.append(entry)
+                if len(candidates) > 1:
+                    notes.append("发现多个候选病例表，未自动读取。请指定需要核对的名单文件名。")
+                    return empty
+            else:
+                other = True
+        if not candidates:
+            if other:
+                notes.append("目录第一层有其他表格，未自动读取。需要核对时请指定名单文件名。")
+            return empty
+        candidate = candidates[0]
+        ids, fields, present = read_roster(root, candidate.name, column, automatic=True)
+        # Apply the scan's ID rules here so a bad automatic match never aborts inventory.
+        if any(key.startswith(('/', '\\')) or ':' in key or '..' in key.split('/') for key in ids):
+            raise ValueError("无效编号")
+        is_roster = candidate.stem.casefold() in ROSTER_NAMES
+        if not is_roster and not fields:
+            notes.append("病例表中未识别出标签列。需要核对时请指定名单文件名和标签列名。")
+        return candidate.name, is_roster, ids, fields, present
+    except (OSError, ValueError):
+        notes.append("候选病例表无法核对，已继续盘点影像。请检查表格格式并指定名单文件名。")
+        return empty
+
+
 def run(arg):
     root = check_root(Path(arg['root']))
     if not root.is_dir() or root.parent == root:
         raise ValueError("请选择具体的数据文件夹。")
     if arg['op'] == 'preview':
         return preview(root, arg['image'], arg.get('mask') or '', arg.get('index'))
-    ids = roster(root, arg.get('manifest'))
-    data = scan(root, arg['required'], arg['maskFor'], ids, choices=arg.get('choices') or {}, manifest=arg.get('manifest'))
-    data['expectedCount'] = len(ids) if ids is not None else None
+    name, column = arg.get('manifest') or '', arg.get('labelColumn', '')
+    notes = []
+    if arg.get('discover') is True and not name:
+        name, is_roster, ids, fields, present = discover_table(root, column, notes)
+    else:
+        ids, fields, present = read_roster(root, name, column)
+        is_roster = ids is not None
+    data = scan(root, arg['required'], arg['maskFor'], ids if is_roster else None,
+                choices=arg.get('choices') or {}, manifest=name)
+    data['manifestName'] = name
+    data['isRoster'] = is_roster
+    data['expectedCount'] = len(ids) if is_roster else None
+    data['labelFields'] = fields
+    data['labelCount'] = 0
+    data['warnings'].extend(notes)
     if ids:
-        idset = set(ids)
         for row in data['cases']:
-            row['outsideRoster'] = row['id'] not in idset
-            if row['outsideRoster'] and not any('名单' in x['message'] for x in row['issues']):
+            if is_roster:
+                row['outsideRoster'] = row['id'] not in present
+            if fields and row['id'] in present:
+                data['labelCount'] += 1
+                row['tableLabels'] = present[row['id']]
+                missing = [f for f, ok in zip(fields, row['tableLabels']) if not ok]
+                if missing:
+                    row['issues'].append({'code': 'missing_label',
+                                          'message': '病例表缺少填写值：' + '、'.join(missing)})
+            if is_roster and row['outsideRoster'] and not any('名单' in x['message'] for x in row['issues']):
                 row['issues'].append({'code': 'extra_case', 'message': '应收名单外的资料，请确认编号。'})
     return data
 

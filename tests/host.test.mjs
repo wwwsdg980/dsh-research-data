@@ -61,7 +61,7 @@ test('host service with the synthetic collection and a real Python worker', asyn
 
     first = await scan()
     const p1 = {token: first.token, image: 'P001/T2.nii.gz', mask: 'P001/T2_mask.nii.gz'}
-    await t.test('roster adds only the absent case and preserves all six known issues', async () => {
+    await t.test('roster adds only the absent case and preserves image and outcome issues', async () => {
       assert.ok(first.token)
       assert.equal(first.expectedCount, 9)
       assert.equal(first.fileCount, 23)
@@ -71,8 +71,9 @@ test('host service with the synthetic collection and a real Python worker', asyn
       assert.equal(first.cases.some(c => c.outsideRoster), false)
       for (const [id, code] of Object.entries({
         P003: 'missing_modality', P004: 'grid_mismatch', P005: 'empty_mask',
-        P006: 'ambiguous_mask', P007: 'missing_mask', P009: 'absent_case'
-      })) assert.deepEqual(issueCodes(first, id), [code], id)
+      P006: 'ambiguous_mask', P009: 'absent_case'
+    })) assert.deepEqual(issueCodes(first, id), [code], id)
+    assert.deepEqual(issueCodes(first,'P007'),['missing_mask','missing_label'])
       assert.deepEqual(row(first, 'P001').masks[0].labels, [1])
       assert.equal(row(first, 'P001').masks[0].image, p1.image)
       const unlisted = await scan({source: 'demo', sub: '', manifest: ''})

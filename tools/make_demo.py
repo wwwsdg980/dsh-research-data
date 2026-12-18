@@ -205,7 +205,9 @@ def main():
             save_volume(case/"T2_mask.nii.gz", mask, shifted)
         print(case.name, flush=True)
     with (DEST/"expected.csv").open("w", encoding="utf-8", newline="") as roster:
-        roster.write("case_id\n" + "".join(f"P{i:03d}\n" for i in range(1, 10)))
+        roster.write("case_id,group,outcome\n")
+        for i in range(1, 10):
+            roster.write(f"P{i:03d},{'A' if i%2 else 'B'},{'' if i == 7 else i%2}\n")
 
 
 if __name__ == "__main__":

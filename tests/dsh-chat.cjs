@@ -1,0 +1,266 @@
+// Smoke test for Windows DSH 0.3.0-rc.3. Exercise the real DSH conversation,
+// tool registry, engine and pane. A local streaming fixture scripts the LLM
+// decisions only. No user DSH profile, API key or cloud model is needed.
+const {chromium}=require('playwright-core')
+const {spawn,spawnSync}=require('node:child_process')
+const {randomUUID,createHash}=require('node:crypto')
+const path=require('node:path'),fs=require('node:fs'),http=require('node:http'),os=require('node:os')
+const assert=require('node:assert/strict')
+const root=path.resolve(process.env.DSH_RESEARCH_PLUGIN || path.join(__dirname,'..'))
+const folder=[
+  process.env.DSH_RESEARCH_INSTALL,
+  process.env.DSH_RESEARCH_CLI && path.resolve(path.dirname(process.env.DSH_RESEARCH_CLI),'../../../..'),
+  process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA,'Programs','DeepSeek Harness'),
+  process.env.ProgramFiles && path.join(process.env.ProgramFiles,'DeepSeek Harness'),
+  'D:/Programs/DeepSeek Harness'
+].find(d=>d && fs.existsSync(path.join(d,'DeepSeek Harness.exe')))
+if(!folder)throw Error('Set DSH_RESEARCH_INSTALL to the folder containing DeepSeek Harness.exe.')
+const exe=path.join(folder,'DeepSeek Harness.exe')
+const launcher=['--expose-internals',path.join(folder,'resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js'),'web']
+const run=fs.mkdtempSync(path.join(process.env.DSH_CHAT_TEST_DIR || os.tmpdir(),'dsh-imaging-'))
+const home=path.join(run,'home'), profile=path.join(home,'profiles/web')
+const workspace=path.join(run,'synthetic'),target=path.join(workspace,'示例 影像')
+const noPane=process.argv.includes('--host-only')
+const demo=process.argv.includes('--demo')
+const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>
+  /^(PATH|PATHEXT|WINDIR|SYSTEMROOT|TEMP|TMP|LANG|LOCALAPPDATA|APPDATA|SYSTEMDRIVE|PROGRAMFILES|PROGRAMFILES\(X86\)|COMSPEC|OS|USERDOMAIN|USERNAME|DSH_RESEARCH_PYTHON)$/i.test(k)))
+Object.assign(env,{ELECTRON_RUN_AS_NODE:'1',DSH_HOME:home,HOME:home,USERPROFILE:home,
+  DSH_TELEMETRY_MODE:'DISABLED',LOCAL_IMAGING_MOCK_KEY:'test-key',
+  NO_UPDATE_NOTIFIER:'1',npm_config_update_notifier:'false',npm_config_offline:'true',
+  HTTP_PROXY:'http://127.0.0.1:1',HTTPS_PROXY:'http://127.0.0.1:1',NO_PROXY:'127.0.0.1,localhost'})
+const clean=v=>String(v).replace(/([?&]token=)[^&\s"']+/g,'$1[redacted]').slice(0,800)
+const hashFiles=()=>Object.fromEntries(fs.readdirSync(target,{recursive:true}).sort().map(entry=>{
+  const file=path.join(target,entry),stat=fs.lstatSync(file)
+  return [entry,stat.isFile()?[stat.mtimeMs,createHash('sha256').update(fs.readFileSync(file)).digest('hex')]:stat.isDirectory()?'dir':'other']
+}))
+function prepare(port){
+  fs.mkdirSync(home,{recursive:true})
+  fs.cpSync(path.join(root,'demo-data'),target,{recursive:true})
+  const init=spawnSync(exe,[...launcher,'--dump-config'],{cwd:home,windowsHide:true,env,encoding:'utf8',timeout:30000})
+  if(init.status!==0)throw Error('DSH profile bootstrap failed. '+clean(init.stderr))
+  const manifest=path.join(profile,'package.json')
+  const pkg=JSON.parse(fs.readFileSync(manifest,'utf8'))
+  pkg.dependencies['dsh-research-data']='link:'+root.replaceAll('\\','/')
+  pkg.dsh.profile.bundles.push('dsh-research-data')
+  fs.mkdirSync(path.join(profile,'node_modules'),{recursive:true})
+  fs.symlinkSync(root,path.join(profile,'node_modules','dsh-research-data'),'junction')
+  fs.writeFileSync(manifest,JSON.stringify(pkg,null,2))
+  const id=randomUUID(),now=new Date().toISOString()
+  fs.mkdirSync(path.join(home,'storages'),{recursive:true})
+  fs.writeFileSync(path.join(home,'storages','workspace.json'),JSON.stringify({
+    unit:{name:'workspace',version:2},
+    global:{initialized:true,workspaceIds:[id],archivedSessionIds:[],pinnedSessionIds:[],defaultWorkspaceId:id},
+    tables:{workspaces:{[id]:{path:workspace,title:'Synthetic',sessionIds:[],createdAt:now,updatedAt:now}}}
+  }))
+  const patch=[
+    '- id: llm-pi-ai',
+    '  config:',
+    '    providers:',
+    '      synthtest:',
+    '        displayName: Local only',
+    '        apiKeyEnv: LOCAL_IMAGING_MOCK_KEY',
+    '        api: openai-completions',
+    '        baseURL: http://127.0.0.1:'+port+'/v1',
+    '        models:',
+    '          - id: local-imaging',
+    '            name: Imaging Mock',
+    '            contextWindow: 131072',
+    '- id: agent-default-model',
+    '  config:',
+    '    provider: synthtest',
+    '    model: local-imaging',
+    ''
+  ].join('\n')
+  fs.writeFileSync(path.join(profile,'cordis.patch.yml'),patch)
+}
+const steps=[
+  ['inspect_imaging_data',{path:target,required:['T1','T2'],maskFor:'T2',manifest:'expected.csv',labelColumn:'outcome'},'请整理 '+target+'，检查 T1、T2 和 T2 标注，对照 expected.csv 的 outcome 列。',9],
+  ['filter_imaging_data',{status:'miss'},'只看有缺项的。',3],
+  ['filter_imaging_data',{issue:'missing_label',refine:true},'在这些病例中只看缺标签的。',1],
+  ['filter_imaging_data',{status:'all'},'恢复全部。',9]
+]
+if(demo)steps[0]=['inspect_imaging_data',{path:'demo'},'帮我整理内置影像示例，检查序列、Mask 和病例表。',9]
+const replies=[
+  '实收 8 组，共 16 份影像和 7 份 Mask。应收名单有 9 组，其中 3 组有缺项，3 组待复核。右侧可逐例查看。',
+  '已筛出 3 组，分别缺少序列、标注或整组资料。',
+  '其中 1 组的结局字段未填写。右侧只显示这一组。',
+  '已恢复全部 9 组。点击病例编号可以切换序列，查看影像和对应标注。'
+]
+let serial=0,current=0
+const results=[],calls=[]
+const mock=http.createServer(async(req,res)=>{
+  try {
+    if(req.method!=='POST'||req.url!=='/v1/chat/completions'){res.writeHead(404);res.end();return}
+    const bytes=[]
+    for await(const chunk of req)bytes.push(chunk)
+    const data=JSON.parse(Buffer.concat(bytes))
+    const tools=(data.tools||[]).map(t=>t.function?.name)
+    const [name,args]=steps[current]
+    let call,content='影像资料检查'
+    const id=++serial
+    if(tools.length){
+      const last=data.messages.findLast(m=>m.role==='tool'||m.role==='user')
+      if(last?.role==='user'&&!calls[current]&&tools.includes(name)){
+        calls[current]=name
+        call={id:'call_imaging_'+id,type:'function',function:{name,arguments:JSON.stringify(args)}}
+      } else if(last?.role==='tool'){
+        results[current]=String(last.content)
+      }
+      content=replies[current]
+    }
+    const base={id:'chatcmpl-'+id,model:'local-imaging',created:Math.floor(Date.now()/1000)}
+    const usage={prompt_tokens:1100,completion_tokens:35,total_tokens:1135}
+    const finish=call?'tool_calls':'stop'
+    if(data.stream){
+      res.writeHead(200,{'content-type':'text/event-stream','cache-control':'no-cache'})
+      const send=(delta,finish_reason=null)=>res.write('data: '+JSON.stringify({...base,object:'chat.completion.chunk',
+        choices:[{index:0,delta,finish_reason}],...(finish_reason?{usage}:{})})+'\n\n')
+      send({role:'assistant',content:''})
+      send(call?{tool_calls:[{index:0,...call}]}:{content})
+      send({},finish)
+      res.end('data: [DONE]\n\n')
+    } else {
+      res.writeHead(200,{'content-type':'application/json'})
+      res.end(JSON.stringify({...base,object:'chat.completion',usage,choices:[
+        {index:0,message:{role:'assistant',...(call?{tool_calls:[call]}:{content})},finish_reason:finish}]}))
+    }
+  } catch(e){console.error(clean(e));res.end()}
+})
+async function listen(server){
+  return new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>reject(Error('No localhost URL received')),30000)
+    const done=fn=>value=>{clearTimeout(timer);fn(value)}
+    server.once('error',done(reject))
+    server.once('exit',done(code=>reject(Error('Host exited with '+code))))
+    const detect=s=>{
+      const m=String(s).match(/http:\/\/127\.0\.0\.1:\d+\/\?token=[A-Za-z0-9_-]+/)
+      if(m)done(resolve)(m[0])
+      else if(/warn|error|invalid|failed|inject|plugin/i.test(String(s)))console.log('HOST',clean(s))
+    }
+    server.stdout.on('data',detect)
+    server.stderr.on('data',detect)
+  })
+}
+async function go(){
+  let browser,server,page
+  console.log('Test output',run)
+  try{
+    await new Promise(r=>mock.listen(0,'127.0.0.1',r))
+    prepare(mock.address().port)
+    const original=hashFiles()
+    server=spawn(exe,[...launcher,'--host','127.0.0.1','--port','0','--no-open'],{cwd:home,windowsHide:true,env})
+    const url=await listen(server)
+    browser=await chromium.launch({channel:'chrome',headless:true})
+    page=await browser.newPage({viewport:{width:1520,height:1040},locale:'zh-CN',acceptDownloads:true})
+    page.setDefaultTimeout(8500)
+    page.on('pageerror',e=>console.log('CLIENT ERROR',clean(e.message)))
+    page.on('console',m=>{if(m.type()==='error')console.log('WEB',clean(m.text()).slice(0,180))})
+    await page.route('**/*',r=>r.request().url().startsWith(new URL(url).origin+'/')||r.request().url().startsWith('data:')?r.continue():r.abort())
+    await page.goto(url,{waitUntil:'domcontentloaded'})
+    const find=t=>page.getByText(t,{exact:true})
+    try{await find('继续').click({timeout:2200})}catch{}
+    try{await find('开始使用').waitFor({timeout:800});await page.keyboard.press('Escape');await find('开始使用').waitFor({state:'hidden',timeout:1200})}catch{}
+    await find('Imaging Mock').first().waitFor()
+    const entry=page.locator('textarea:visible,[contenteditable=true]:visible').last()
+    for(const [i,[name,,prompt,shown]] of steps.entries()){
+      current=i
+      await entry.focus()
+      await page.keyboard.insertText(prompt)
+      await page.keyboard.press('Enter')
+      await find(replies[i]).last().waitFor({timeout:15000})
+      assert.equal(calls[i],name,'Requested tool was missing from the DSH registry')
+      assert.ok(results[i],'Expected a tool response')
+      assert.doesNotMatch(results[i],/P00\d|nii\.gz|[\\/]示例/)
+      const summary=JSON.parse(results[i])
+      assert.equal(summary.total,9)
+      if(i===0)assert.deepEqual([summary.received,summary.completeModalities,summary.tableLabels],[8,7,8])
+      assert.equal(summary.shown,shown)
+      if(i===0)assert.deepEqual([summary.pass,summary.miss,summary.review],[3,3,3])
+      console.log('Tool',i+1,name,summary.shown,'/',summary.total)
+      if(!noPane){
+        await checkPane(page,i,shown)
+        if(i===0){
+          await page.waitForFunction(()=>document.querySelector('.rd-report')?.getBoundingClientRect().right<=window.innerWidth+1)
+          const pane=page.locator('.rd-report')
+          await pane.locator('.rd-case').filter({hasText:'P001'}).click()
+          await pane.locator('.inspector img.overlay').waitFor()
+          await page.screenshot({path:path.join(run,'browser.png')})
+          await pane.getByText('返回',{exact:true}).click()
+        }
+      }
+      await page.screenshot({path:path.join(run,'step'+i+'.png')})
+    }
+    if(!noPane) {
+      const pane=page.locator('.rd-report')
+      await pane.locator('.rd-case').filter({hasText:'P001'}).click()
+      await pane.locator('.inspector img.overlay').waitFor()
+      await page.screenshot({path:path.join(run,'overlay.png')})
+      const series=name=>pane.locator('.rd-sequences button').filter({hasText:name}).first()
+      const choose=id=>pane.locator('.rd-case-list button').filter({hasText:id}).click()
+      await series('T1').click()
+      await pane.locator('.rd-current').filter({hasText:'T1'}).waitFor()
+      await pane.locator('.viewer img').first().waitFor()
+      assert.equal(await pane.locator('.viewer img.overlay').count(),0)
+      await series('T2').click()
+      await pane.locator('.viewer img.overlay').waitFor()
+      await choose('P004')
+      await pane.getByText(/11\.5 mm/).waitFor()
+      assert.equal(await pane.locator('.inspector button[role=switch]').isDisabled(),true)
+      await choose('P007')
+      await pane.getByText(/outcome 缺失/).waitFor()
+      assert.equal(await pane.locator('.rd-masks button').count(),0)
+      await choose('P006')
+      assert.equal(await pane.locator('.rd-sequences button').count(),3)
+      await choose('P001')
+      await pane.locator('.viewer img.overlay').waitFor()
+      await page.setViewportSize({width:1080,height:820})
+      await pane.locator('.rd-sequences button').first().waitFor()
+      await series('T1').click()
+      await pane.locator('.rd-current').filter({hasText:'T1'}).waitFor()
+      await page.screenshot({path:path.join(run,'compact.png')})
+      await pane.getByText('返回',{exact:true}).click()
+      await pane.locator('.tabs .miss').click()
+      await pane.getByText('当前 3 / 9 组',{exact:true}).waitFor()
+      await pane.locator('.tabs .all').click()
+      await pane.getByText('当前 9 / 9 组',{exact:true}).waitFor()
+      const serialBefore=serial
+      for(const [args,n] of [['缺标签',1],['缺项',3],[target,9]]){
+        await entry.focus()
+        await page.keyboard.insertText('/imaging '+args)
+        await page.keyboard.press('Enter')
+        await pane.getByText('当前 '+n+' / 9 组',{exact:true}).waitFor()
+      }
+      await pane.getByText(/未指定必需序列/).waitFor()
+      assert.equal(await pane.getByText(/没有应收名单/).count(),0)
+      assert.equal(serial,serialBefore,'Slash commands should not contact the model')
+      console.log('PASS local slash commands, path-only roster detection and narrow pane')
+    }
+    assert.deepEqual(hashFiles(),original)
+    console.log('PASS',noPane?'DSH chat/host':'DSH chat/host/pane','and unmodified synthetic files')
+  }catch(e){
+    console.error(clean(e.stack))
+    process.exitCode=1
+    if(page){
+      console.log(clean(await page.locator('body').innerText()))
+      await page.screenshot({path:path.join(run,'failed.png')})
+    }
+  }finally{await browser?.close();server?.kill();mock.closeAllConnections();mock.close()}
+}
+async function checkPane(page,i,shown){
+  const pane=page.locator('.rd-report')
+  await pane.getByText('当前 '+shown+' / 9 组',{exact:true}).waitFor()
+  const ids=await pane.locator('.rd-case strong').allTextContents()
+  assert.equal(ids.length,shown)
+  if(i===1)assert.deepEqual(ids,['P003','P007','P009'])
+  if(i===2){
+    assert.deepEqual(ids,['P007'])
+    const output=path.join(run,'subset.csv')
+    const pending=page.waitForEvent('download')
+    await pane.getByText('导出当前',{exact:true}).click()
+    await (await pending).saveAs(output)
+    const csv=fs.readFileSync(output,'utf8')
+    assert.ok(csv.includes('P007')&&!csv.includes('P001')&&!csv.includes('P003'))
+  }
+  console.log('Pane',i+1,ids.join(','))
+}
+go()

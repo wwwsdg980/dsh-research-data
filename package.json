@@ -1,6 +1,6 @@
 {
   "name": "dsh-research-data",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "影像数据检查 · 按病例整理序列、核对缺项、复核标注并导出清单",
   "private": true,
   "license": "MIT",
@@ -19,6 +19,9 @@
   },
   "files": [
     "index.mjs",
+    "catalog.mjs",
+    "commands.mjs",
+    "host-tools.mjs",
     "client.js",
     "cordis.patch.yml",
     "engine/*.py",
@@ -41,8 +44,9 @@
   },
   "scripts": {
     "build": "node tools/build.mjs",
-    "test": "node --test tests/host.test.mjs",
-    "test:web": "node tests/dsh-web.cjs"
+    "test": "node --test tests/*.test.mjs",
+    "test:web": "node tests/dsh-web.cjs",
+    "test:chat": "node tests/dsh-chat.cjs"
   },
   "devDependencies": {
     "esbuild": "0.25.12",
