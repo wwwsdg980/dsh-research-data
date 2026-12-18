@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.cmd -text whitespace=cr-at-eol
+*.nii.gz binary
+*.png binary
+*.csv -text whitespace=cr-at-eol
+client.js linguist-generated=true

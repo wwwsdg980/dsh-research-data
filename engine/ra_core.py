@@ -1,0 +1,251 @@
+"""Local, read-only adaptations of Research Agent imaging_structure.py
+(lines 20–28, 93–148) and imaging_viewer.py (85–105, 294–324, 390–411).
+Folder and filename matches are candidates only. No project services required.
+"""
+from __future__ import annotations
+
+import gzip
+import math
+import os
+import re
+import stat
+from dataclasses import dataclass
+from itertools import product
+from pathlib import Path, PurePosixPath, PureWindowsPath
+
+import nibabel as nib
+import numpy as np
+
+GRID_TOLERANCE_MM = 0.01
+MAX_VOXELS = 64 * 1024**2
+MAX_DATA_BYTES = 256 * 1024**2
+MASK_TOKENS = {"mask", "masks", "seg", "segmentation", "segmentations", "label",
+               "labels", "roi", "rois", "dseg", "labelstr", "annotation", "annotations",
+               "勾画", "标注", "分割", "掩膜"}
+COLLECTION = MASK_TOKENS | {"image", "images", "img", "imgs", "imagestr", "imagests",
+                            "scans", "dicom", "nifti", "影像", "图像", "原图"}
+MODALITIES = {"T1", "T1C", "T1CE", "T2", "T2F", "FLAIR", "DWI", "ADC", "CT",
+              "PET", "SWI", "PD", "T2STAR", "MRA", "DCE", "MR", "MRI"}
+ALIASES = {"T1W": "T1", "T2W": "T2", "T1WCE": "T1CE"}
+CASE_PATTERN = re.compile(r"^(?:(?:case|subject|patient|sub)[-_]?[a-z0-9]+|[a-z]{0,5}\d+)$", re.I)
+CASE_PREFIX = re.compile(r"^((?:sub|subject|patient|case)[-_]?[a-z0-9]+|[a-z]{0,5}\d+)(?=[-_. ]|$)", re.I)
+CENTER_PATTERN = re.compile(r"^(?:(?:center|centre|site|hospital|institution)[-_ ]?.*|(?:中心|医院|院区).*)$", re.I)
+TIMEPOINT = re.compile(r"^(?:ses|session|visit|tp|timepoint)[-_]?[a-z0-9]+$", re.I)
+NIFTI_SUFFIX = (".nii", ".nii.gz")
+
+
+def ensure_unlinked(p: Path):
+    info = p.lstat()
+    if stat.S_ISLNK(info.st_mode) or (getattr(info, "st_file_attributes", 0) &
+                                       stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        raise ValueError("不允许符号链接、目录联接或重解析点。")
+    return info
+
+
+def check_root(root: Path) -> Path:
+    try:
+        path = Path(root)
+        if ".." in path.parts:
+            raise ValueError("根目录不接受上级路径。")
+        path = path.absolute()
+        if str(path).startswith(("//", "\\\\")):
+            raise ValueError("请选择本机目录。")
+        for part in reversed(path.parents):
+            ensure_unlinked(part)
+        if not stat.S_ISDIR(ensure_unlinked(path).st_mode):
+            raise ValueError("请选择可读的数据目录。")
+        return path
+    except OSError:
+        raise ValueError("数据目录不存在或无法访问。") from None
+
+
+def member(root: Path, rel: str) -> Path:
+    """Resolve a relative regular file without following links in its path."""
+    if not isinstance(rel, str) or not rel or "\x00" in rel or ":" in rel:
+        raise ValueError("文件路径无效。")
+    rel = rel.replace("\\", "/")
+    if PureWindowsPath(rel).anchor or any(
+        part in ("", ".", "..") or (os.name == "nt" and part.endswith((".", " ")))
+        for part in rel.split("/")
+    ):
+        raise ValueError("仅支持数据目录内的相对路径。")
+    try:
+        path = root
+        for part in rel.split("/"):
+            path /= part
+            info = ensure_unlinked(path)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("需要常规文件。")
+        return path
+    except OSError:
+        raise ValueError("文件不存在或无法访问。") from None
+
+
+def tokens(stem: str) -> list[str]:
+    return [t for t in re.split(r"[_\-. ]+", stem.casefold()) if t]
+
+
+def modality(text: str, extra=()) -> str:
+    hints = {ALIASES.get(x.upper(), x.upper()) for x in tokens(text)}
+    known = MODALITIES.union(extra) & hints
+    return next(iter(known)) if len(known) == 1 else ""
+
+
+def describe(rel: str, extra=()):
+    """Keep site + case + visit separate. Never use a collection folder as a case."""
+    parts = PurePosixPath(rel.replace("\\", "/")).parts
+    stem = re.sub(r"\.(nii(?:\.gz)?|dcm|dicom)$", "", parts[-1], flags=re.I)
+    names = tokens(stem)
+    folders = parts[:-1]
+    is_mask = bool(set(names) & MASK_TOKENS) or any(
+        d.casefold() in MASK_TOKENS for d in folders)
+    key = "_".join(t for t in names if t not in MASK_TOKENS | {"restored"})
+    mod = modality(stem, extra)
+    if not mod:
+        mod = next((m for d in reversed(folders) if (m := modality(d, extra))), "")
+    path = [d for d in folders if d.casefold() not in COLLECTION
+            and d.upper() not in MODALITIES.union(extra) and d.upper() not in ALIASES]
+    # Keep an explicit site or enclosing cohort to avoid merging repeated IDs.
+    visits = [d for d in path if TIMEPOINT.fullmatch(d)]
+    path = [d for d in path if d not in visits]
+    idx = next((i for i, d in enumerate(path) if CASE_PATTERN.fullmatch(d)), None)
+    prefix = CASE_PREFIX.match(stem)
+    case_hint = prefix[1] if prefix and not modality(prefix[1], extra) else ""
+    if idx is not None:
+        group = path[:idx + 1]
+        if case_hint and case_hint.casefold() != group[-1].casefold():
+            # A contradictory ID can never be rescued by a shared grid or modality.
+            group = []
+    else:
+        if case_hint:
+            group = path + [case_hint]
+        elif path:
+            group = path[:2] if CENTER_PATTERN.fullmatch(path[0]) else path[:1]
+        else:
+            # Flat collections can still be matched by an explicit non-modality stem.
+            first = re.split(r"[_\-. ]+", stem)[0]
+            group = [first] if first and first.casefold() not in COLLECTION and not modality(first, extra) else []
+    return "/".join(group + visits) if group else "未分组", mod, is_mask, key
+
+
+@dataclass
+class Volume:
+    shape: tuple
+    spacing: tuple
+    header: object
+    affine: np.ndarray
+
+    def metadata(self):
+        try:
+            unit = self.header.get_xyzt_units()[0]
+        except Exception:
+            unit = "unknown"
+        return {"shape": list(self.shape), "spacing": list(self.spacing), "unit": unit}
+
+
+class _VolumeError(ValueError):
+    """Only expose locally authored messages, never codec errors or paths."""
+
+
+def load_volume(path: Path):
+    """Only scalar, single-file 3D NIfTI. Check the payload, not just the header."""
+    if not path.name.lower().endswith(NIFTI_SUFFIX):
+        raise ValueError("仅支持单文件 NIfTI。")
+    try:
+        opener = gzip.open if path.name.lower().endswith(".gz") else open
+        with opener(path, "rb") as source:
+            prefix = source.read(4)
+            n = next((int.from_bytes(prefix, order) for order in ("little", "big")
+                      if int.from_bytes(prefix, order) in (348, 540)), None)
+            if n is None:
+                raise _VolumeError("无法识别 NIfTI 文件头。")
+            header_cls = nib.Nifti1Header if n == 348 else nib.Nifti2Header
+            header = header_cls(prefix + source.read(n - 4), check=False)
+            if bytes(header["magic"])[:3] != (b"n+1" if n == 348 else b"n+2"):
+                raise _VolumeError("仅支持单文件 NIfTI。")
+            shape = tuple(map(int, header.get_data_shape()))
+            dtype = header.get_data_dtype()
+            size = math.prod(shape)
+            if len(shape) != 3 or min(shape) <= 0 or dtype.kind not in "iuf":
+                raise _VolumeError("仅支持三维标量影像。")
+            if size > MAX_VOXELS or size * dtype.itemsize > MAX_DATA_BYTES:
+                raise _VolumeError("超过单体积读取上限，需单独复核。")
+            offset = float(header["vox_offset"])
+            if not n + 4 <= offset <= 8 * 1024**2 or not offset.is_integer():
+                raise _VolumeError("像素数据偏移异常。")
+            spacing = tuple(map(float, header.get_zooms()))
+            if any(not math.isfinite(v) or v <= 0 for v in spacing):
+                raise _VolumeError("体素间距无效。")
+            affine = np.asarray(header.get_best_affine(), dtype=float)
+            if not np.isfinite(affine).all() or abs(np.linalg.det(affine[:3, :3])) < 1e-12:
+                raise _VolumeError("空间变换矩阵无效。")
+            source.seek(int(offset))
+            raw = np.empty(size, dtype=dtype)
+            step = 4 * 1024**2
+            buffer = raw.view(np.uint8)
+            for start in range(0, raw.nbytes, step):
+                block = buffer[start:start + step]
+                if source.readinto(block) != len(block):
+                    raise _VolumeError("像素数据不完整。")
+            source.read(1)  # Also check the gzip trailer at the expected payload end.
+            slope, intercept = header.get_slope_inter()
+            data = raw.reshape(shape, order="F")
+            if slope is not None and (slope != 1 or intercept != 0):
+                data = data.astype(np.float64)
+                data *= slope
+                data += intercept
+            if dtype.kind == "f" or data.dtype.kind == "f":
+                if not np.isfinite(data).all():
+                    raise _VolumeError("像素含非有限值。")
+            return Volume(shape, spacing, header, affine), data
+    except _VolumeError:
+        raise
+    except Exception:
+        raise ValueError("NIfTI 文件损坏或无法读取。") from None
+
+
+def labels_of(data):
+    """Exact integer label IDs only; background zero is omitted."""
+    if np.min(data) < 0 or np.max(data) > 65535:
+        raise ValueError("标注值需为 0 至 65535 的整数。")
+    found = set()
+    for chunk in np.array_split(data, max(1, data.size // 500000), axis=2):
+        if chunk.size == 0:
+            continue
+        if chunk.dtype.kind == "f" and np.any(chunk != np.floor(chunk)):
+            raise ValueError("标注含非整数，需确认是否为概率图。")
+        found.update(int(x) for x in np.unique(chunk) if x != 0)
+    return sorted(found)
+
+
+def _grid(vol):
+    """RA physical corner check. Unknown coordinates must not enable overlays."""
+    try:
+        unit = vol.header.get_xyzt_units()[0]
+        scale = {"mm": 1.0, "meter": 1000.0, "micron": .001}.get(unit)
+        q, qc = vol.header.get_qform(coded=True)
+        s, sc = vol.header.get_sform(coded=True)
+    except Exception:
+        raise ValueError("空间坐标信息无法解析。") from None
+    if not scale or not (qc or sc):
+        raise ValueError("空间单位或坐标编码缺失，不能验证网格。")
+    corners = np.array([(*p, 1.) for p in product(*[(0, max(1, v - 1)) for v in vol.shape])]).T
+    if qc and sc:
+        delta = np.linalg.norm(((q - s) @ corners)[:3] * scale, axis=0)
+        if not np.isfinite(delta).all() or delta.max() > GRID_TOLERANCE_MM:
+            raise ValueError("文件内部 qform 与 sform 不一致。")
+    return unit, scale, corners
+
+
+def check_grid(image, mask):
+    if image.shape != mask.shape:
+        raise ValueError(f"尺寸不同，影像 {image.shape}，标注 {mask.shape}。")
+    unit, scale, corners = _grid(image)
+    mask_unit, _, _ = _grid(mask)
+    if unit != mask_unit:
+        raise ValueError("影像和标注空间单位不同。")
+    delta = np.linalg.norm(((image.affine - mask.affine) @ corners)[:3] * scale, axis=0).max()
+    if delta > GRID_TOLERANCE_MM:
+        raise ValueError(f"物理网格最大角点差 {delta:.4g} mm，超过 {GRID_TOLERANCE_MM} mm。")
+    if not np.allclose(image.spacing, mask.spacing, atol=1e-5, rtol=1e-5):
+        raise ValueError("影像与标注体素间距不同。")

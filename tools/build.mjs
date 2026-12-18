@@ -1,0 +1,10 @@
+import {createRequire} from 'node:module';
+import {readFile,writeFile} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+const require=createRequire(import.meta.url);
+const {transform}=require('esbuild');
+const f=name=>fileURLToPath(new URL('../'+name,import.meta.url));
+const source=await readFile(f('src/ui.jsx'),'utf8');
+const css=await readFile(f('src/ui.css'),'utf8');
+const {code}=await transform(source,{loader:'jsx',charset:'utf8',target:'es2022',legalComments:'none'});
+await writeFile(f('client.js'), '// Built from src/ui.jsx and src/ui.css\n'+code.replace('CSS_PLACEHOLDER',()=>JSON.stringify(css)));

@@ -1,0 +1,51 @@
+{
+  "name": "dsh-research-data",
+  "version": "0.1.0",
+  "description": "影像数据检查 · 按病例整理序列、核对缺项、复核标注并导出清单",
+  "private": true,
+  "license": "MIT",
+  "author": "wwwsdg980",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/wwwsdg980/dsh-research-data.git"
+  },
+  "keywords": ["dsh-plugin", "deepseek-harness", "nifti", "medical-imaging", "quality-control"],
+  "type": "module",
+  "exports": {
+    ".": "./index.mjs",
+    "./client": "./client.js",
+    "./package.json": "./package.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.mjs",
+    "client.js",
+    "cordis.patch.yml",
+    "engine/*.py",
+    "demo-data",
+    "icon.svg",
+    "requirements.txt",
+    "README.md",
+    "LICENSE",
+    "Start-DSH.cmd",
+    "docs"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    }
+  },
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "test": "node --test tests/host.test.mjs",
+    "test:web": "node tests/dsh-web.cjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "playwright-core": "1.56.1"
+  }
+}
