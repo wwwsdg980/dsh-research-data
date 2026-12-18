@@ -34,7 +34,7 @@ test('no tool context, passive paths, code requests or unrelated chat can activa
     '这个函数完整的实现是什么','你有多少个工具？','给我一句简短的早安问候。']){
     assert.equal(imagingIntent(message(text),'report'),undefined,text)
   }
-  for(const text of ['只看有缺项的。','只显示 HGG','仅保留 T2F','恢复全部。','这批有多少组？']){
+  for(const text of ['只看有缺项的。','只显示 HGG','仅保留 T2F','恢复全部。','这批有多少组？','dcm里面没有模态序列信息吗','只看全是0字节的组']){
     assert.equal(imagingIntent(message(text),'report').kind,'current')
   }
   assert.equal(imagingIntent(message('把这批数据整理到右栏'),'draft').kind,'draft')

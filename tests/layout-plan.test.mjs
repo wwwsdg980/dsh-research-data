@@ -144,3 +144,19 @@ test('DSH skill is model-invocable and loads from its bundled resource',async()=
   assert.equal(definition.content.startsWith('---'),false)
   assert.ok(definition.content.includes('organize_imaging_data'))
 })
+
+test('a mixed UID tree retains zero-byte counts, never names a UID as a case and accepts both sequence plans',()=>{
+  const uid='1.2.840.113619.1.101'
+  const d=createDraft('private',{layoutHash:'a'.repeat(64),files:[
+    {path:'P001/'+uid+'/1.dcm',format:'DICOM'},
+    {path:'P001/'+uid+'/2.dcm',format:'DICOM',zeroByte:true},
+    {path:'P001/'+uid+'/roi.nii.gz',format:'NIfTI',zeroByte:true}
+  ]})
+  const p=d.data
+  assert.equal(JSON.stringify(p).includes(uid),false)
+  assert.deepEqual([p.emptyDicom,p.emptyNifti],[1,1])
+  assert.deepEqual([p.levels[1].uidHints,p.levels[1].caseHints],[3,0])
+  const plan={layoutId:p.layoutId,caseLevel:1,labelLevel:0}
+  for(const sequenceLevel of [0,2])assert.equal(compileLayout(d,{...plan,sequenceLevel}).sequenceLevel,sequenceLevel)
+  assert.throws(()=>compileLayout(d,{...plan,caseLevel:2}),/UID/)
+})

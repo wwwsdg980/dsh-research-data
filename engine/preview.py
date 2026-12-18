@@ -12,7 +12,8 @@ from PIL import Image
 
 from ra_core import (check_grid, check_root, crop_offset, describe, folder_series_identity,
                      labels_of, load_volume, member, series_variant)
-from layout import Layout
+from layout import Layout, series_case
+from ra_core import series_scope
 
 
 def _png(array):
@@ -36,6 +37,9 @@ def preview(root: Path, image: str, mask: str = "", index: int | None = None, re
     base = member(root, image)
     rules = Layout(layout) if layout is not None else None
     (case, mod, is_mask, _), image_id = rules.describe(image) if rules else (describe(image), '')
+    scope = series_scope(image)
+    if scope:
+        case = series_case(scope, rules)
     if is_mask:
         raise ValueError("底图应为影像，不能使用标注。")
     signature = _signature(base)
@@ -49,12 +53,14 @@ def preview(root: Path, image: str, mask: str = "", index: int | None = None, re
     if mask:
         other = member(root, mask)
         (mc, mm, flag, _), mask_id = rules.describe(mask) if rules else (describe(mask), '')
+        if series_scope(mask):
+            mc = series_case(series_scope(mask), rules)
         same_group = case != "未分组" and case == mc and image_id == mask_id
         if not (rules and rules.case):
             a, b = folder_series_identity(image), folder_series_identity(mask)
             if a or b:
                 same_group = a == b
-        if (not flag or not same_group or (mod and mm and mod != mm)
+        if (not flag or not same_group or series_scope(mask) != scope or (mod and mm and mod != mm)
                 or series_variant(image) != series_variant(mask) or other == base):
             raise ValueError("底图与标注不属于同一候选分组或模态。")
         before = _signature(other)

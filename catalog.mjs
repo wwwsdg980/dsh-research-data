@@ -5,7 +5,11 @@ import {createDraft,compileLayout,LayoutError,sequences} from './layout-plan.mjs
 
 const missing = new Set(['absent_case','missing_modality','missing_mask','missing_label'])
 const known = new Set(sequences)
+// Mirror the engine's DICOM Modality allowlist. Never use a free-text
+// series description, UID, or folder name as a summary key.
+export const dicomModalities = Object.freeze(['CT','MR','PT','US','CR','DX','MG','NM','RTSTRUCT','SEG'])
 const has = (c, code) => c.issues.some(i => i.code === code)
+const onlyZero = c => has(c,'zero_byte') && !c.images.length && !c.masks.length && !c.fileProblems?.invalidDicom
 const status = c => !c.issues.length ? 'pass' : c.issues.some(i => missing.has(i.code)) ? 'miss' : 'review'
 const labeled = c => !!c.tableLabels?.length && c.tableLabels.every(Boolean)
 const covered = (c,required) => required.length>0 && !c.absent && !has(c,'unclassified') &&
@@ -75,6 +79,7 @@ function matches(c, {status:group, issue, modality, query, folderGroup, paired, 
   }
   if (issue === 'no_mask') return c.images.some(i => i.format === 'NIfTI') && !c.masks.length
   if (issue === 'has_mask') return c.masks.length > 0
+  if (issue === 'zero_only') return onlyZero(c)
   if (issue === 'has_directory_label') return !!b.byCase.get(c.id)
   if (issue === 'missing_directory_label') return !b.byCase.get(c.id)
   if (issue === 'has_label') return labeled(c)
@@ -86,8 +91,16 @@ function matches(c, {status:group, issue, modality, query, folderGroup, paired, 
   return !issue || has(c, issue)
 }
 
+function fileCount(value=0) {
+  check(Number.isSafeInteger(value) && value>=0,'文件数量无效。')
+  return value
+}
+
 function count(cases) {
   const r = {pass:0, miss:0, review:0, images:0, masks:0, maskCases:0, usableMaskCases:0,
+    dicomSeries:0, dicomFiles:0, dicomCases:0, dicomModalities:{},
+    emptyDicom:0, emptyNifti:0, zeroByteCases:0, zeroOnlyCases:0, invalidDicom:0, invalidDicomCases:0,
+    overLimitMasks:0, overLimitImages:0, overLimitCases:0,
     labelCases:0, tableLabels:0, unclassified:0, modalityCounts:{}, folderCounts:{}, sequenceByFolder:{},
     inventoryGroups:0, imageErrors:0, maskErrors:0, emptyMasks:0, gridMismatch:0, unmatchedMask:0,
     unknownSeries:0, duplicateGroups:0, usableMasks:0, gridFailures:0, unmatchedFiles:0,
@@ -95,7 +108,24 @@ function count(cases) {
   for (const c of cases) {
     r[status(c)]++
     if (has(c,'unclassified')) r.unclassified++
-    r.images += c.images.filter(i=>i.format==='NIfTI').length
+    // One DICOM row represents a series of readable headers, not one file.
+    // Failed headers and zero-byte files are counted separately by the engine.
+    let dicom=false
+    for (const image of c.images) {
+      if (image.format==='NIfTI') r.images++
+      if (image.format!=='DICOM') continue
+      dicom=true
+      r.dicomSeries++
+      r.dicomFiles+=fileCount(image.fileCount)
+      const m=image.modality
+      if (dicomModalities.includes(m)) r.dicomModalities[m]=(r.dicomModalities[m]||0)+1
+    }
+    if (dicom) r.dicomCases++
+    if (onlyZero(c)) r.zeroOnlyCases++
+    if (has(c,'volume_limit')) r.overLimitCases++
+    r.overLimitImages+=c.images.filter(i=>i.overLimit).length
+    r.overLimitMasks+=c.masks.filter(m=>m.overLimit).length
+    for (const field of ['emptyDicom','emptyNifti','invalidDicom']) r[field]+=fileCount(c.fileProblems?.[field])
     r.masks += c.masks.length
     if (c.masks.length) r.maskCases++
     if (c.masks.some(m=>m.state==='ok')) r.usableMaskCases++
@@ -104,6 +134,7 @@ function count(cases) {
     if (labeled(c)) r.tableLabels++
     for (const [key,code] of [['imageErrors','invalid_image'],['maskErrors','invalid_mask'],['emptyMasks','empty_mask'],
       ['gridMismatch','grid_mismatch'],['unmatchedMask','unmatched_mask'],['unknownSeries','unknown_modality'],
+      ['zeroByteCases','zero_byte'],['invalidDicomCases','invalid_dicom'],
       ['duplicateGroups','duplicate_source_id']]) if (has(c,code)) r[key]++
     for (const m of c.masks) {
       if (m.state==='ok') r.usableMasks++
@@ -199,7 +230,11 @@ export function createCatalog(engine, safeRoot, demo) {
     try {
       signal?.throwIfAborted()
       check(await safeRoot(root) === root, '目录已改变，请重新选择。')
-      const data = await engine.run({op:'scan',root,required,maskFor,manifest,labelColumn,discover:!manifest,...execution},signal)
+      const data = await engine.run({op:'scan',root,required,maskFor,manifest,labelColumn,discover:!manifest,...execution},signal,
+        ({done,total})=>{
+          if(Number.isSafeInteger(done)&&Number.isSafeInteger(total)&&total>0&&done>=0&&done<=total)
+            busy.get(sessionId).progress={done,total}
+        })
       const layout=execution?.layout
       const isDemo = root === await safeRoot(demo)
       signal?.throwIfAborted()
@@ -280,8 +315,7 @@ export function createCatalog(engine, safeRoot, demo) {
         directoryCoverage:b.config.useDirectoryLabels ? b.byCase.size : 0,
         cases:b.config.useDirectoryLabels ? b.rows.map(c=>({...c,directoryLabel:b.byCase.get(c.id)||''})) : b.rows,
         observed:b.observed, missingObserved:b.missingObserved,
-        dicomSeries:b.data.cases.reduce((n,c)=>n+c.images.filter(i=>i.format==='DICOM').length,0),
-        dicomTypes:[...new Set(b.data.cases.flatMap(c=>c.images.filter(i=>i.format==='DICOM'&&i.modality).map(i=>i.modality)))],
+        dicomSeries:b.totals.dicomSeries, dicomTypes:Object.keys(b.totals.dicomModalities),
         completeModalities:b.data.cases.filter(c=>covered(c,b.config.required)).length,
         labelCount:b.data.labelCount,
         maskValues:[...new Set(b.data.cases.flatMap(c=>c.masks.flatMap(m=>m.labels||[])))].sort((a,b)=>a-b),
@@ -297,7 +331,8 @@ export function createCatalog(engine, safeRoot, demo) {
         return filter({sessionId,filter:{directoryLabel:p.directoryLabel,...(p.paired ? {paired:p.paired}:{})},signal})
       if (p.paired) return filter({sessionId,filter:{paired:p.paired},signal})
       if (['HGG','LGG'].includes(p.status)) return filter({sessionId,filter:{folderGroup:p.status},signal})
-      if (['missing_observed','duplicate_source_id','grid_mismatch','crop_candidate','usable_mask','invalid_image','unmatched_mask','missing_directory_label'].includes(p.status))
+      if (['missing_observed','duplicate_source_id','grid_mismatch','crop_candidate','usable_mask','invalid_image',
+        'unmatched_mask','missing_directory_label','zero_byte','zero_only','volume_limit','invalid_dicom','dicom_inventory'].includes(p.status))
         return filter({sessionId,filter:{issue:p.status},signal})
       check(['pass','miss','review','all'].includes(p.status),'清单已更新，请重试。')
       return filter({sessionId,filter:{status:p.status},signal})

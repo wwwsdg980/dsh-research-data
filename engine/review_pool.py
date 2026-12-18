@@ -53,7 +53,7 @@ def _peak_cost(root, entries):
 
 
 def review_cases(root, ids, groups, required, mask_for, choices, used, extra,
-                 review, new_case, issue):
+                 review, new_case, issue, progress=None):
     """Review at most three groups concurrently, committing results in ID order."""
     order = sorted(ids, key=lambda cid: (cid.casefold(), cid))
     workers = min(_MAX_WORKERS, os.cpu_count() or 1)
@@ -62,6 +62,10 @@ def review_cases(root, ids, groups, required, mask_for, choices, used, extra,
     pending = deque()
     cost = 0
     rows = {}
+
+    def report():
+        if progress is not None:
+            progress(len(rows), len(order))
 
     def run(cid):
         selected = set()
@@ -72,21 +76,25 @@ def review_cases(root, ids, groups, required, mask_for, choices, used, extra,
         nonlocal cost
         cid, weight, future = pending.popleft()
         rows[cid], selected = future.result()
+        report()
         used.update(selected)
         cost -= weight
 
     try:
+        report()
         for cid in order:
             if cid not in groups:
                 item = new_case(cid, True)
                 issue(item, 'absent_case', '应收名单中有此编号，目录内未找到对应影像或标注。')
                 rows[cid] = item
+                report()
                 continue
             weight = _peak_cost(root, groups[cid]) if pool else None
             if weight is None:
                 while pending:
                     collect()
                 rows[cid], selected = run(cid)
+                report()
                 used.update(selected)
                 continue
             while pending and (len(pending) >= workers or cost + weight > _PIXEL_BUDGET):

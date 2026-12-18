@@ -5,14 +5,14 @@ import {buildLayoutProfile} from './layout-profile.mjs'
 
 export const sequences = ['T1','T1C','T1CE','T2','T2F','FLAIR','DWI','ADC','CT','PET','SWI','PD','T2STAR','MRA','DCE','MR','MRI']
 const sequenceHints = new Set(['unknown','image','mask',...sequences])
-const words = new Set(['SITE','TIME','CASE','CLASS','IMAGE','MASK','HGG','LGG','UNK','MORE',...sequences])
+const words = new Set(['SITE','TIME','CASE','UID','CLASS','IMAGE','MASK','HGG','LGG','UNK','MORE',...sequences])
 const codePattern = /^K(?:[1-9]|1[0-9]|2[0-4])$/
 export class LayoutError extends Error {}
 function check(condition, message='结构摘要不可用，请重新读取目录。') {
   if (!condition) throw new LayoutError(message)
 }
 const positive = v=>Number.isSafeInteger(v)&&v>=0
-const levelKeys = ['level','distinct','groups','files','directFiles','caseHints','siteHints','timeHints',
+const levelKeys = ['level','distinct','groups','files','directFiles','caseHints','uidHints','siteHints','timeHints',
   'classHints','sequenceHints','maskHints','imageHints']
 const tokenKeys = ['count','cases','directoryFiles','nameFiles']
 const numeric = (row,keys)=>Object.fromEntries(keys.map(k=>{check(positive(row[k]));return [k,row[k]]}))
@@ -20,7 +20,7 @@ const ints = keys=>Object.fromEntries(keys.map(k=>[k,{type:'integer'}]))
 const object = properties=>({type:'object',properties,additionalProperties:false,required:Object.keys(properties)})
 const list = properties=>({type:'array',items:object(properties)})
 export const profileSchema = object({
-  layoutId:{type:'string'},...ints(['files','nifti','dicom','blocked']),
+  layoutId:{type:'string'},...ints(['files','nifti','dicom','blocked','emptyDicom','emptyNifti']),
   levels:list(ints(levelKeys)),patterns:list({pattern:{type:'string'},count:{type:'integer'}}),
   tokens:list({code:{type:'string'},hint:{type:'string'},...ints(tokenKeys)})
 })
@@ -36,6 +36,7 @@ export function publicProfile(p) {
   const codes=new Set(tokens.map(t=>t.code))
   return {
     layoutId:p.layoutId,...numeric(p,['files','nifti','dicom','blocked']),tokens,
+    ...numeric({emptyDicom:0,emptyNifti:0,...p},['emptyDicom','emptyNifti']),
     levels:p.levels.map(row=>numeric(row,levelKeys)),
     patterns:p.patterns.map(({pattern,count})=>{
       check(typeof pattern==='string'&&pattern.length<=160&&/\.(nii|dcm)$/.test(pattern)&&positive(count))
@@ -49,7 +50,9 @@ export function createDraft(root, snapshot) {
   const {profile,dictionary}=buildLayoutProfile(snapshot.files)
   check(profile.files,'目录中没有支持的影像。请核对目录或影像格式。')
   check(/^[0-9a-f]{64}$/.test(snapshot.layoutHash))
-  const data=publicProfile({...profile,layoutId:randomUUID(),blocked:snapshot.blocked||0})
+  const emptyDicom=snapshot.files.filter(f=>f.zeroByte&&f.format==='DICOM').length
+  const emptyNifti=snapshot.files.filter(f=>f.zeroByte&&f.format==='NIfTI').length
+  const data=publicProfile({...profile,emptyDicom,emptyNifti,layoutId:randomUUID(),blocked:snapshot.blocked||0})
   return {data,root,dictionary,hash:snapshot.layoutHash,expires:Date.now()+15*60*1000}
 }
 
@@ -59,6 +62,9 @@ export function compileLayout(draft, args) {
   const {caseLevel,labelLevel,sequenceLevel=0,aliases=[],maskCodes=[]}=args
   const available=n=>Number.isInteger(n)&&n>0&&draft.data.levels.some(l=>l.level===n)
   check(caseLevel===-1||caseLevel===0||available(caseLevel),'病例层级不在当前结构中。')
+  const uid=draft.data.levels.find(l=>l.uidHints>0&&l.uidHints===l.files&&l.files===l.directFiles)
+  check(!uid || caseLevel===0 || caseLevel===uid.level-1,
+    'UID 层是序列目录。请用它的上一层作为病例层，序列层填 0，沿用本次 layoutId。')
   check(labelLevel===0||available(labelLevel),'标签层级不在当前结构中。')
   check(sequenceLevel===0||available(sequenceLevel),'序列层级不在当前结构中。')
   check(!labelLevel||caseLevel<=0||labelLevel<caseLevel,'标签层必须在病例层之上。')

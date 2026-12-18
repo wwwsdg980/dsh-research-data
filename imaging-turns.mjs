@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto'
 
 const skillName='imaging-curation'
 const blocked='本轮只允许影像插件处理数据。禁止使用终端、电脑操作、其他技能或文件工具。若无法继续，请停下并向用户说明。'
-const imaging=/影像|病例|模态|标注|病人|患者|序列|分割|imaging-curation|dicom|nifti|mask|\.nii\b|\b(?:MRI|CT|T1C?|T2F?|FLAIR|HGG|LGG|ROI|cases?)\b/i
+const imaging=/影像|病例|模态|标注|病人|患者|序列|分割|imaging-curation|dicom|dcm|nifti|mask|\.nii\b|\b(?:MRI|CT|T1C?|T2F?|FLAIR|HGG|LGG|ROI|cases?)\b/i
 const organize=/整理|梳理|盘点|归组|归档|检查|清点|汇总|分类|统计|organize|inventory/i
 const follow=/只看|只显示|仅保留|筛选|筛出|恢复全部|待复核|缺项|缺标签|有标签|配对|网格|裁剪|叠加|重新分组|缺少|齐全|完整|有多少|多少组|有几个|几例|^全部[。！]?$/i
 const unrelated=/照片|发票|文档|账单|账本|财务|报表|代码|脚本|源码|音乐|视频|PDF|Excel|Word|\.xlsx?\b|\.csv\b/i
@@ -53,7 +53,8 @@ export function imagingIntent(message,stage) {
   const explicit=/imaging-curation|影像整理技能|影像插件/i.test(text) && (organize.test(text)||follow.test(text)||/结构|清单/.test(text))
   const draft=stage==='draft' && (domain||/整理|梳理|第.{1,3}层|标签|结构|右栏|K\d+/i.test(text))
   const report=stage==='report' && (
-    domain && /汇总|解释|查看|列出|分析|整理|筛|核对|多少|怎么|情况/.test(text) ||
+    domain && /汇总|解释|查看|列出|分析|整理|筛|核对|多少|怎么|情况|信息|有没有|哪些|是否|没有/.test(text) ||
+    /零字节|0\s*(?:字节|KB)|空文件|空目录/i.test(text) ||
     follow.test(text) && (domain||/待复核|缺项|缺标签|有标签|配对|网格|这批|清单|标签|之中|其中|缺[少失]|多少组|^(?:恢复)?全部[。！]?$/i.test(text)))
   if(explicit||draft||report)return {kind:stage==='draft'?'draft':'current'}
 }

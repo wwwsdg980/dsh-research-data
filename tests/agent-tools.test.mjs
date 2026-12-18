@@ -128,6 +128,32 @@ test('only numeric counts and allowed folder and sequence names reach the model'
     !err.message.includes('private-id') && !err.message.includes(demo))
 })
 
+test('DICOM summaries expose only typed counts and allowlisted modality codes, including after a filter',async()=>{
+  const {manager,defs,describe,filter,filters}=setup()
+  const counts={...stats,dicomSeries:5,dicomFiles:58,dicomCases:3,dicomModalities:{MR:2,CT:1,SEG:1},
+    emptyDicom:4,emptyNifti:2,zeroByteCases:1,invalidDicom:2,invalidDicomCases:1}
+  const raw={...counts,seriesDescription:'private description',seriesNumber:987654,
+    dicomTypes:['secret'],dicomModalities:{...counts.dicomModalities,secret:1,T1:2},
+    cases:[{id:'private',images:[{seriesNumber:123,seriesDescription:'secret'}]}]}
+  manager.describe=async()=>raw
+  manager.filter=async opts=>{filters.push(opts);return raw}
+  const tool=defs.get('filter_imaging_data')
+  assert.ok(tool.parameters.properties.issue.enum.includes('zero_byte'))
+  assert.equal(tool.output.schema.properties.dicomModalities.additionalProperties,false)
+  assert.deepEqual(await describe(),counts)
+  for (const issue of ['zero_byte','invalid_dicom','dicom_inventory']) {
+    const result=await filter({issue})
+    assert.deepEqual(filters.at(-1).filter,{issue})
+    assert.deepEqual(result,counts)
+    assert.deepEqual(JSON.parse(tool.output.render({},result)[0].text),counts)
+  }
+  for (const bad of [{dicomFiles:-1},{dicomCases:1.5},{emptyDicom:'private'},
+    {invalidDicomCases:null},{dicomModalities:{MR:'secret'}},{dicomModalities:[]}]) {
+    manager.describe=async()=>({...raw,...bad})
+    await assert.rejects(describe(),err=>/统计不可用/.test(err.message) && !/private|secret/.test(err.message))
+  }
+})
+
 test('filters use only the current session and distinguish replacement from refinement', async () => {
   const {exec, filters, filter} = setup()
   await filter({})

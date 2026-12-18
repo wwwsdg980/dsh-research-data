@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
+from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path, PurePosixPath
 from collections import Counter, defaultdict
@@ -15,13 +17,13 @@ import stat
 import warnings
 import numpy as np
 
-from ra_core import (NIFTI_SUFFIX, check_grid, check_root, crop_offset, describe, ensure_unlinked,
-                     folder_series_identity, labels_of, load_volume, member, series_variant)
+from ra_core import (NIFTI_SUFFIX, VolumeLimitError, check_grid, check_root, crop_offset, describe, ensure_unlinked,
+                     folder_series_identity, labels_of, load_volume, member, series_variant, series_scope)
 from review_pool import review_cases
-from layout import Layout
+from layout import Layout, series_case
 
 
-def _paths(root, counts, manifest=None, digest=None):
+def _paths(root, counts, manifest=None, digest=None, empty=None):
     stack = [root]
     while stack:
         folder = stack.pop()
@@ -69,6 +71,8 @@ def _paths(root, counts, manifest=None, digest=None):
                 if fmt:
                     counts[fmt] += 1
                     rel = path.relative_to(root).as_posix()
+                    if empty is not None and meta.st_size == 0:
+                        empty.add(rel)
                     if digest is not None:
                         digest.update(f'{fmt}:{meta.st_size}:{meta.st_mtime_ns}:{rel}\0'.encode('utf-8', 'surrogatepass'))
                     yield rel, fmt
@@ -76,33 +80,70 @@ def _paths(root, counts, manifest=None, digest=None):
                     counts["ignored"] += 1
 
 
-def _inventory(root, manifest=None, *, fingerprint=False):
+def _inventory(root, manifest=None, *, fingerprint=False, empty=None):
     counts = Counter()
     digest = hashlib.sha256() if fingerprint else None
-    files = list(_paths(root, counts, manifest, digest))
+    files = list(_paths(root, counts, manifest, digest, empty))
     if digest is not None:
         digest.update(f'blocked:{counts["blocked"]}'.encode())
     return files, counts, digest.hexdigest() if digest is not None else None
 
 
 def probe_layout(root):
-    files, counts, fingerprint = _inventory(check_root(root), fingerprint=True)
-    return {'files': [{'path': rel, 'format': fmt} for rel, fmt in files],
+    empty = set()
+    files, counts, fingerprint = _inventory(check_root(root), fingerprint=True, empty=empty)
+    return {'files': [{'path': rel, 'format': fmt, **({'zeroByte': True} if rel in empty else {})}
+                      for rel, fmt in files],
             'blocked': counts['blocked'], 'layoutHash': fingerprint}
 
 
 def _dicom(path: Path):
-    """Allowlist two header fields. Do not fetch names, IDs, descriptions or pixels."""
+    """Only series fields. Free-text series descriptions stay in the local viewer."""
     import pydicom
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        ds = pydicom.dcmread(path, stop_before_pixels=True,
-                             specific_tags=["Modality", "SeriesInstanceUID"])
-        uid = str(ds.get("SeriesInstanceUID", ""))
-        mod = str(ds.get("Modality", "")).upper()
-    if not uid:
+    ds = pydicom.dcmread(path, stop_before_pixels=True,
+                         specific_tags=["Modality", "SeriesInstanceUID", "SeriesNumber", "SeriesDescription"])
+    uid = str(ds.get("SeriesInstanceUID", "") or "")
+    mod = str(ds.get("Modality", "")).upper()
+    if not uid or not pydicom.uid.UID(uid).is_valid:
         raise ValueError("缺少序列标识。")
-    return uid, mod if mod in {"CT", "MR", "PT", "US", "CR", "DX", "MG", "NM", "RTSTRUCT", "SEG"} else ""
+    if mod not in {"CT", "MR", "PT", "US", "CR", "DX", "MG", "NM", "RTSTRUCT", "SEG"}:
+        mod = ""
+    number = str(ds.get("SeriesNumber", ""))
+    description = str(ds.get("SeriesDescription", "") or "")
+    return uid, mod, number if re.fullmatch(r'-?[0-9]{1,12}', number) else "", ''.join(
+        ch for ch in description[:96] if ch.isprintable()).strip()
+
+
+def _series_rows(root, paths, problems):
+    """Read each nonempty header, bound pending I/O, and aggregate errors per case."""
+    def read(rel):
+        try:
+            return _dicom(member(root, rel))
+        except ImportError as exc:
+            raise ValueError("缺少 DICOM 依赖 pydicom，请先安装 requirements.txt。") from exc
+        except Exception:
+            return None
+
+    series = {}
+    conflicts = set()
+    with warnings.catch_warnings(), ThreadPoolExecutor(max_workers=6) as pool:
+        warnings.simplefilter("ignore")
+        for start in range(0, len(paths), 256):
+            batch = paths[start:start+256]
+            results = pool.map(read, batch) if len(batch) >= 8 else map(read, batch)
+            for rel, result in zip(batch, results):
+                if result is None:
+                    problems["invalidDicom"] += 1
+                    continue
+                uid, mod, number, description = result
+                row = series.setdefault(uid, {"path": rel, "format": "DICOM", "modality": mod,
+                                              "seriesNumber": number, "seriesDescription": description,
+                                              "shape": [], "spacing": [], "fileCount": 0})
+                row["fileCount"] += 1
+                parent = series_scope(rel)
+                if (parent and parent.name != uid) or row["modality"] != mod:
+                    conflicts.add(uid)
+    return list(series.values()), len(conflicts)
 
 
 def _new_case(cid, absent=False):
@@ -120,28 +161,23 @@ def _new_mask(rel):
     return {"path": rel, "image": "", "state": "unmatched", "shape": [], "labels": []}
 
 
-def _review(root, cid, entries, required, mask_for, choices, used, extra, *, descriptors=None):
+def _review(root, cid, entries, required, mask_for, choices, used, extra, *, descriptors=None, empty=None):
     case = _new_case(cid)
     if cid == "未分组":
         _issue(case, "unclassified", "无法从目录或文件名识别研究编号，请先确认归属。")
-    names, volumes, series, variants = {}, {}, {}, {}
+    names, volumes, dicom_paths, variants, scopes = {}, {}, [], {}, {}
+    problems = {"emptyDicom": 0, "emptyNifti": 0, "invalidDicom": 0}
     for rel, fmt in sorted(entries):
+        if empty and rel in empty:
+            problems["emptyDicom" if fmt == "DICOM" else "emptyNifti"] += 1
+            continue
+        if fmt == "DICOM":
+            dicom_paths.append(rel)
+            continue
         _, mod, is_mask, key = descriptors[rel] if descriptors and rel in descriptors else describe(rel, extra)
         names[rel] = (mod, key)
         variants[rel] = series_variant(rel)
-        if fmt == "DICOM":
-            try:
-                uid, dmod = _dicom(member(root, rel))
-            except ImportError as exc:
-                raise ValueError("缺少 DICOM 依赖 pydicom，请先安装 requirements.txt。") from exc
-            except Exception:
-                _issue(case, "invalid_dicom", f"{rel}：DICOM 序列头无法读取，需复核原件。")
-                continue
-            # The representative path stays relative; UID never enters the result.
-            row = series.setdefault(uid, {"path": rel, "format": fmt, "modality": dmod,
-                                          "shape": [], "spacing": [], "fileCount": 0})
-            row["fileCount"] += 1
-            continue
+        scopes[rel] = series_scope(rel)
         if is_mask:
             row = _new_mask(rel)
             row["modality"] = mod
@@ -162,14 +198,32 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra, *, des
                 volumes[rel] = vol
             finally:
                 del pixels
+        except VolumeLimitError as exc:
+            row["overLimit"] = True
+            if is_mask:
+                row["state"] = "limit"
+            _issue(case, "volume_limit", f"{rel}：{exc}", rel)
         except ValueError as exc:
             if is_mask:
                 row["state"] = "invalid"
             _issue(case, "invalid_mask" if is_mask else "invalid_image",
                    f"{rel}：{'标注' if is_mask else '影像'}读取或校验失败。{exc}", rel)
-    case["images"].extend(series.values())
-    if series:
-        _issue(case, "dicom_inventory", f"DICOM 仅清点 {len(series)} 个序列头，未检查像素，不能在此叠加标注。")
+    local_series = {}
+    if dicom_paths:
+        series, conflicts = _series_rows(root, dicom_paths, problems)
+        case["images"].extend(series)
+        if conflicts:
+            _issue(case, "invalid_dicom", f"{conflicts} 套序列的 UID 与目录名或模态信息不一致，请复核。")
+        if series:
+            _issue(case, "dicom_inventory", f"DICOM 已按序列头清点 {len(series)} 套，未检查像素，不能在此叠加标注。")
+        if not conflicts:
+            local_series = {s: item["path"] for item in series if (s := series_scope(item["path"]))}
+    if any(problems.values()):
+        case["fileProblems"] = problems
+        if problems["emptyDicom"] or problems["emptyNifti"]:
+            _issue(case, "zero_byte", f"0 字节文件已排除。DICOM {problems['emptyDicom']} 份，NIfTI {problems['emptyNifti']} 份。")
+        if problems["invalidDicom"]:
+            _issue(case, "invalid_dicom", f"{problems['invalidDicom']} 份非空 DICOM 序列头无法读取。")
     images = [r for r in case["images"] if r["format"] == "NIfTI"]
     by_mod = defaultdict(list)
     for row in images:
@@ -186,7 +240,8 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra, *, des
     for mask in case["masks"]:
         rel = mask["path"]
         mod, key = names[rel]
-        eligible = [im for im in images if variants[im["path"]] == variants[rel] and
+        eligible = [im for im in images if scopes[im["path"]] == scopes[rel] and
+                    variants[im["path"]] == variants[rel] and
                     (not mod or not im["modality"] or im["modality"] == mod)]
         mask["eligible"] = [i["path"] for i in eligible if i["path"] in volumes]
         # A manual selection is authoritative only for the relation, never for QC.
@@ -210,7 +265,10 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra, *, des
             target_present = True
         if len(candidates) != 1:
             is_ambiguous = len(candidates) > 1
-            if mask["state"] not in {"empty", "invalid"}:
+            # This documents co-location only. It never authorizes an overlay.
+            if not candidates and scopes[rel] in local_series:
+                mask["dicomFolderHint"] = local_series[scopes[rel]]
+            if mask["state"] not in {"empty", "invalid", "limit"}:
                 mask["state"] = "ambiguous" if is_ambiguous else "unmatched"
             if is_ambiguous:
                 ambiguous_mod.update(names[p][0] for p in candidates)
@@ -222,7 +280,7 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra, *, des
         mask["image"] = image
         linked[image].append(rel)
         if rel not in volumes or image not in volumes:
-            mask["state"] = "invalid"
+            mask["state"] = "limit" if mask.get("overLimit") or any(i["path"] == image and i.get("overLimit") for i in images) else "invalid"
             continue
         try:
             check_grid(volumes[image], volumes[rel])
@@ -250,7 +308,7 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra, *, des
 
 
 def scan(root: Path, required: list[str], mask_for: str, expected: list[str] | None = None,
-         choices: dict | None = None, manifest=None, layout=None, expected_layout_hash=None):
+         choices: dict | None = None, manifest=None, layout=None, expected_layout_hash=None, progress=None):
     root = check_root(root)
     required = list(dict.fromkeys(s.strip().upper() for s in required if s.strip()))
     mask_for = mask_for.strip().upper()
@@ -263,31 +321,41 @@ def scan(root: Path, required: list[str], mask_for: str, expected: list[str] | N
         raise ValueError("人工对应项应为标注相对路径与影像相对路径的映射。")
     rules = Layout(layout) if layout is not None else None
     groups, used, descriptors = defaultdict(list), set(), {}
-    files, counts, fingerprint = _inventory(root, manifest, fingerprint=expected_layout_hash is not None)
+    empty = set()
+    files, counts, fingerprint = _inventory(root, manifest, fingerprint=expected_layout_hash is not None, empty=empty)
     if expected_layout_hash is not None and expected_layout_hash != fingerprint:
         raise ValueError("影像目录已变化，请重新探查后再整理。")
     # Only infer a second numbering system if every volume in this directory
     # carries the same long numeric prefix. Never combine separate directories.
     evidence = defaultdict(list)
     for rel, fmt in files:
-        if fmt == "NIfTI" and not (rules and rules.case):
+        if fmt == "NIfTI" and not (rules and rules.case) and rel not in empty:
             evidence[PurePosixPath(rel).parent.as_posix()].append(folder_series_identity(rel))
     inferred = {parent: pairs[0][1] for parent, pairs in evidence.items()
                 if len(pairs) >= 2 and pairs[0] and len(set(pairs)) == 1}
-    secondary = {}
+    secondary, dicom_groups = {}, {}
     for rel, fmt in files:
         # DICOM instance filenames commonly contain slice numbers, never use
         # those as case IDs. Series grouping uses the header within the folder.
-        grouping_name = rel if fmt == "NIfTI" else PurePosixPath(rel).with_name("image.dcm").as_posix()
-        parent = PurePosixPath(rel).parent.as_posix()
-        if fmt == "NIfTI" and rules:
+        parent = rel.rpartition('/')[0]
+        if fmt == "DICOM":
+            if parent not in dicom_groups:
+                uid_folder = series_scope(rel)
+                name = PurePosixPath(rel).with_name("image.dcm").as_posix()
+                dicom_groups[parent] = series_case(uid_folder, rules) if uid_folder else describe(name, extra)[0]
+            cid = dicom_groups[parent]
+        elif series_scope(rel):
+            cid = series_case(series_scope(rel), rules)
+            if rules:
+                descriptors[rel] = rules.describe(rel, extra)[0]
+        elif rules:
             descriptor, source = rules.describe(rel, extra)
             descriptors[rel] = descriptor
             cid = parent if parent in inferred else descriptor[0]
             if rules.case > 0 and secondary.setdefault(cid, source) != source:
                 raise ValueError("同一病例层下存在不同文件编号，请重新核对分组。")
         else:
-            cid = parent if fmt == "NIfTI" and parent in inferred else describe(grouping_name, extra)[0]
+            cid = parent if parent in inferred else describe(rel, extra)[0]
         groups[cid].append((rel, fmt))
     inferred.update({cid: code for cid, code in secondary.items() if code})
     frequencies = Counter(inferred.values())
@@ -298,9 +366,9 @@ def scan(root: Path, required: list[str], mask_for: str, expected: list[str] | N
             if not v or v.startswith(("/", "\\")) or ":" in v or ".." in v.split("/"):
                 raise ValueError("应收编号无效，请使用相对研究编号。")
             ids.add(v)
-    reviewer = partial(_review, descriptors=descriptors) if descriptors else _review
+    reviewer = partial(_review, descriptors=descriptors, empty=empty) if descriptors or empty else _review
     cases = review_cases(root, ids, groups, required, mask_for, choices, used, extra,
-                         reviewer, _new_case, _issue)
+                         reviewer, _new_case, _issue, progress)
     for item in cases:
         cid = item["id"]
         if item["absent"] or cid == "未分组":

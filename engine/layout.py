@@ -3,7 +3,18 @@ import re
 from pathlib import PurePosixPath
 
 from ra_core import (ALIASES, CASE_PATTERN, CASE_PREFIX, COLLECTION, MASK_TOKENS,
-                     MODALITIES, TIMEPOINT, describe, modality, tokens)
+                     MODALITIES, TIMEPOINT, describe, modality, tokens, series_scope)
+
+
+def series_case(parent, rules=None):
+    """Keep the whole path above a UID folder, even for nonstandard case names."""
+    folders = parent.parent.parts
+    if rules and (rules.case < 0 or rules.case > len(folders) or
+                  rules.sequence not in (0, len(folders) + 1)):
+        raise ValueError("序列 UID 目录不能作为病例编号。请把病例层设为其上一级，序列层设为 0。")
+    if rules and rules.case and rules.case != len(folders):
+        raise ValueError("序列 UID 目录与病例层之间有未解释的目录，请核对病例层级。")
+    return '/'.join(folders) or '未分组'
 
 
 def _token(value):
@@ -74,6 +85,11 @@ class Layout:
     def describe(self, rel, extra=()):
         """Return the regular descriptor plus secondary ID evidence for the case."""
         cid, mod, mask, key = describe(rel, extra, aliases=self.aliases, mask_tokens=self.masks)
+        uid_parent = series_scope(rel)
+        if uid_parent:
+            # DICOM instance/segmentation numbers are not secondary case IDs.
+            # Pairing also requires the same series directory in scan and preview.
+            return (series_case(uid_parent, self), mod, mask, key), ''
         parts = PurePosixPath(rel.replace('\\', '/')).parts
         folders = parts[:-1]
         stem = re.sub(r'\.nii(?:\.gz)?$', '', parts[-1], flags=re.I)

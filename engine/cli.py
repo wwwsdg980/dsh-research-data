@@ -140,7 +140,7 @@ def discover_table(root, column, notes):
         return empty
 
 
-def run(arg):
+def run(arg, progress=None):
     root = check_root(Path(arg['root']))
     if not root.is_dir() or root.parent == root:
         raise ValueError("请选择具体的数据文件夹。")
@@ -158,7 +158,7 @@ def run(arg):
         is_roster = ids is not None
     data = scan(root, arg.get('required', []), arg.get('maskFor', ''), ids if is_roster else None,
                 choices=arg.get('choices') or {}, manifest=name, layout=arg.get('layout'),
-                expected_layout_hash=arg.get('expectedLayoutHash'))
+                expected_layout_hash=arg.get('expectedLayoutHash'), progress=progress)
     data['manifestName'] = name
     data['isRoster'] = is_roster
     data['expectedCount'] = len(ids) if is_roster else None
@@ -180,13 +180,17 @@ def run(arg):
                 row['issues'].append({'code': 'extra_case', 'message': '应收名单外的资料，请确认编号。'})
     return data
 
+def report_progress(done, total):
+    print(json.dumps({'progress': {'done': done, 'total': total}}), flush=True)
+
+
 if __name__ == '__main__':
     sys.stdin.reconfigure(encoding='utf-8')
     sys.stdout.reconfigure(encoding='utf-8')
     for line in sys.stdin:
         try:
             arg = json.loads(line)
-            answer = run(arg)
+            answer = run(arg, progress=report_progress if arg.get('progress') else None)
             print(json.dumps({'value':answer}, ensure_ascii=False, allow_nan=False), flush=True)
         except Exception as e:
             msg = str(e) if isinstance(e, ValueError) else "读取失败，请检查所选目录或文件格式。"

@@ -56,26 +56,33 @@ export function worker() {
       if(child!==c || !pending)return
       try{
         const answer=JSON.parse(line)
+        if (answer.progress) {
+          pending.progress?.(answer.progress)
+          return
+        }
         pending(answer.error?new Error(answer.error):null,answer.value)
       }catch{pending(new Error('无法解析影像引擎的响应。'))}
     })
   }
-  function run(payload,signal) {
+  function run(payload,signal,progress) {
     check(count<12,'请求过多，请稍后再试。')
     count++
     const task=queue.then(()=>new Promise((resolve,reject)=>{
       if (disposed || signal?.aborted) return reject(new Error('请求已取消。'))
       clearTimeout(idle)
       if(!child)start()
-      const timeout=setTimeout(stop,payload.op==='preview'?30000:180000)
+      // Large DICOM studies may take many minutes. A case completing renews
+      // the idle timeout, while cancellation still terminates the worker.
+      const timeout=setTimeout(stop,payload.op==='preview'?30000:payload.op==='scan'?720000:180000)
       pending=(e,v)=>{
         signal?.removeEventListener('abort',stop)
         pending=null;clearTimeout(timeout)
         if(!disposed && child)idle=setTimeout(stop,180000).unref()
         if(e)reject(e);else resolve(v)
       }
+      if(progress)pending.progress=value=>{timeout.refresh();progress(value)}
       signal?.addEventListener('abort',stop,{once:true})
-      child.stdin.write(JSON.stringify(payload)+'\n')
+      child.stdin.write(JSON.stringify(progress?{...payload,progress:true}:payload)+'\n')
     })).finally(()=>{count--})
     queue=task.catch(()=>{})
     return task

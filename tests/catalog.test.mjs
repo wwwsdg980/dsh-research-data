@@ -129,6 +129,50 @@ test('the catalog is read-only, session-scoped and bound to the selected rows', 
   assert.deepEqual(await fingerprint(), before)
 })
 
+test('DICOM headers, zero-byte files and empty foregrounds are separate and follow the current view', async t=>{
+  const sessionId='mixed'
+  const dicom=(modality,fileCount)=>({format:'DICOM', modality, fileCount, path:'private/instance.dcm',
+    seriesDescription:'private description', seriesNumber:987654})
+  const nifti={format:'NIfTI',modality:'T2',shape:[2,2,2],path:'private/T2.nii'}
+  const issues=(...codes)=>codes.map(code=>({code,message:'private detail'}))
+  const cases=[
+    {id:'privateA',images:[dicom('MR',10),dicom('MR',4),nifti],masks:[],
+      issues:issues('dicom_inventory','zero_byte','invalid_dicom'),
+      fileProblems:{emptyDicom:2,emptyNifti:1,invalidDicom:3}},
+    {id:'privateB',images:[dicom('CT',4),dicom('private-modality',1)],masks:[],
+      issues:issues('dicom_inventory')},
+    {id:'privateC',images:[],masks:[],issues:issues('zero_byte','zero_byte','invalid_dicom'),
+      fileProblems:{emptyNifti:2,invalidDicom:1}},
+    {id:'privateD',images:[nifti],masks:[{path:'private/roi.nii',labels:[],state:'empty'}],
+      issues:issues('empty_mask')}
+  ]
+  let calls=0
+  const catalog=createCatalog({async run(){calls++;return {cases,fileCount:31,labelFields:[]}}},async x=>x,root)
+  t.after(()=>catalog.close())
+  const report=()=>catalog.rpc('sessionReport',{sessionId})
+  const select=async status=>catalog.rpc('sessionFilter',{sessionId,status,revision:(await report()).revision})
+  const counts=r=>[r.dicomCases,r.dicomSeries,r.dicomFiles,r.dicomModalities,
+    r.zeroByteCases,r.emptyDicom,r.emptyNifti,r.invalidDicomCases,r.invalidDicom]
+  const initial=await catalog.scan({sessionId,root})
+  assert.deepEqual(counts(initial),[2,4,19,{MR:2,CT:1},2,2,3,2,4])
+  assert.deepEqual([initial.images,initial.masks,initial.emptyMasks,initial.modalityCounts],[2,1,1,{T2:2}])
+  assert.doesNotMatch(JSON.stringify(initial),/private|seriesDescription|seriesNumber|987654/)
+  assert.deepEqual((await report()).dicomTypes,['MR','CT'])
+  const zero=await select('zero_byte')
+  assert.deepEqual(ids(await report()),['privateA','privateC'])
+  assert.deepEqual(counts(zero),[1,2,14,{MR:2},2,2,3,2,4])
+  assert.deepEqual(catalog.describe({sessionId}),zero)
+  assert.deepEqual(counts((await report()).totals),counts(initial))
+  const narrowed=catalog.filter({sessionId,filter:{issue:'dicom_inventory'},refine:true})
+  assert.deepEqual(counts(narrowed),[1,2,14,{MR:2},1,2,1,1,3])
+  assert.equal((await select('invalid_dicom')).shown,2)
+  assert.deepEqual(counts(await select('dicom_inventory')),[2,4,19,{MR:2,CT:1},1,2,1,1,3])
+  const empty=catalog.filter({sessionId,filter:{issue:'empty_mask'}})
+  assert.deepEqual(counts(empty),[0,0,0,{},0,0,0,0,0])
+  assert.equal(empty.emptyMasks,1)
+  assert.equal(calls,1)
+})
+
 test('filtering never calls the worker and a cancelled replacement preserves the previous scan', async () => {
   const sessionId = 'catalog'
   let calls = 0

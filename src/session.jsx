@@ -16,7 +16,7 @@
         const {tab}=useTabInfo()
         const status=useStatus(sessionId)
         const revision=status===undefined ? tab.navigation.params?.revision||'' : status?.revision||''
-        return <Report key={sessionId} call={call} sessionId={sessionId} revision={revision}/>
+        return <Report key={sessionId} call={call} sessionId={sessionId} revision={revision} progress={status?.progress}/>
       }
 
       function Reopen({sessionId}){
@@ -35,7 +35,13 @@
 
       function accept(sessionId,status){
         const previous=reports.get(sessionId)
-        if(previous?.revision===status?.revision)return
+        if(previous?.revision===status?.revision){
+          if(previous?.progress?.done!==status?.progress?.done){
+            reports.set(sessionId,status)
+            for(const update of listeners)update()
+          }
+          return
+        }
         if(status){
           // A closed tab stays closed until a *new* result, including on reload.
           // Never put a data path, case identifier or report in browser storage.

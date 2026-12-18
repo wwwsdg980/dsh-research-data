@@ -1,12 +1,13 @@
 import {lstat, realpath} from 'node:fs/promises'
 import path from 'node:path'
 import {fileURLToPath} from 'node:url'
+import {dicomModalities} from './catalog.mjs'
 import {LayoutError,publicProfile,profileSchema,sequences as modalities} from './layout-plan.mjs'
 
 export const toolInject = ['tools', 'workingDirectory', 'workspaceRegistry']
 const demo = fileURLToPath(new URL('./demo-data', import.meta.url))
 const issues = ['missing_modality', 'missing_mask', 'absent_case', 'extra_case', 'no_mask',
-  'empty_mask', 'invalid_mask', 'invalid_image', 'invalid_dicom', 'grid_mismatch',
+  'empty_mask', 'invalid_mask', 'invalid_image', 'invalid_dicom', 'zero_byte', 'zero_only', 'volume_limit', 'grid_mismatch',
   'unmatched_mask', 'ambiguous_mask', 'multiple_images', 'multiple_masks',
   'unknown_modality', 'unclassified', 'dicom_inventory', 'missing_label', 'has_label', 'has_mask',
   'complete_modalities','mask_foreground','usable_mask','missing_observed','duplicate_source_id','crop_candidate',
@@ -128,7 +129,7 @@ const filterParams = {
   paired:{type:'array',items:{type:'string',enum:modalities},description:'每个指定序列都要有唯一影像和唯一对应的非空、网格一致的 Mask。可传多个序列取交集。仅表示配对候选。'},
   status: {type:'string', enum:statuses, description:'全部、未见异常、有缺项、待复核对应 all、pass、miss、review。'},
   folderGroup: {type:'string', enum:folderGroups, description:'按上级目录来源筛选，可叠加其他条件。不能据此判定病理分级。'},
-  issue: {type:'string', enum:issues, description:'has_mask 有标注，no_mask 有影像但无任何标注，missing_mask 缺指定标注，absent_case 名单中整例未收。has_label 和 missing_label 优先查病例表，未指定表格列时查目录标签。has_directory_label、missing_directory_label 专查目录标签。'},
+  issue: {type:'string', enum:issues, description:'zero_byte 含零字节文件，empty_mask 标注无前景，invalid_dicom 序列头异常，dicom_inventory 有可清点的 DICOM 序列。has_mask 有标注，no_mask 有影像但无任何标注，missing_mask 缺指定标注，absent_case 名单中整例未收。has_label 和 missing_label 优先查病例表，未指定表格列时查目录标签。has_directory_label、missing_directory_label 专查目录标签。'},
   modality: {type:'string', enum:modalities, description:'筛选缺少该必需序列的病例，仅与 missing_modality 搭配。'},
   query: {type:'string', description:'用户已明确给出的研究编号或编号片段。'},
   refine: {type:'boolean', description:'仅在用户要求在当前筛选结果中进一步筛选时设为 true，默认为 false。'}
@@ -183,6 +184,8 @@ function filterRules(args) {
 
 const counts = ['total', 'shown', 'pass', 'miss', 'review']
 const optionalCounts = ['files', 'received', 'completeModalities', 'unclassified', 'images','directoryLabels','directoryClasses',
+  'dicomSeries','dicomFiles','dicomCases','emptyDicom','emptyNifti','zeroByteCases','zeroOnlyCases','invalidDicom','invalidDicomCases',
+  'overLimitMasks','overLimitImages','overLimitCases',
   'masks', 'maskCases', 'usableMaskCases', 'labelCases', 'inventoryGroups', 'imageErrors',
   'maskErrors', 'emptyMasks', 'gridMismatch', 'unmatchedMask', 'unknownSeries', 'completeObserved',
   'duplicateGroups', 'usableMasks', 'gridFailures', 'unmatchedFiles','shapeFailures','coordinateFailures','cropCandidates','cropGroups']
@@ -193,6 +196,7 @@ const schema = {
   properties:{
     ...countFields([...counts, ...optionalCounts]),
     tableLabels:{oneOf:[{type:'integer'}, {type:'null'}]},
+    dicomModalities:countMapSchema(dicomModalities),
     modalityCounts:countMapSchema(modalities),
     pairedCounts:countMapSchema(modalities),
     folderCounts:countMapSchema(folderGroups),
@@ -223,6 +227,7 @@ function summary(result) {
   if (Object.hasOwn(result, 'tableLabels')) {
     output.tableLabels = result.tableLabels === null ? null : count(result.tableLabels)
   }
+  if (Object.hasOwn(result,'dicomModalities')) output.dicomModalities = countMap(result.dicomModalities, dicomModalities)
   if (result.modalityCounts) output.modalityCounts = countMap(result.modalityCounts, modalities)
   if (result.pairedCounts) output.pairedCounts = countMap(result.pairedCounts, modalities)
   if (result.folderCounts) output.folderCounts = countMap(result.folderCounts, folderGroups)
@@ -233,6 +238,9 @@ function summary(result) {
 }
 
 const meaning = 'total 和 files 是整批组数和文件数，shown 是当前匹配数。' +
+  '当前筛选中，dicomSeries、dicomFiles、dicomCases 分别是读头成功的 DICOM 序列套数、文件数、涉及组数。dicomModalities 按已识别模态统计套数。DICOM 仅清点序列头，不能据此判断像素或配对。' +
+  'emptyDicom、emptyNifti 是零字节文件数，zeroByteCases 是涉及组数，zeroOnlyCases 是支持的文件全部为零字节的组数（筛选 zero_only）。received 按目录计，包含这些组。invalidDicom 为非空 DICOM 读头失败数，invalidDicomCases 是序列头异常组数。' +
+  'overLimitImages、overLimitMasks 和 overLimitCases 是超过单体积内存上限而未核验的影像数、标注数与涉及组数（筛选 volume_limit），不能视为损坏。' +
   'pairedCounts 按序列统计唯一且可叠加的候选组数，未确认标签语义和身份。shapeFailures 为尺寸不同、coordinateFailures 为同尺寸空间校验失败的 Mask 文件数。' +
   'cropCandidates 为尺寸不同中疑似裁剪的文件数，cropGroups 为涉及组数。仅供人工复核，不能作为通过。' +
   'received 为实收编号组，completeModalities 为所需序列均检出的组数，images 是 NIfTI 影像文件数，modalityCounts 按组计。maskCases 有标注，usableMaskCases 至少有一份可叠加，' +
@@ -327,8 +335,10 @@ export function registerTools(ctx, manager, turns) {
       manager.filter({sessionId, ...filterRules(args), signal:exec.signal}))
   register('probe_imaging_layout',
     '首次整理新的科研影像目录、理解分类数据、重新解释目录结构时先使用。只读获取脱敏层级、模板和词码，不读像素。' +
+    'DICOM 的切片、序列和 UID 目录都不能当作病例。混合目录仅按 NIfTI 结构判断命名规则。' +
     '本轮已绑定目录、已读取结构或明确要重新解释当前清单时传空对象 {}。未绑定的新目录只传用户指定的本机 path。' +
     '请结合 imaging-curation 技能，按层级从 1 计数，比较各层 distinct、groups 和 *Hints（覆盖文件数），不要把中心和访视当成标签。' +
+    'UID 表示序列编号样式的目录，uidHints 是涉及文件数。CASE/UID 布局使用 caseLevel=1、sequenceLevel=0。模态需整理时读取 DICOM 头才能统计。零字节不计入有效数据，仍须整理非空部分。' +
     '证据明确就用返回的 layoutId 调用 organize_imaging_data 显示右栏。未知词码可请用户对照右栏说明，禁止通过终端读取真实文件名。',
     {path:scanParams.path},async (args,exec,sessionId)=>{
       // Some models emit an empty string for an optional path. Only retrieve

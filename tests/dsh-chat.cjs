@@ -20,7 +20,8 @@ const launcher=['--expose-internals',path.join(folder,'resources/app.asar/dsh/no
 const run=fs.mkdtempSync(path.join(process.env.DSH_CHAT_TEST_DIR || os.tmpdir(),'dsh-fixture-'))
 const home=path.join(run,'home'), profile=path.join(home,'profiles/web')
 const external=process.argv.includes('--full-access-fixture')
-const workspace=path.join(run,'synthetic'),target=path.join(external?run:workspace,'示例（2) 影像 √')
+const dicom=process.argv.includes('--dicom')
+const workspace=path.join(run,'synthetic'),target=path.join(external?run:workspace,dicom?'合成资料':'示例（2) 影像 √')
 const noPane=process.argv.includes('--host-only')
 const fresh=process.argv.includes('--fresh')
 const demo=process.argv.includes('--demo')
@@ -36,10 +37,24 @@ const hashFiles=(base=target)=>Object.fromEntries(fs.readdirSync(base,{recursive
   const file=path.join(base,entry),stat=fs.lstatSync(file)
   return [entry,stat.isFile()?[stat.mtimeMs,createHash('sha256').update(fs.readFileSync(file)).digest('hex')]:stat.isDirectory()?'dir':'other']
 }))
+const ctCase='CaseSyntheticCT',emptyCase='CaseSyntheticEmpty'
+const seriesUid='1.2.840.3.4.5.6',seriesNumber='73184625',seriesDescription='LOCAL_SERIES_ONLY'
+function prepareDicom(){
+  const local=path.join(root,'.venv','Scripts','python.exe')
+  const python=env.DSH_RESEARCH_PYTHON||(fs.existsSync(local)?local:'python.exe')
+  const result=spawnSync(python,['-I','-B',path.join(__dirname,'dsh_dicom_fixture.py'),
+    path.join(target,ctCase,seriesUid),seriesNumber,seriesDescription],
+    {cwd:home,windowsHide:true,env,encoding:'utf8',timeout:30000})
+  if(result.status!==0)throw Error('Cannot create synthetic CT headers. '+clean(result.error||result.stderr))
+  const empty=path.join(target,emptyCase,'1.2.840.3.4.5.7')
+  fs.mkdirSync(empty,{recursive:true})
+  for(const name of ['empty.dcm','empty.nii.gz'])fs.writeFileSync(path.join(empty,name),'')
+}
 function prepare(port){
   fs.mkdirSync(home,{recursive:true})
   fs.mkdirSync(workspace,{recursive:true})
-  fs.cpSync(path.join(root,'demo-data'),target,{recursive:true})
+  if(dicom)prepareDicom()
+  else fs.cpSync(path.join(root,'demo-data'),target,{recursive:true})
   const init=spawnSync(exe,[...launcher,'--dump-config'],{cwd:home,windowsHide:true,env,encoding:'utf8',timeout:30000})
   if(init.status!==0)throw Error('DSH profile bootstrap failed. '+clean(init.stderr))
   const manifest=path.join(profile,'package.json')
@@ -95,11 +110,11 @@ const replies=[
 const describe={name:'describe_imaging_data',args:{},
   prompt:'帮我汇总刚才整理的影像和当前筛选情况，保持右侧清单不变。',
   reply:'本批共有 9 组，当前筛选保留 1 组缺标签的病例。'}
-const nested=path.join(external?run:workspace,'资料（2) set √')
+const nested=dicom?target:path.join(external?run:workspace,'资料（2) set √')
 const layout={
-  name:'probe_imaging_layout',args:{path:''},total:2,shown:2,
+  name:'probe_imaging_layout',args:dicom?{}:{path:''},total:2,shown:2,
   prompt:'帮我整理一下 '+nested+' 这个文件夹的数据，在右侧展示。',
-  reply:'已按第三层病例编号整理两组影像，第二层目录作为病例标签。'
+  reply:dicom?'已整理两组资料，一组有 CT 序列，另一组有零字节文件。':'已按第三层病例编号整理两组影像，第二层目录作为病例标签。'
 }
 const ordinary={prompt:'给我一句简短的早安问候。',reply:'早安，祝你今天顺利。'}
 const turns=[...steps.map(([name,args,prompt,shown],i)=>({name,args,prompt,shown,reply:replies[i]})),{...describe,shown:1},layout,ordinary]
@@ -142,7 +157,7 @@ const mock=http.createServer(async(req,res)=>{
         let layoutId
         try { layoutId=JSON.parse(probeResult).layoutId } catch { /* asserted below */ }
         if(layoutId&&tools.includes('organize_imaging_data')){
-          organizeArgs={layoutId,caseLevel:3,labelLevel:2,sequenceLevel:0}
+          organizeArgs=dicom?{layoutId,caseLevel:1,labelLevel:0,sequenceLevel:2}:{layoutId,caseLevel:3,labelLevel:2,sequenceLevel:0}
           call=request('organize_imaging_data',organizeArgs)
         }
       } else if(last?.role==='tool'){
@@ -234,7 +249,13 @@ async function go(){
         assert.doesNotMatch(probeResult,/alpha|beta|siteA|T2(?:_mask)?\.nii\.gz|资料（2/i)
         const profile=JSON.parse(probeResult)
         assert.equal(profile.files,4)
-        assert.deepEqual(profile.levels.map(l=>[l.level,l.distinct]),[[1,1],[2,2],[3,2]])
+        if(dicom){
+          assert.deepEqual([profile.dicom,profile.nifti],[3,1])
+          assert.deepEqual([profile.emptyDicom,profile.emptyNifti],[1,1])
+          assert.equal(profile.levels.find(l=>l.level===2)?.uidHints,4)
+          assert.ok(profile.patterns.some(p=>p.pattern.includes('/UID/')&&p.pattern.endsWith('.dcm')),
+            'Expected a redacted UID folder in the DICOM layout')
+        }else assert.deepEqual(profile.levels.map(l=>[l.level,l.distinct]),[[1,1],[2,2],[3,2]])
         assert.ok(typeof profile.layoutId==='string'&&profile.layoutId.length>0)
         assert.equal(organizeArgs?.layoutId,profile.layoutId)
       }
@@ -245,13 +266,14 @@ async function go(){
       if(i===0)assert.deepEqual([summary.received,summary.completeModalities,summary.tableLabels],[8,7,8])
       assert.equal(summary.shown,shown)
       if(i===0)assert.deepEqual([summary.pass,summary.miss,summary.review],[3,3,3])
-      console.log('Turn',i+1,turns[i]===layout?'probe_imaging_layout → organize_imaging_data':name,summary.shown,'/',summary.total)
+      console.log('Turn',firstRequest.filter(Boolean).length,turns[i]===layout?'probe_imaging_layout → organize_imaging_data':name,summary.shown,'/',summary.total)
       return summary
     }
-    if(fresh){
+    if(fresh||dicom){
       // The first message in a brand-new conversation must work without
       // a previous report, tool call, skill gesture or slash command.
-      await checkLayoutChain(page,ask,send)
+      if(dicom)await checkDicom(page,ask)
+      else await checkLayoutChain(page,ask,send)
       assert.deepEqual(hashFiles(),original)
       console.log('PASS natural-language first request in a fresh DSH conversation')
       return
@@ -353,6 +375,36 @@ async function go(){
       await page.screenshot({path:path.join(run,'failed.png')})
     }
   }finally{await browser?.close();server?.kill();mock.closeAllConnections();mock.close()}
+}
+async function checkDicom(page,ask){
+  const summary=await ask(turns.indexOf(layout))
+  for(const output of [probeResult,results[turns.indexOf(layout)]]){
+    for(const value of [ctCase,emptyCase,seriesNumber,seriesDescription,'1.2.840.','NeverSend','LOCAL_PATIENT_ONLY']){
+      assert.ok(!output.toLowerCase().includes(value.toLowerCase()),'Private DICOM metadata reached the model')
+    }
+  }
+  assert.deepEqual([summary.dicomSeries,summary.dicomFiles,summary.dicomCases,summary.dicomModalities],
+    [1,2,1,{CT:1}])
+  assert.deepEqual([summary.emptyDicom,summary.emptyNifti,summary.zeroByteCases,summary.invalidDicom],[1,1,1,0])
+  assert.equal(summary.zeroOnlyCases,1)
+  console.log('PASS anonymized DICOM probe and same-turn CT and zero-byte counts')
+  if(noPane)return
+  const pane=page.locator('.rd-report')
+  await pane.getByText('当前 2 / 2 组',{exact:true}).waitFor()
+  assert.deepEqual((await pane.locator('.rd-case strong').allTextContents()).sort(),[ctCase,emptyCase])
+  await pane.getByText(/零字节 2 个（DICOM 1，NIfTI 1）/).waitFor()
+  await pane.locator('.rd-case').filter({hasText:ctCase}).click()
+  const detail=pane.locator('.inspector .rd-dicom')
+  await detail.getByText(seriesDescription,{exact:true}).waitFor()
+  assert.equal(await pane.locator('.rd-sequences .rd-series').count(),1)
+  assert.match(await detail.innerText(),new RegExp('CT.*'+seriesNumber))
+  assert.match(await detail.innerText(),/2 个读头成功/)
+  await page.screenshot({path:path.join(run,'ct-series.png')})
+  await pane.locator('.rd-case-list button').filter({hasText:emptyCase}).click()
+  await pane.locator('.inspector .empty').filter({hasText:'零字节 2 个'}).waitFor()
+  assert.equal(await detail.count(),0)
+  await page.screenshot({path:path.join(run,'empty-files.png')})
+  console.log('PASS local CT details and zero-byte case in the right pane')
 }
 async function checkLayoutChain(page,ask,send){
   const cases=[['HGG','alpha'],['LGG','beta']]

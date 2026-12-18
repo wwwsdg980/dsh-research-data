@@ -32,6 +32,15 @@ CASE_PREFIX = re.compile(r"^((?:sub|subject|patient|case)[-_]?[a-z0-9]+|[a-z]{0,
 CENTER_PATTERN = re.compile(r"^(?:(?:center|centre|site|hospital|institution)[-_ ]?.*|(?:中心|医院|院区).*)$", re.I)
 TIMEPOINT = re.compile(r"^(?:ses|session|visit|tp|timepoint)[-_]?[a-z0-9]+$", re.I)
 NIFTI_SUFFIX = (".nii", ".nii.gz")
+UID_FOLDER = re.compile(r"[012](?:\.[0-9]+){3,}")
+
+
+def series_scope(rel):
+    """A UID-shaped leaf is a folder boundary, not evidence of patient identity."""
+    parent = PurePosixPath(rel.replace("\\", "/")).parent
+    if len(parent.name) <= 64 and UID_FOLDER.fullmatch(parent.name):
+        return parent
+    return None
 
 
 def ensure_unlinked(p: Path):
@@ -174,6 +183,10 @@ class _VolumeError(ValueError):
     """Only expose locally authored messages, never codec errors or paths."""
 
 
+class VolumeLimitError(_VolumeError):
+    """The local pixel budget was exceeded. File integrity remains unknown."""
+
+
 def load_volume(path: Path):
     """Only scalar, single-file 3D NIfTI. Check the payload, not just the header."""
     if not path.name.lower().endswith(NIFTI_SUFFIX):
@@ -196,7 +209,7 @@ def load_volume(path: Path):
             if len(shape) != 3 or min(shape) <= 0 or dtype.kind not in "iuf":
                 raise _VolumeError("仅支持三维标量影像。")
             if size > MAX_VOXELS or size * dtype.itemsize > MAX_DATA_BYTES:
-                raise _VolumeError("超过单体积读取上限，需单独复核。")
+                raise VolumeLimitError("超过单体积读取上限，未核验像素，请单独复核。")
             offset = float(header["vox_offset"])
             if not n + 4 <= offset <= 8 * 1024**2 or not offset.is_integer():
                 raise _VolumeError("像素数据偏移异常。")

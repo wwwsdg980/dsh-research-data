@@ -34,6 +34,7 @@ function wordOf(word) {
 }
 
 function part(text, directory) {
+  if (directory && text.length<=64 && /^[012](?:\.\d+){3,}$/.test(text)) return {words:['UID']}
   if (directory && site.test(text)) return {words:['SITE']}
   if (directory && time.test(text)) return {words:['TIME']}
   const prefix = text.match(caseId)?.[0]
@@ -65,7 +66,7 @@ function parse(file) {
 }
 
 function levelStats(level) {
-  return {level,distinct:new Set(),groups:new Set(),files:0,directFiles:0,caseHints:0,
+  return {level,distinct:new Set(),groups:new Set(),files:0,directFiles:0,caseHints:0,uidHints:0,
     siteHints:0,timeHints:0,classHints:0,sequenceHints:0,maskHints:0,imageHints:0}
 }
 
@@ -90,6 +91,7 @@ function collect(row,levels,candidates) {
     r.files++
     if (i===dirs.length-1) r.directFiles++
     if (words.includes('CASE')) r.caseHints++
+    if (words.includes('UID')) r.uidHints++
     if (words.includes('SITE')) r.siteHints++
     if (words.includes('TIME')) r.timeHints++
     if (words.some(w=>w==='HGG'||w==='LGG'||w==='CLASS')) r.classHints++

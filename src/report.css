@@ -60,6 +60,8 @@
 .rd-report .rd-dot.miss{background:#c85446}
 .rd-report .rd-dot.review{background:#d78e2c}
 .rd-report .rd-sequences button{flex-direction:column;align-items:flex-start;gap:2px;border-color:#e5eceb;margin-bottom:7px}
+.rd-report .rd-sequences button strong,.rd-report .rd-sequences button:disabled{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.rd-report .rd-sequences button.rd-series small{white-space:normal;overflow-wrap:anywhere}
 .rd-report .rd-sequences button span{color:var(--teal);font-size:11px;font-weight:500}
 .rd-report .rd-explorer small{color:var(--muted);font-size:11px;font-weight:450}
 .rd-report .rd-readout{background:#f4f7f7;overscroll-behavior:contain}
