@@ -1,27 +1,34 @@
     const buckets={all:'全部',pass:'未见异常',miss:'有缺项',review:'待复核'}
     Object.assign(title,{complete_modalities:'必需序列均有',mask_foreground:'Mask 有前景',usable_mask:'有可叠加标注',
-      duplicate_source_id:'编号重复',missing_observed:'缺常见序列',crop_candidate:'疑似裁剪'})
+      duplicate_source_id:'编号重复',missing_observed:'缺常见序列',crop_candidate:'疑似裁剪',
+      has_directory_label:'有目录标签',missing_directory_label:'缺目录标签'})
     function filterLabel(f){
-      return [f.status && f.status!=='all' && buckets[f.status],f.folderGroup,f.paired?.join(' + ')&&f.paired.join(' + ')+' 配对候选',
+      return [f.status && f.status!=='all' && buckets[f.status],f.directoryLabel&&'标签 '+f.directoryLabel,f.folderGroup,f.paired?.join(' + ')&&f.paired.join(' + ')+' 配对候选',
         f.modality ? '未检出 '+f.modality : title[f.issue], f.query && '编号含 '+f.query].filter(Boolean).join(' · ')
     }
 
     function Report({sessionId,revision,call}){
       const [data,save]=state(null),[err,fail]=state(''),[chosen,select]=state(null)
       const [busy,spin]=state(false),[reload,retry]=state(0),[limit,more]=state(80)
-      const pane=ref(null)
+      const pane=ref(null), applied=ref(null)
       effect(()=>{
+        // The host may echo a filter revision after its local refresh already
+        // completed. Keep the selected case, sequence and scroll position.
+        if(revision && data?.revision===revision && applied.current===reload)return
         let current=true
-        fail('');select(null);spin(true);more(80)
+        fail('');spin(true)
         call('sessionReport',{sessionId}).then(d=>{
-          if(current){save(d);pane.current?.scrollTo(0,0)}
+          if(!current)return
+          applied.current=reload
+          if(d.revision!==data?.revision){select(null);more(80);pane.current?.scrollTo(0,0)}
+          save(d)
         }).catch(e=>{if(current){save(null);fail(fmt(e))}}).finally(()=>{if(current)spin(false)})
         return ()=>{current=false}
       },[sessionId,revision,reload])
       async function change(status){
         spin(true);fail('')
         try{
-          await call('sessionFilter',{sessionId,revision:data.revision,...(Array.isArray(status)?{paired:status}:{status})})
+          await call('sessionFilter',{sessionId,revision:data.revision,...(typeof status==='string'?{status}:status)})
           retry(n=>n+1)
         }catch(e){fail(fmt(e));spin(false)}
       }
@@ -47,6 +54,9 @@
       const image=r.images.find(i=>selected?.id===r.id&&i.path===selected.path)
         ||r.images.find(i=>i.path===linked)||r.images.find(i=>i.format==='NIfTI')||r.images[0]
       const bound=r.masks.filter(m=>m.image&&m.image===image?.path)
+      const unbound=r.masks.filter(m=>!m.image)
+      const relevant=new Set([image?.path,...bound.map(m=>m.path)])
+      const issues=r.issues.filter(i=>!i.file || relevant.has(i.file))
       const selectedMask=selected?.id===r.id&&bound.find(m=>m.path===selected.mask)
       if(selectedMask)bound.unshift(...bound.splice(bound.indexOf(selectedMask),1))
       const missing=data.config.required.filter(m=>!r.images.some(i=>i.format==='NIfTI'&&i.modality===m))
@@ -75,16 +85,21 @@
           {!r.images.length&&<p className="note">未收到影像</p>}
         </div>
         <div className="rd-readout" key={r.id+':'+(image?.path||'')}>
-          <Detail key={JSON.stringify([image?.path,selectedMask?.path])} seriesMode={true} r={{...r,images:image?[image]:[],masks:bound}}
+          <Detail key={JSON.stringify([image?.path,selectedMask?.path])} seriesMode={true} r={{...r,issues,images:image?[image]:[],masks:bound}}
             token={data.token} manual={{}} labelFields={data.labelFields} total={data.cases.length} at={chosen}
             move={delta=>pick(chosen+delta)} focusTable={()=>pick(null)} call={preview}/>
-          <section className="box rd-masks"><h2>病例 Mask <small>{r.masks.length}</small></h2>
-            {!r.masks.length&&<p className="note">本组未检出 Mask 文件</p>}
-            {r.masks.map(m=><button key={m.path} disabled={!m.image} title={m.path}
+          {image&&<section className="box rd-masks"><h2>{image.modality||'当前序列'} Mask <small>{bound.length}</small></h2>
+            {!bound.length&&<p className="note">当前序列没有已配对的 Mask</p>}
+            {bound.map(m=><button key={m.path} title={m.path}
               aria-pressed={m===bound[0]} onClick={()=>setSeries({id:r.id,path:m.image,mask:m.path})}>
               <span>{short(m.path)}</span><small>{m.cropOffset?'疑似裁剪':caption[m.state]}{m.labels?.length?' · 非零值 '+m.labels.slice(0,12).join('、')+(m.labels.length>12?' 等 '+m.labels.length+' 种':''):''}</small>
             </button>)}
-          </section>
+          </section>}
+          {!!unbound.length&&<details className="box rd-unbound"><summary>未关联到影像的 Mask · {unbound.length} 份待核</summary>
+            {unbound.map(m=><div key={m.path}><b>{short(m.path)}</b> · {caption[m.state]}
+              {m.labels?.length?' · 非零值 '+m.labels.slice(0,12).join('、'):''}
+              {r.issues.filter(i=>i.file===m.path).map((issue,i)=><p key={i}>{issue.message}</p>)}</div>)}
+          </details>}
         </div>
       </div>
     }
@@ -92,9 +107,13 @@
     function Inventory({data:d,change,pick,busy,limit,more}){
       const {config:cfg,totals:t,cases,filters,labelFields}=d
       const modalities=Object.entries(t.modalityCounts)
-      const active=filters.length===0?'all':filters.length===1&&!filters[0].query?filters[0].issue||filters[0].folderGroup||filters[0].status:null
+      const active=filters.length===0?'all':filters.length===1&&!filters[0].query?filters[0].issue||filters[0].status:null
       const paired=filters.length===1?filters[0].paired||[]:[]
-      const shortcuts=[...Object.entries(t.folderCounts).map(([name,n])=>[name,name,n]),
+      const selected=filters.length===1 ? filters[0].directoryLabel||filters[0].folderGroup : null
+      const updateChoice=(value,seq)=>change(value||seq.length?
+        {...(value?{directoryLabel:value}:{}),...(seq.length?{paired:seq}:{})}:'all')
+      const shortcuts=[...(cfg.useDirectoryLabels?[]:Object.entries(t.folderCounts).map(([name,n])=>[name,name,n])),
+        ...(cfg.useDirectoryLabels?[['missing_directory_label','缺目录标签',d.total-d.directoryCoverage]]:[]),
         ['crop_candidate','疑似裁剪',t.cropGroups],
         ['missing_observed','缺常见序列',d.missingObserved],['duplicate_source_id','编号重复',t.duplicateGroups],
         ['invalid_image','影像异常',t.imageErrors],['grid_mismatch','网格不符',t.gridMismatch],['unmatched_mask','未配对',t.unmatchedMask]].filter(a=>a[2])
@@ -111,20 +130,25 @@
               <div key={n}><b>{v}</b><span>{n}</span></div>)}
           </div>
           <div className="rd-fact"><b>{modalities.length} 种序列</b><span>{modalities.map(([k,v])=>k+' '+v+' 组').join('　')||'无已识别的 NIfTI 序列'}{d.dicomSeries>0&&'　DICOM '+d.dicomSeries+' 套 '+d.dicomTypes.join('、')}</span></div>
-          {!!t.inventoryGroups&&<div className="rd-fact"><b>目录分组</b><span>{Object.entries(t.folderCounts).map(([g,n])=>g+' '+n+' 组').join('　')} · 未核实临床含义</span></div>}
+          {cfg.useDirectoryLabels?<div className="rd-labels">
+            <div className="rd-fact"><b>病例标签</b><span>来自一级目录 · {d.directoryCoverage} / {d.total} 组</span></div>
+            <div className="rd-chips">{d.directoryOptions.map(({value,count})=>
+              <button key={value} disabled={busy} aria-pressed={selected===value}
+                onClick={()=>updateChoice(selected===value?null:value,paired)}>{value} {count} 组</button>)}</div>
+          </div>:!!t.inventoryGroups&&<div className="rd-fact"><b>目录分组</b><span>{Object.entries(t.folderCounts).map(([g,n])=>g+' '+n+' 组').join('　')}</span></div>}
           <div className="rd-fact"><b>Mask</b><span>{t.maskCases} 组有标注 · {t.usableMaskCases} 组可叠加 · {d.emptyMasks} 组空标注</span></div>
           {!!t.masks&&<div className="rd-fact"><b>逐份检查</b><span>{t.usableMasks} 可叠加 · {t.shapeFailures} 尺寸不同 · {t.coordinateFailures} 空间校验失败 · {t.unmatchedFiles} 未配对</span></div>}
           {!!t.cropCandidates&&<div className="rd-fact"><b>疑似裁剪</b><span>尺寸不同的标注中有 {t.cropCandidates} 份可定位预览，仍需复核</span></div>}
-          <div className="rd-fact"><b>非零标签</b><span>{d.maskValues.length?d.maskValues.slice(0,12).join('、')+(d.maskValues.length>12?' 等 '+d.maskValues.length+' 种':'')+' · '+t.labelCases+' 组有前景':'未检出'}</span></div>
+          <div className="rd-fact"><b>Mask 值</b><span>{d.maskValues.length?d.maskValues.slice(0,12).join('、')+(d.maskValues.length>12?' 等 '+d.maskValues.length+' 种':'')+' · '+t.labelCases+' 组有前景':'未检出'}</span></div>
           <div className="rd-fact"><b>病例表</b><span>{cfg.manifest&&cfg.manifest+' · '}{labelFields.length?(d.labelCount?labelFields.map((f,j)=>f+' '+d.coverage[j]+'/'+d.labelCount).join('　')+' 已填':'未匹配到编号'):cfg.manifest?'未识别标签列，可指定列名':'未核对 · 可在对话中指定名单'}</span></div>
           <div className="rd-rules"><Icon n="list" size={14}/>{rules}{!!cfg.required.length&&' · '+d.completeModalities+' 组必需序列齐全'}</div>
         </section>
         {!!t.masks&&!!modalities.length&&<section className="box rd-pairing">
           <h2>按序列筛选配对候选</h2>
           <div className="rd-chips">{modalities.map(([m])=><button key={m} disabled={busy} aria-pressed={paired.includes(m)}
-            onClick={()=>{const next=paired.includes(m)?paired.filter(k=>k!==m):[...paired,m];change(next.length?next:'all')}}>
+            onClick={()=>{const next=paired.includes(m)?paired.filter(k=>k!==m):[...paired,m];updateChoice(cfg.useDirectoryLabels?selected:null,next)}}>
             {m} <b>{t.pairedCounts[m]}</b></button>)}</div>
-          <div className="note">{paired.length?'同时满足 '+paired.join(' + ')+' 的有 '+cases.length+' 组。':'数字为各序列独立组数，点选多项取交集。'}每项需唯一影像与非空、网格一致的 Mask。仍需核实编号与标签。</div>
+          <div className="note">{paired.length?(selected?selected+' 中':'')+'同时满足 '+paired.join(' + ')+' 的有 '+cases.length+' 组。':''}按钮数字按整批统计，多选取交集。每项需唯一影像与非空、网格一致的 Mask。</div>
         </section>}
         {!!d.warnings.length&&<details className="hint"><summary>{t.duplicateGroups?'发现跨目录重复编号，已分开保留 · ':''}查看 {d.warnings.length} 条盘点说明</summary>{d.warnings.map((w,i)=><div key={i}>{w}</div>)}</details>}
         {!!shortcuts.length&&<div className="rd-chips">{shortcuts.map(([key,name,n])=><button key={key} disabled={busy} aria-pressed={active===key}
@@ -143,6 +167,7 @@
             const line=[r.absent?'未收到文件':seq.join(' / ')||'无影像',!r.absent&&(good.length?'配对 '+good.join(' / '):mask),table].filter(Boolean).join(' · ')
             return <button className="rd-case" key={r.id} onClick={()=>pick(i)} disabled={busy}>
               <span><strong title={r.id}>{r.id}</strong><small title={line}>{line}</small></span>
+              {r.directoryLabel&&<span className="rd-class" title={'病例标签 · '+r.directoryLabel}>{r.directoryLabel}</span>}
               <span className={'tag '+group(r)}>{label(r)}</span><Icon n="next" size={14}/>
             </button>
           })}

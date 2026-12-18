@@ -88,8 +88,11 @@ def _new_case(cid, absent=False):
     return {"id": cid, "images": [], "masks": [], "issues": [], "absent": absent}
 
 
-def _issue(case, code, message):
-    case["issues"].append({"code": code, "message": message})
+def _issue(case, code, message, file=None):
+    issue = {"code": code, "message": message}
+    if file:
+        issue["file"] = file
+    case["issues"].append(issue)
 
 
 def _new_mask(rel):
@@ -134,7 +137,7 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra):
                     row["nonzero"] = int(np.count_nonzero(pixels))
                     if not row["labels"]:
                         row["state"] = "empty"
-                        _issue(case, "empty_mask", f"{rel}：标注无前景，请确认是否为预期阴性。")
+                        _issue(case, "empty_mask", f"{rel}：标注无前景，请确认是否为预期阴性。", rel)
                 volumes[rel] = vol
             finally:
                 del pixels
@@ -142,7 +145,7 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra):
             if is_mask:
                 row["state"] = "invalid"
             _issue(case, "invalid_mask" if is_mask else "invalid_image",
-                   f"{rel}：{'标注' if is_mask else '影像'}读取或校验失败。{exc}")
+                   f"{rel}：{'标注' if is_mask else '影像'}读取或校验失败。{exc}", rel)
     case["images"].extend(series.values())
     if series:
         _issue(case, "dicom_inventory", f"DICOM 仅清点 {len(series)} 个序列头，未检查像素，不能在此叠加标注。")
@@ -190,9 +193,9 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra):
                 mask["state"] = "ambiguous" if is_ambiguous else "unmatched"
             if is_ambiguous:
                 ambiguous_mod.update(names[p][0] for p in candidates)
-                _issue(case, "ambiguous_mask", f"{rel}：存在 {len(candidates)} 套候选影像，需人工选择。")
+                _issue(case, "ambiguous_mask", f"{rel}：存在 {len(candidates)} 套候选影像，需人工选择。", rel)
             else:
-                _issue(case, "unmatched_mask", f"{rel}：没有可对应的 NIfTI 影像，需复核。")
+                _issue(case, "unmatched_mask", f"{rel}：没有可对应的 NIfTI 影像，需复核。", rel)
             continue
         image = candidates[0]
         mask["image"] = image
@@ -208,9 +211,9 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra):
             offset = crop_offset(volumes[image], volumes[rel]) if mask["labels"] else None
             if offset is not None:
                 mask["cropOffset"] = offset
-                _issue(case, "grid_mismatch", f"{rel} 尺寸不同，疑似裁剪。可按头文件坐标预览，需复核位置。")
+                _issue(case, "grid_mismatch", f"{rel} 尺寸不同，疑似裁剪。可按头文件坐标预览，需复核位置。", rel)
             else:
-                _issue(case, "grid_mismatch", f"{rel} 与 {image} 无法直接叠加。{exc}")
+                _issue(case, "grid_mismatch", f"{rel} 与 {image} 无法直接叠加。{exc}", rel)
         else:
             if mask["state"] != "empty":
                 mask["state"] = "ok"
@@ -219,7 +222,7 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra):
             _issue(case, "multiple_images", f"{mod} 有 {len(paths)} 套候选影像，请核对版本。")
     for image, masks in linked.items():
         if len(masks) > 1:
-            _issue(case, "multiple_masks", f"{image} 对应 {len(masks)} 份标注，请核实用途和版本。")
+            _issue(case, "multiple_masks", f"{image} 对应 {len(masks)} 份标注，请核实用途和版本。", image)
     if mask_for and not target_present:
         _issue(case, "missing_mask", f"未检出对应 {mask_for} 的标注，请核实命名或补交。")
     return case

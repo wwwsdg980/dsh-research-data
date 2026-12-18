@@ -31,8 +31,8 @@ Object.assign(env,{ELECTRON_RUN_AS_NODE:'1',DSH_HOME:home,HOME:home,USERPROFILE:
   HTTP_PROXY:'http://127.0.0.1:1',HTTPS_PROXY:'http://127.0.0.1:1',NO_PROXY:'127.0.0.1,localhost'})
 const clean=v=>String(v).replace(/([?&]token=)[^&\s"']+/g,'$1[redacted]').slice(0,800)
 if(external)env.DSH_PERMISSION_MODE='danger-full-access' // confined to this disposable fixture
-const hashFiles=()=>Object.fromEntries(fs.readdirSync(target,{recursive:true}).sort().map(entry=>{
-  const file=path.join(target,entry),stat=fs.lstatSync(file)
+const hashFiles=(base=target)=>Object.fromEntries(fs.readdirSync(base,{recursive:true}).sort().map(entry=>{
+  const file=path.join(base,entry),stat=fs.lstatSync(file)
   return [entry,stat.isFile()?[stat.mtimeMs,createHash('sha256').update(fs.readFileSync(file)).digest('hex')]:stat.isDirectory()?'dir':'other']
 }))
 function prepare(port){
@@ -229,8 +229,11 @@ async function go(){
       await pane.locator('.rd-current').filter({hasText:'T1'}).waitFor()
       await pane.locator('.viewer img').first().waitFor()
       assert.equal(await pane.locator('.viewer img.overlay').count(),0)
+      assert.equal(await pane.locator('.rd-masks button').count(),0)
       await series('T2').click()
       await pane.locator('.viewer img.overlay').waitFor()
+      assert.equal(await pane.locator('.rd-masks button').count(),1)
+      assert.match(await pane.locator('.rd-masks button').innerText(),/T2_mask\.nii\.gz/)
       await choose('P004')
       await pane.getByText(/11\.5 mm/).waitFor()
       assert.equal(await pane.locator('.inspector button[role=switch]').isDisabled(),true)
@@ -273,6 +276,7 @@ async function go(){
       assert.deepEqual(await caseIds(),['P007'])
       await page.screenshot({path:path.join(run,'describe.png')})
       console.log('PASS local slash commands → same-session chat summary without resetting the filter')
+      await checkDirectoryLabels(page,send)
     }
     assert.deepEqual(hashFiles(),original)
     console.log('PASS',noPane?'DSH chat/host':'DSH chat/host/pane','and unmodified synthetic files')
@@ -285,6 +289,70 @@ async function go(){
     }
   }finally{await browser?.close();server?.kill();mock.closeAllConnections();mock.close()}
 }
+async function downloadCsv(page,name){
+  const output=path.join(run,name)
+  const pending=page.waitForEvent('download')
+  await page.locator('.rd-report').getByText('导出当前',{exact:true}).click()
+  await (await pending).saveAs(output)
+  return fs.readFileSync(output,'utf8')
+}
+async function checkDirectoryLabels(page,send){
+  const cases=[['HGG','P001'],['LGG','P002']]
+  const folder=path.join(workspace,'目录标签示例')
+  for(const [label,id] of cases){
+    const dest=path.join(folder,label,id)
+    fs.mkdirSync(dest,{recursive:true})
+    for(const file of ['T1.nii.gz','T2.nii.gz','T2_mask.nii.gz']){
+      fs.copyFileSync(path.join(target,id,file),path.join(dest,file))
+    }
+    // The synthetic T1 and T2 have identical grids. P002 has two distinct
+    // mask files so retaining the previous series' mask is detectable.
+    if(id==='P002')fs.copyFileSync(path.join(dest,'T2_mask.nii.gz'),path.join(dest,'T1_mask.nii.gz'))
+  }
+  const before=hashFiles(folder),requests=serial
+  await page.setViewportSize({width:1520,height:1040})
+  const pane=page.locator('.rd-report')
+  await send('/imaging '+folder)
+  await pane.getByText('当前 2 / 2 组',{exact:true}).waitFor()
+  await pane.getByText('病例标签',{exact:true}).first().waitFor()
+  const group=label=>pane.getByRole('button',{name:label+' 1 组',exact:true})
+  for(const [label] of cases)await group(label).waitFor()
+  await page.screenshot({path:path.join(run,'directory-labels.png')})
+
+  // The exporter quotes every cell. Check the exact classification column,
+  // not the label already present in the relative image paths.
+  const csv=await downloadCsv(page,'directory-labels.csv')
+  const [header,...rows]=csv.trim().split(/\r?\n/).map(line=>
+    Array.from(line.matchAll(/"((?:[^"]|"")*)"/g),m=>m[1].replaceAll('""','"')))
+  const column=header.indexOf('病例标签（一级目录）')
+  assert.ok(column>=0,'The directory label column is missing')
+  assert.equal(rows.length,2)
+  for(const [label,id] of cases){
+    const row=rows.find(r=>r[0].endsWith(id))
+    assert.equal(row?.[column],label,'Unexpected directory label for '+id)
+  }
+
+  await group('HGG').click()
+  await pane.getByText('当前 1 / 2 组',{exact:true}).waitFor()
+  assert.equal(await pane.locator('.rd-case').count(),1)
+  assert.match(await pane.locator('.rd-case strong').innerText(),/P001$/)
+  await pane.locator('.tabs .all').click()
+  await pane.getByText('当前 2 / 2 组',{exact:true}).waitFor()
+  await pane.locator('.rd-case').filter({hasText:'P002'}).click()
+  const masks=pane.locator('.rd-masks button')
+  for(const modality of ['T1','T2']){
+    await pane.locator('.rd-sequences button').filter({hasText:modality}).click()
+    await pane.locator('.rd-current').filter({hasText:modality}).waitFor()
+    await pane.locator('.viewer img.overlay').waitFor()
+    assert.equal(await masks.count(),1)
+    assert.ok((await masks.innerText()).includes(modality+'_mask.nii.gz'))
+  }
+  await pane.getByText('返回',{exact:true}).click()
+  await pane.getByText('当前 2 / 2 组',{exact:true}).waitFor()
+  assert.equal(serial,requests,'Local labels should not contact the model')
+  assert.deepEqual(hashFiles(folder),before)
+  console.log('PASS automatic directory labels, CSV values, HGG filter, reset and per-series masks')
+}
 async function checkPane(page,i,shown){
   const pane=page.locator('.rd-report')
   await pane.getByText('当前 '+shown+' / 9 组',{exact:true}).waitFor()
@@ -293,11 +361,7 @@ async function checkPane(page,i,shown){
   if(i===1)assert.deepEqual(ids,['P003','P007','P009'])
   if(i===2){
     assert.deepEqual(ids,['P007'])
-    const output=path.join(run,'subset.csv')
-    const pending=page.waitForEvent('download')
-    await pane.getByText('导出当前',{exact:true}).click()
-    await (await pending).saveAs(output)
-    const csv=fs.readFileSync(output,'utf8')
+    const csv=await downloadCsv(page,'subset.csv')
     assert.ok(csv.includes('P007')&&!csv.includes('P001')&&!csv.includes('P003'))
     assert.ok(csv.includes('T2 配对候选')&&csv.includes('T1 标注非零体素数')&&csv.includes('人工复核意见'))
   }

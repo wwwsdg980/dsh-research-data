@@ -56,6 +56,18 @@ test('native tool definitions, local session identity and example defaults', asy
   assert.equal(await resolveRoot(ctx, exec.agent, demo, exec.signal), demo)
 })
 
+test('conversation tools can combine a case label and a paired series without returning paths or class names', async () => {
+  const {manager,filter,describe,filters} = setup()
+  await filter({directoryLabel:'HGG',paired:['T2F']})
+  assert.deepEqual(filters.at(-1).filter,{directoryLabel:'HGG',paired:['T2F']})
+  for (const name of ['',' ', '/etc','HGG/P001','LGG\\P002','bad\nlabel',4]) {
+    await assert.rejects(filter({directoryLabel:name}))
+  }
+  manager.describe=async()=>({...stats,hasDirectoryLabels:true,directoryLabels:8,directoryClasses:2,
+    directoryOptions:[{value:'private-class',count:3}],directoryLabel:'private-class',byCase:{P001:'private-class'}})
+  assert.deepEqual(await describe(),{...stats,hasDirectoryLabels:true,directoryLabels:8,directoryClasses:2})
+})
+
 test('a directory alone inventories files without inventing a roster or requirements', async () => {
   const {scans, inspect, exec} = setup()
   await inspect({path:'demo-data'})

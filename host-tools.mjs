@@ -9,7 +9,8 @@ const issues = ['missing_modality', 'missing_mask', 'absent_case', 'extra_case',
   'empty_mask', 'invalid_mask', 'invalid_image', 'invalid_dicom', 'grid_mismatch',
   'unmatched_mask', 'ambiguous_mask', 'multiple_images', 'multiple_masks',
   'unknown_modality', 'unclassified', 'dicom_inventory', 'missing_label', 'has_label', 'has_mask',
-  'complete_modalities','mask_foreground','usable_mask','missing_observed','duplicate_source_id','crop_candidate']
+  'complete_modalities','mask_foreground','usable_mask','missing_observed','duplicate_source_id','crop_candidate',
+  'has_directory_label','missing_directory_label']
 const folderGroups = ['HGG', 'LGG']
 const statuses = ['all', 'pass', 'miss', 'review']
 const unsafeText = /[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/
@@ -121,10 +122,11 @@ const scanParams = {
   labelColumn: {type:'string', description:'名单中用户指定的标签列名。必须同时给出 manifest，不推测标签含义。'}
 }
 const filterParams = {
+  directoryLabel:{type:'string',description:'按病例一级目录标签精确筛选，可与 paired 组合。仅传用户提到的标签，例如 HGG，不猜测编码。'},
   paired:{type:'array',items:{type:'string',enum:modalities},description:'每个指定序列都要有唯一影像和唯一对应的非空、网格一致的 Mask。可传多个序列取交集。仅表示配对候选。'},
   status: {type:'string', enum:statuses, description:'全部、未见异常、有缺项、待复核对应 all、pass、miss、review。'},
   folderGroup: {type:'string', enum:folderGroups, description:'按上级目录来源筛选，可叠加其他条件。不能据此判定病理分级。'},
-  issue: {type:'string', enum:issues, description:'has_mask 有标注，no_mask 有影像但无任何标注，missing_mask 缺指定标注，absent_case 名单中整例未收。has_label 和 missing_label 核对指定名单标签列是否有值。'},
+  issue: {type:'string', enum:issues, description:'has_mask 有标注，no_mask 有影像但无任何标注，missing_mask 缺指定标注，absent_case 名单中整例未收。has_label 和 missing_label 优先查病例表，未指定表格列时查目录标签。has_directory_label、missing_directory_label 专查目录标签。'},
   modality: {type:'string', enum:modalities, description:'筛选缺少该必需序列的病例，仅与 missing_modality 搭配。'},
   query: {type:'string', description:'用户已明确给出的研究编号或编号片段。'},
   refine: {type:'boolean', description:'仅在用户要求在当前筛选结果中进一步筛选时设为 true，默认为 false。'}
@@ -158,6 +160,8 @@ function scanRules(args) {
 }
 function filterRules(args) {
   const {refine = false, ...filter} = args
+  if (filter.directoryLabel!==undefined) check(filter.directoryLabel.trim() && filter.directoryLabel.length<=255 &&
+    !unsafeText.test(filter.directoryLabel) && !/[\\/]/.test(filter.directoryLabel),'请提供一级目录标签名。')
   if (filter.modality) {
     check(!filter.issue || filter.issue === 'missing_modality', '序列筛选仅用于查找缺少该序列的病例。')
     filter.issue = 'missing_modality'
@@ -171,7 +175,7 @@ function filterRules(args) {
 }
 
 const counts = ['total', 'shown', 'pass', 'miss', 'review']
-const optionalCounts = ['files', 'received', 'completeModalities', 'unclassified', 'images',
+const optionalCounts = ['files', 'received', 'completeModalities', 'unclassified', 'images','directoryLabels','directoryClasses',
   'masks', 'maskCases', 'usableMaskCases', 'labelCases', 'inventoryGroups', 'imageErrors',
   'maskErrors', 'emptyMasks', 'gridMismatch', 'unmatchedMask', 'unknownSeries', 'completeObserved',
   'duplicateGroups', 'usableMasks', 'gridFailures', 'unmatchedFiles','shapeFailures','coordinateFailures','cropCandidates','cropGroups']
@@ -187,7 +191,7 @@ const schema = {
     folderCounts:countMapSchema(folderGroups),
     sequenceByFolder:{type:'object', additionalProperties:false, properties:
       Object.fromEntries(folderGroups.map(group => [group, countMapSchema(modalities)]))},
-    hasManifest:{type:'boolean'}, hasRequirements:{type:'boolean'}
+    hasManifest:{type:'boolean'}, hasRequirements:{type:'boolean'}, hasDirectoryLabels:{type:'boolean'}
   }
 }
 function count(value) {
@@ -206,7 +210,7 @@ function summary(result) {
   for (const key of optionalCounts) {
     if (Object.hasOwn(result, key)) output[key] = count(result[key])
   }
-  for (const key of ['hasManifest', 'hasRequirements']) {
+  for (const key of ['hasManifest', 'hasRequirements', 'hasDirectoryLabels']) {
     if (typeof result[key] === 'boolean') output[key] = result[key]
   }
   if (Object.hasOwn(result, 'tableLabels')) {
@@ -226,7 +230,8 @@ const meaning = 'total 和 files 是整批组数和文件数，shown 是当前�
   'cropCandidates 为尺寸不同中疑似裁剪的文件数，cropGroups 为涉及组数。仅供人工复核，不能作为通过。' +
   'received 为实收编号组，completeModalities 为所需序列均检出的组数，images 是 NIfTI 影像文件数，modalityCounts 按组计。maskCases 有标注，usableMaskCases 至少有一份可叠加，' +
   'labelCases 含非零标注，tableLabels 是名单标签齐填的组数，null 表示未核对。' +
-  'inventoryGroups 为可按上级目录归组的数量，HGG/LGG 只表示目录来源，不能作为病理真值。' +
+  'hasDirectoryLabels 为真时，directoryLabels 和 directoryClasses 表示当前有一级目录病例标签的组数及类别数。表格未核对不代表无病例标签。' +
+  'inventoryGroups 和 folderCounts 统计 HGG/LGG 来源目录。一级目录标签保留原名，不自行编码或推断病理含义。' +
   'usableMasks、gridFailures、unmatchedFiles 分别是可叠加、网格未通过、未配对的 Mask 文件数。gridMismatch、duplicateGroups、imageErrors 等异常按组计。' +
   'completeObserved 按整批至少5组中覆盖率≥80%的常见序列计，仅查有无文件。pass 仅表示当前规则未见异常，未指定必需序列时不能宣称模态齐全，无名单不能判断整例缺失。' +
   '不要用 Shell、终端或其他工具读取明细或重扫目录。'

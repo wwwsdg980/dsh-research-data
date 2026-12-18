@@ -128,9 +128,13 @@ def describe(rel: str, extra=()):
     path = [d for d in folders if d.casefold() not in COLLECTION
             and d.upper() not in MODALITIES.union(extra) and d.upper() not in ALIASES]
     # Keep an explicit site or enclosing cohort to avoid merging repeated IDs.
+    # A leading one-digit class can itself look like a case. Only extend it
+    # through an explicit case child, never through a visit or a series folder.
+    class_child = (len(path) > 1 and re.fullmatch(r"[0-9]", path[0])
+                   and CASE_PATTERN.fullmatch(path[1]) and not TIMEPOINT.fullmatch(path[1]))
     visits = [d for d in path if TIMEPOINT.fullmatch(d)]
     path = [d for d in path if d not in visits]
-    idx = next((i for i, d in enumerate(path) if CASE_PATTERN.fullmatch(d)), None)
+    idx = 1 if class_child else next((i for i, d in enumerate(path) if CASE_PATTERN.fullmatch(d)), None)
     prefix = CASE_PREFIX.match(stem)
     case_hint = prefix[1] if prefix and not modality(prefix[1], extra) else ""
     if idx is not None:

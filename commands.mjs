@@ -2,7 +2,7 @@ import {resolveRoot,localSession} from './host-tools.mjs'
 
 const presets = {
   '全部':{status:'all'}, '未见异常':{status:'pass'}, '缺项':{status:'miss'}, '复核':{status:'review'},
-  '缺标注':{issue:'no_mask'}, '空标注':{issue:'empty_mask'}, '缺标签':{issue:'missing_label'},
+  '缺标注':{issue:'no_mask'}, '空标注':{issue:'empty_mask'}, '缺标签':{issue:'missing_label'}, '有标签':{issue:'has_label'},
   '整例未收':{issue:'absent_case'}, '网格不符':{issue:'grid_mismatch'},
   '缺常见序列':{issue:'missing_observed'}, '编号重复':{issue:'duplicate_source_id'},
   '疑似裁剪':{issue:'crop_candidate'},
@@ -14,7 +14,7 @@ const presets = {
 export function registerCommands(ctx, manager) {
   ctx.commands.register({
     name:'imaging', description:'本地盘点影像，或筛选当前会话清单。输入「示例」可直接体验。',
-    input:{hint:'目录路径 | 示例 | 缺常见序列 | 配对 T2F | 编号重复 | 网格不符 | 全部'}, recordInput:false,
+    input:{hint:'目录路径 | 示例 | 标签 HGG | 配对 T2F | 编号重复 | 全部'}, recordInput:false,
     async handler({agent,rawInput='',signal=new AbortController().signal}) {
       const input=rawInput.trim().replace(/^"(.+)"$/, '$1')
       const sessionId=agent?.session?.id
@@ -22,7 +22,9 @@ export function registerCommands(ctx, manager) {
       try {
         localSession(ctx,agent,signal)
         let result
-        if (/^配对\s+/.test(input)) {
+        if (/^标签\s+/.test(input)) {
+          result=await manager.filter({sessionId,filter:{directoryLabel:input.slice(2).trim()},signal})
+        } else if (/^配对\s+/.test(input)) {
           const paired=input.slice(2).trim().toUpperCase().split(/[\s、,+，]+/)
           result=await manager.filter({sessionId,filter:{paired},signal})
         } else if (Object.hasOwn(presets,input)) {
@@ -34,6 +36,7 @@ export function registerCommands(ctx, manager) {
           result=await manager.scan({sessionId,root,signal,...options})
         }
         return {kind:'success',text:'右侧影像清单显示 '+result.shown+' / '+result.total+' 组。'+
+          (result.hasDirectoryLabels?'当前有 '+result.directoryLabels+' 组带目录标签，共 '+result.directoryClasses+' 类。':'')+
           (result.hasRequirements ? '按本次要求核对。' : '仅盘点，尚未指定必需序列。')}
       } catch(e) {
         return {kind:'error',text:e.code?'无法访问该目录，请核对工作区和权限。':e.message}

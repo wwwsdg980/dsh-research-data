@@ -37,12 +37,12 @@ window.__ModuleLoader__.load({
     function exportList(d,cfg,choices){
       const sequences=Object.keys(d.totals?.modalityCounts||{}).sort()
       const lines=[['研究编号','清点结果','待办详情','应收模态','标注目标','实收影像（相对路径）','标注 → 影像','标注检查','人工指定对应','批次提示','Mask 非零标签值',...(d.labelFields||[]).map(f=>f+' 填写情况')]]
-      if(d.totals)lines[0].push('目录分组（未核实）','当前条件',...sequences.flatMap(m=>[m+' 影像数',m+' 标注数',m+' 唯一影像可读',m+' 标注非零体素数',m+' 配对候选']),'人工复核意见')
+      if(d.totals)lines[0].push(cfg.useDirectoryLabels?'病例标签（一级目录）':'目录分组（未核实）','当前条件',...sequences.flatMap(m=>[m+' 影像数',m+' 标注数',m+' 唯一影像可读',m+' 标注非零体素数',m+' 配对候选']),'人工复核意见')
       for(const row of d.cases)lines.push([row.id,label(row),row.issues.map(x=>x.message).join(' | '),cfg.required.join('、'),cfg.maskFor,
         row.images.map(m=>m.path).join(' | '),row.masks.map(m=>m.path+' → '+(m.image||'未指定')).join(' | '),
           row.masks.map(m=>m.cropOffset?'疑似裁剪，待核偏移 '+m.cropOffset.join(','):caption[m.state]).join(' | '),row.masks.filter(m=>choices[m.path]).map(m=>m.path+' → '+choices[m.path]).join(' | '),d.warnings.join(' | '),
         row.masks.map(m=>(m.labels||[]).join('、')||'—').join(' | '),...(d.labelFields||[]).map((_,j)=>!row.tableLabels?'不在名单':row.tableLabels[j]?'已填':'缺失')])
-      if(d.totals)d.cases.forEach((row,i)=>lines[i+1].push(row.folderGroup||'',d.filters.map(filterLabel).join(' + ')||'全部',...sequences.flatMap(m=>{
+      if(d.totals)d.cases.forEach((row,i)=>lines[i+1].push(cfg.useDirectoryLabels?row.directoryLabel||'':row.folderGroup||'',d.filters.map(filterLabel).join(' + ')||'全部',...sequences.flatMap(m=>{
         const a=row.sequences[m]
         return [a?.images||0,a?.masks||0,Number(!!a?.readable),a?.nonzero??'',Number(!!a?.paired)]
       }),''))
@@ -129,7 +129,8 @@ window.__ModuleLoader__.load({
         <div className="between"><div className="row"><button className="mobile" onClick={focusTable}><Icon n="back"/>返回</button><h2 title={r.id}>{r.id}</h2><span className={'tag '+group(r)}>{label(r)}</span></div>
           <div className="row"><button aria-label="上一例" disabled={at<1} onClick={()=>move(-1)}><Icon n="back"/></button><button aria-label="下一例" disabled={at+1>=total} onClick={()=>move(1)}><Icon n="next"/></button></div></div>
         <div className="detailBody">
-        {r.folderGroup&&<div className="note">目录分组　{r.folderGroup} · 未核实临床含义</div>}
+        {r.directoryLabel!==undefined?<div className="note">病例标签　<strong className="rd-class">{r.directoryLabel||'未识别'}</strong> · 来自一级目录</div>:
+          r.folderGroup&&<div className="note">目录分组　{r.folderGroup}</div>}
         {!!labelFields.length&&<div className="note">病例表　{r.tableLabels?labelFields.map((f,j)=>f+' '+(r.tableLabels[j]?'已填':'缺失')).join('　'):'编号不在名单中'}</div>}
         {r.issues.length>0&&<div className={'alerts '+group(r)}>{r.issues.map((item,k)=><div key={k}>{item.message}</div>)}</div>}
         {!seriesMode&&r.masks.length>1&&<select aria-label="选择标注" value={mi} onChange={e=>{setMi(+e.target.value);pick(r.masks[+e.target.value].image||images[0]?.path);seek(null);choose('')}}>{r.masks.map((a,i)=><option key={i} value={i}>{a.path}</option>)}</select>}

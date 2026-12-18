@@ -13,6 +13,30 @@ const check = (ok, message) => { if (!ok) throw new Error(message) }
 
 const inventoryCase = c => !c.absent && !has(c,'unclassified') &&
   (c.images.some(i=>i.format==='NIfTI') || c.masks.length>0)
+
+// Derive a candidate only from corroborating paths. A flat collection of
+// patient folders (P001/T2.nii) has no separate class level.
+function directoryForCase(c) {
+  if (c.absent || has(c,'unclassified')) return ''
+  const sources = [...c.images,...c.masks].map(file=>file.path?.replaceAll('\\','/').split('/') || [])
+  const name = sources[0]?.[0]
+  if (!name || !c.id.startsWith(name+'/') || !c.id.slice(name.length+1)) return ''
+  // A visit under a patient and a train/site split are not class labels.
+  if (/^(?:ses|session|visit|tp|timepoint)[-_]?[a-z0-9]+$/i.test(c.id.split('/')[1])) return ''
+  if (/^(?:center|centre|site|hospital|institution|中心|医院|院区|批次)|^(?:train(?:ing)?|test(?:ing)?|val(?:idation)?|dev|eval|训练集?|验证集?|测试集?|影像|图像|标注|分割|mask[s]?|labels?|image[s]?|dicom|nifti|roi[s]?|scans?)(?:[-_ ]?\d+)?$/i.test(name)) return ''
+  if (known.has(name.toUpperCase()) || /^(?:case|patient|sub(?:ject)?)[-_]?\d+$/i.test(name)) return ''
+  if (sources.some(parts=>parts.length<2 || parts[0]!==name)) return ''
+  return name
+}
+
+function directoryCounts(rows, byCase) {
+  const groups = new Map()
+  for (const c of rows) {
+    const value = byCase.get(c.id)
+    if (value) groups.set(value,(groups.get(value)||0)+1)
+  }
+  return groups
+}
 // Per-sequence candidates, never a final inclusion decision. Ambiguous versions
 // and unreadable images don't qualify even when a matching filename exists.
 function sequenceChecks(c) {
@@ -29,7 +53,9 @@ function sequenceChecks(c) {
   }
   return rows
 }
-function matches(c, {status:group, issue, modality, query, folderGroup, paired}, required, observed) {
+function matches(c, {status:group, issue, modality, query, folderGroup, paired, directoryLabel}, b) {
+  const {config:{required},observed} = b
+  if (directoryLabel && b.byCase.get(c.id)!==directoryLabel) return false
   if (folderGroup && c.folderGroup!==folderGroup) return false
   if (paired?.length && !paired.every(m=>c.sequences[m]?.paired)) return false
   if (group && group !== 'all' && status(c) !== group) return false
@@ -41,6 +67,8 @@ function matches(c, {status:group, issue, modality, query, folderGroup, paired},
   }
   if (issue === 'no_mask') return c.images.some(i => i.format === 'NIfTI') && !c.masks.length
   if (issue === 'has_mask') return c.masks.length > 0
+  if (issue === 'has_directory_label') return !!b.byCase.get(c.id)
+  if (issue === 'missing_directory_label') return !b.byCase.get(c.id)
   if (issue === 'has_label') return labeled(c)
   if (issue === 'complete_modalities') return covered(c,required)
   if (issue === 'missing_observed') return inventoryCase(c) && !covered(c,observed)
@@ -95,7 +123,10 @@ function count(cases) {
 
 function summarize(b) {
   const r = count(b.rows)
+  const classes = b.config.useDirectoryLabels ? directoryCounts(b.rows,b.byCase) : null
   return {...r, total:b.data.cases.length, shown:b.rows.length, files:b.data.fileCount,
+    hasDirectoryLabels:!!classes,
+    ...(classes ? {directoryLabels:[...classes.values()].reduce((n,k)=>n+k,0),directoryClasses:classes.size}:{}),
     ...(b.observed.length ? {completeObserved:b.rows.filter(c=>covered(c,b.observed)).length}:{}),
     received:b.rows.filter(c=>!c.absent&&!has(c,'unclassified')).length,
     ...(b.config.required.length ? {completeModalities:b.rows.filter(c=>covered(c,b.config.required)).length}:{}),
@@ -126,10 +157,13 @@ export function createCatalog(engine, safeRoot, demo) {
       signal?.throwIfAborted()
       const config = {source:isDemo?'demo':'local', title:isDemo?'内置合成示例':path.basename(root), required, maskFor, manifest:data.manifestName||manifest, labelColumn}
       for (const c of data.cases) c.sequences=sequenceChecks(c)
+      const byCase = new Map(data.cases.map(c=>[c.id,directoryForCase(c)]).filter(([,v])=>v))
+      const directories = directoryCounts(data.cases,byCase)
+      config.useDirectoryLabels = directories.size>=2 || [...directories.keys()].some(value=>/^(HGG|LGG)$/i.test(value))
       const totals = count(data.cases), inventory = data.cases.filter(inventoryCase)
       const coverage = count(inventory).modalityCounts
       const observed = inventory.length<5 ? [] : Object.keys(coverage).filter(m=>coverage[m]>=inventory.length*.8).sort()
-      const b = {root, config, data, rows:data.cases, filters:[], revision:randomUUID(), token:randomUUID(), totals, observed,
+      const b = {root, config, data, byCase, directories, rows:data.cases, filters:[], revision:randomUUID(), token:randomUUID(), totals, observed,
         missingObserved:observed.length ? inventory.filter(c=>!covered(c,observed)).length : 0}
       commit(sessionId,b)
       return summarize(b)
@@ -139,14 +173,20 @@ export function createCatalog(engine, safeRoot, demo) {
     signal?.throwIfAborted()
     check(!busy.has(sessionId), '正在更新清单，请稍后筛选。')
     const b = current(sessionId)
-    if (['missing_label','has_label'].includes(filter.issue)) check(b.data.labelFields.length, '未核对病例表标签，请指定名单及标签列后重新检查。')
+    if (['missing_label','has_label'].includes(filter.issue) && !b.data.labelFields.length) {
+      check(b.config.useDirectoryLabels, '未识别目录标签，也未核对病例表标签。请指定名单及标签列后重新检查。')
+      filter = {...filter,issue:filter.issue==='has_label'?'has_directory_label':'missing_directory_label'}
+    }
+    if (['missing_directory_label','has_directory_label'].includes(filter.issue) || filter.directoryLabel!==undefined)
+      check(b.config.useDirectoryLabels,'未识别到独立的一级目录标签。')
+    if (filter.directoryLabel!==undefined) check(b.directories.has(filter.directoryLabel),'未找到该目录标签。')
     if (filter.issue==='absent_case') check(b.data.isRoster,'未提供应收名单，无法判断整例未收。')
     if (filter.issue==='complete_modalities') check(b.config.required.length,'请先指定必需序列。')
     if (filter.issue==='missing_observed') check(b.observed.length,'本批未识别出常见序列，请明确指定需要检查的序列。')
     if (filter.folderGroup) check(b.totals.folderCounts[filter.folderGroup]>0,'本批没有该目录分组。')
     if (filter.paired) check(Array.isArray(filter.paired) && filter.paired.length>0 && filter.paired.every(m=>known.has(m)), '请选择已识别序列。')
-    const clear = !filter.paired && !filter.folderGroup && !filter.issue && !filter.modality && !filter.query && (!filter.status || filter.status==='all')
-    const rows = clear ? b.data.cases : (refine ? b.rows : b.data.cases).filter(c => matches(c,filter,b.config.required,b.observed))
+    const clear = !filter.directoryLabel && !filter.paired && !filter.folderGroup && !filter.issue && !filter.modality && !filter.query && (!filter.status || filter.status==='all')
+    const rows = clear ? b.data.cases : (refine ? b.rows : b.data.cases).filter(c => matches(c,filter,b))
     const filters = clear ? [] : [...(refine ? b.filters : []),filter]
     check(filters.length <= 24, '筛选条件过多，请先显示全部。')
     const updated = {...b,rows,filters,revision:randomUUID()}
@@ -169,7 +209,10 @@ export function createCatalog(engine, safeRoot, demo) {
     const b = current(sessionId)
     if (method==='sessionReport') {
       return {revision:b.revision, config:b.config, filters:b.filters, token:b.token,
-        totals:b.totals, total:b.data.cases.length, cases:b.rows, fileCount:b.data.fileCount,
+        totals:b.totals, total:b.data.cases.length, fileCount:b.data.fileCount,
+        directoryOptions:b.config.useDirectoryLabels ? [...b.directories].map(([value,count])=>({value,count})) : [],
+        directoryCoverage:b.config.useDirectoryLabels ? b.byCase.size : 0,
+        cases:b.config.useDirectoryLabels ? b.rows.map(c=>({...c,directoryLabel:b.byCase.get(c.id)||''})) : b.rows,
         observed:b.observed, missingObserved:b.missingObserved,
         dicomSeries:b.data.cases.reduce((n,c)=>n+c.images.filter(i=>i.format==='DICOM').length,0),
         dicomTypes:[...new Set(b.data.cases.flatMap(c=>c.images.filter(i=>i.format==='DICOM'&&i.modality).map(i=>i.modality)))],
@@ -184,9 +227,11 @@ export function createCatalog(engine, safeRoot, demo) {
     }
     if (method==='sessionFilter') {
       check(p.revision===b.revision,'清单已更新，请重试。')
+      if (p.directoryLabel!==undefined)
+        return filter({sessionId,filter:{directoryLabel:p.directoryLabel,...(p.paired ? {paired:p.paired}:{})},signal})
       if (p.paired) return filter({sessionId,filter:{paired:p.paired},signal})
       if (['HGG','LGG'].includes(p.status)) return filter({sessionId,filter:{folderGroup:p.status},signal})
-      if (['missing_observed','duplicate_source_id','grid_mismatch','crop_candidate','usable_mask','invalid_image','unmatched_mask'].includes(p.status))
+      if (['missing_observed','duplicate_source_id','grid_mismatch','crop_candidate','usable_mask','invalid_image','unmatched_mask','missing_directory_label'].includes(p.status))
         return filter({sessionId,filter:{issue:p.status},signal})
       check(['pass','miss','review','all'].includes(p.status),'清单已更新，请重试。')
       return filter({sessionId,filter:{status:p.status},signal})
