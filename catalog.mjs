@@ -1,9 +1,10 @@
 // Only the host holds absolute paths. The model sees counts, the local pane receives relative paths.
 import path from 'node:path'
 import {randomUUID} from 'node:crypto'
+import {createDraft,compileLayout,LayoutError,sequences} from './layout-plan.mjs'
 
 const missing = new Set(['absent_case','missing_modality','missing_mask','missing_label'])
-const known = new Set(['T1','T1C','T1CE','T2','T2F','FLAIR','DWI','ADC','CT','PET','SWI','PD','T2STAR','MRA','DCE','MR','MRI'])
+const known = new Set(sequences)
 const has = (c, code) => c.issues.some(i => i.code === code)
 const status = c => !c.issues.length ? 'pass' : c.issues.some(i => missing.has(i.code)) ? 'miss' : 'review'
 const labeled = c => !!c.tableLabels?.length && c.tableLabels.every(Boolean)
@@ -16,9 +17,16 @@ const inventoryCase = c => !c.absent && !has(c,'unclassified') &&
 
 // Derive a candidate only from corroborating paths. A flat collection of
 // patient folders (P001/T2.nii) has no separate class level.
-function directoryForCase(c) {
+function directoryForCase(c,layout) {
   if (c.absent || has(c,'unclassified')) return ''
   const sources = [...c.images,...c.masks].map(file=>file.path?.replaceAll('\\','/').split('/') || [])
+  if (layout) {
+    const n=layout.labelLevel, value=sources[0]?.[n-1]
+    if (!n || !value || sources.some(parts=>parts.length<=n || parts[n-1]!==value)) return ''
+    // Never adopt a patient key as a class when using automatic grouping.
+    if (c.id.split('/').length<=n || c.id.split('/')[n-1]!==value) return ''
+    return value
+  }
   const name = sources[0]?.[0]
   if (!name || !c.id.startsWith(name+'/') || !c.id.slice(name.length+1)) return ''
   // A visit under a patient and a train/site split are not class labels.
@@ -135,7 +143,12 @@ function summarize(b) {
 }
 
 export function createCatalog(engine, safeRoot, demo) {
-  const batches = new Map(), busy = new Map()
+  const batches = new Map(), busy = new Map(), drafts = new Map()
+  function draftFor(id) {
+    const draft=drafts.get(id)
+    if (draft && Date.now()>=draft.expires) drafts.delete(id)
+    return drafts.get(id)
+  }
   const current = id => {
     const b = batches.get(id)
     check(b, '本次会话没有可用清单，请在对话中重新指定目录。')
@@ -146,20 +159,58 @@ export function createCatalog(engine, safeRoot, demo) {
     if (batches.size >= 8) batches.delete(batches.keys().next().value)
     batches.set(sessionId, b)
   }
-  async function scan({sessionId, root, required=[], maskFor='', manifest='', labelColumn='', signal}) {
+  async function probe({sessionId,root,signal}) {
+    check(sessionId && !busy.has(sessionId),'本会话已有检查在进行。')
+    signal?.throwIfAborted()
+    if (!root) {
+      const draft=draftFor(sessionId)
+      if (!draft) throw new LayoutError('请先提供明确的本机目录，或在本地输入 /imaging 结构 加目录路径。')
+      return draft.data
+    }
+    drafts.delete(sessionId)
+    busy.set(sessionId,{revision:randomUUID(),loading:true,probing:true})
+    try {
+      check(await safeRoot(root)===root,'目录已改变，请重新选择。')
+      const snapshot=await engine.run({op:'layout',root},signal)
+      signal?.throwIfAborted()
+      const draft=createDraft(root,snapshot)
+      if (drafts.size>=8) drafts.delete(drafts.keys().next().value)
+      drafts.set(sessionId,draft)
+      return draft.data
+    } finally {busy.delete(sessionId)}
+  }
+  function activeRoot(sessionId) {
+    if (!draftFor(sessionId) && !busy.has(sessionId)) return batches.get(sessionId)?.root
+  }
+  function organize({sessionId,plan,required,maskFor,manifest,labelColumn,signal}) {
+    signal?.throwIfAborted()
+    check(!busy.has(sessionId),'正在更新清单，请稍后再试。')
+    const draft=draftFor(sessionId)
+    const layout=compileLayout(draft,plan)
+    return scan({sessionId,root:draft.root,required,maskFor,manifest,labelColumn,signal},
+      {layout,expectedLayoutHash:draft.hash})
+  }
+  async function scan({sessionId, root, required=[], maskFor='', manifest='', labelColumn='', signal}, execution) {
     check(sessionId && !busy.has(sessionId), '本会话已有检查在进行。')
+    // One scoped probe can authorize at most one execution. The engine
+    // compares its inventory with the probe before opening any volume.
+    drafts.delete(sessionId)
     busy.set(sessionId,{revision:randomUUID(),loading:true})
     try {
       signal?.throwIfAborted()
       check(await safeRoot(root) === root, '目录已改变，请重新选择。')
-      const data = await engine.run({op:'scan',root,required,maskFor,manifest,labelColumn,discover:!manifest},signal)
+      const data = await engine.run({op:'scan',root,required,maskFor,manifest,labelColumn,discover:!manifest,...execution},signal)
+      const layout=execution?.layout
       const isDemo = root === await safeRoot(demo)
       signal?.throwIfAborted()
       const config = {source:isDemo?'demo':'local', title:isDemo?'内置合成示例':path.basename(root), required, maskFor, manifest:data.manifestName||manifest, labelColumn}
       for (const c of data.cases) c.sequences=sequenceChecks(c)
-      const byCase = new Map(data.cases.map(c=>[c.id,directoryForCase(c)]).filter(([,v])=>v))
+      if(layout)config.layout=layout
+      const byCase = new Map(data.cases.map(c=>[c.id,directoryForCase(c,layout)]).filter(([,v])=>v))
       const directories = directoryCounts(data.cases,byCase)
-      config.useDirectoryLabels = directories.size>=2 || [...directories.keys()].some(value=>/^(HGG|LGG)$/i.test(value))
+      config.useDirectoryLabels = layout ? layout.labelLevel>0 :
+        directories.size>=2 || [...directories.keys()].some(value=>/^(HGG|LGG)$/i.test(value))
+      if (layout?.labelLevel && !directories.size) data.warnings.push('选定的标签层没有与病例一致的目录，未赋予病例标签。')
       const totals = count(data.cases), inventory = data.cases.filter(inventoryCase)
       const coverage = count(inventory).modalityCounts
       const observed = inventory.length<5 ? [] : Object.keys(coverage).filter(m=>coverage[m]>=inventory.length*.8).sort()
@@ -171,6 +222,7 @@ export function createCatalog(engine, safeRoot, demo) {
   }
   function filter({sessionId, filter={}, refine=false, signal}) {
     signal?.throwIfAborted()
+    check(!draftFor(sessionId),'请先完成当前目录的结构整理。')
     check(!busy.has(sessionId), '正在更新清单，请稍后筛选。')
     const b = current(sessionId)
     if (['missing_label','has_label'].includes(filter.issue) && !b.data.labelFields.length) {
@@ -178,7 +230,7 @@ export function createCatalog(engine, safeRoot, demo) {
       filter = {...filter,issue:filter.issue==='has_label'?'has_directory_label':'missing_directory_label'}
     }
     if (['missing_directory_label','has_directory_label'].includes(filter.issue) || filter.directoryLabel!==undefined)
-      check(b.config.useDirectoryLabels,'未识别到独立的一级目录标签。')
+      check(b.config.useDirectoryLabels,'未识别到独立的目录标签。')
     if (filter.directoryLabel!==undefined) check(b.directories.has(filter.directoryLabel),'未找到该目录标签。')
     if (filter.issue==='absent_case') check(b.data.isRoster,'未提供应收名单，无法判断整例未收。')
     if (filter.issue==='complete_modalities') check(b.config.required.length,'请先指定必需序列。')
@@ -195,6 +247,7 @@ export function createCatalog(engine, safeRoot, demo) {
   }
   function describe({sessionId,signal}) {
     signal?.throwIfAborted()
+    if(draftFor(sessionId))throw new LayoutError('已读取目录结构，请先用 probe_imaging_layout 空参数获取结构，再用 organize_imaging_data 整理。')
     check(!busy.has(sessionId),'正在更新清单，请稍后查询。')
     return summarize(current(sessionId))
   }
@@ -202,6 +255,19 @@ export function createCatalog(engine, safeRoot, demo) {
     const {sessionId} = p
     check(typeof sessionId === 'string' && sessionId, '无效会话。')
     if (busy.has(sessionId) && ['sessionStatus','sessionReport'].includes(method)) return busy.get(sessionId)
+    const draft=draftFor(sessionId)
+    if (method==='sessionCancelLayout') {
+      check(draft && !busy.has(sessionId) && draft.data.layoutId===p.revision,'目录结构已更新，请重试。')
+      drafts.delete(sessionId)
+      return true
+    }
+    if (draft) {
+      const state={revision:draft.data.layoutId,planning:true}
+      if(method==='sessionStatus')return state
+      if(method==='sessionReport')return {...state,title:path.basename(draft.root),profile:draft.data,hasPrevious:batches.has(sessionId),
+        words:draft.data.tokens.map(t=>({code:t.code,value:draft.dictionary.get(t.code)}))}
+      throw new Error('请先完成当前目录的结构整理。')
+    }
     if (method==='sessionStatus') {
       const b = batches.get(sessionId)
       return b ? {revision:b.revision, total:b.data.cases.length, shown:b.rows.length} : null
@@ -245,9 +311,10 @@ export function createCatalog(engine, safeRoot, demo) {
         '影像不在当前清单，请重新选择。')
       check(index===null || (Number.isSafeInteger(index)&&index>=0&&index<100000),'切片位置无效。')
       check(await safeRoot(b.root)===b.root,'目录已改变，请重新检查。')
-      return engine.run({op:'preview',root:b.root,image,mask,index,reviewOffset},signal)
+      return engine.run({op:'preview',root:b.root,image,mask,index,reviewOffset,
+        ...(b.config.layout?{layout:b.config.layout}:{})},signal)
     }
     throw new Error('请求不受支持。')
   }
-  return {scan,filter,describe,rpc,close:()=>batches.clear()}
+  return {scan,filter,describe,probe,activeRoot,organize,rpc,close:()=>{batches.clear();drafts.clear()}}
 }

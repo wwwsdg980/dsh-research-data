@@ -12,6 +12,7 @@ from PIL import Image
 
 from ra_core import (check_grid, check_root, crop_offset, describe, folder_series_identity,
                      labels_of, load_volume, member, series_variant)
+from layout import Layout
 
 
 def _png(array):
@@ -28,11 +29,13 @@ def _signature(path):
         raise ValueError("文件已变化，请重新扫描。") from None
 
 
-def preview(root: Path, image: str, mask: str = "", index: int | None = None, review_offset=None):
+def preview(root: Path, image: str, mask: str = "", index: int | None = None, review_offset=None,
+            layout=None):
     """Index is the zero-based native third voxel axis, not anatomical orientation."""
     root = check_root(root)
     base = member(root, image)
-    case, mod, is_mask, _ = describe(image)
+    rules = Layout(layout) if layout is not None else None
+    (case, mod, is_mask, _), image_id = rules.describe(image) if rules else (describe(image), '')
     if is_mask:
         raise ValueError("底图应为影像，不能使用标注。")
     signature = _signature(base)
@@ -45,9 +48,12 @@ def preview(root: Path, image: str, mask: str = "", index: int | None = None, re
     overlay = ""
     if mask:
         other = member(root, mask)
-        mc, mm, flag, _ = describe(mask)
-        a, b = folder_series_identity(image), folder_series_identity(mask)
-        same_group = a == b if a or b else case != "未分组" and case == mc
+        (mc, mm, flag, _), mask_id = rules.describe(mask) if rules else (describe(mask), '')
+        same_group = case != "未分组" and case == mc and image_id == mask_id
+        if not (rules and rules.case):
+            a, b = folder_series_identity(image), folder_series_identity(mask)
+            if a or b:
+                same_group = a == b
         if (not flag or not same_group or (mod and mm and mod != mm)
                 or series_variant(image) != series_variant(mask) or other == base):
             raise ValueError("底图与标注不属于同一候选分组或模态。")

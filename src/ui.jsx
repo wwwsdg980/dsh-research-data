@@ -34,10 +34,11 @@ window.__ModuleLoader__.load({
       if (/^\s*[=+@-]/.test(s))s="'"+s
       return '"'+s.replaceAll('"','""')+'"'
     }
+    const directoryTitle=level=>level>1?'第 '+level+' 层目录':'一级目录'
     function exportList(d,cfg,choices){
       const sequences=Object.keys(d.totals?.modalityCounts||{}).sort()
       const lines=[['研究编号','清点结果','待办详情','应收模态','标注目标','实收影像（相对路径）','标注 → 影像','标注检查','人工指定对应','批次提示','Mask 非零标签值',...(d.labelFields||[]).map(f=>f+' 填写情况')]]
-      if(d.totals)lines[0].push(cfg.useDirectoryLabels?'病例标签（一级目录）':'目录分组（未核实）','当前条件',...sequences.flatMap(m=>[m+' 影像数',m+' 标注数',m+' 唯一影像可读',m+' 标注非零体素数',m+' 配对候选']),'人工复核意见')
+      if(d.totals)lines[0].push(cfg.useDirectoryLabels?'病例标签（'+directoryTitle(cfg.layout?.labelLevel)+'）':'目录分组（未核实）','当前条件',...sequences.flatMap(m=>[m+' 影像数',m+' 标注数',m+' 唯一影像可读',m+' 标注非零体素数',m+' 配对候选']),'人工复核意见')
       for(const row of d.cases)lines.push([row.id,label(row),row.issues.map(x=>x.message).join(' | '),cfg.required.join('、'),cfg.maskFor,
         row.images.map(m=>m.path).join(' | '),row.masks.map(m=>m.path+' → '+(m.image||'未指定')).join(' | '),
           row.masks.map(m=>m.cropOffset?'疑似裁剪，待核偏移 '+m.cropOffset.join(','):caption[m.state]).join(' | '),row.masks.filter(m=>choices[m.path]).map(m=>m.path+' → '+choices[m.path]).join(' | '),d.warnings.join(' | '),
@@ -46,6 +47,7 @@ window.__ModuleLoader__.load({
         const a=row.sequences[m]
         return [a?.images||0,a?.masks||0,Number(!!a?.readable),a?.nonzero??'',Number(!!a?.paired)]
       }),''))
+      if(cfg.layout)lines.forEach((row,i)=>row.push(i?layoutText(cfg.layout):'整理规则'))
       const blob=new Blob(['\uFEFF'+lines.map(l=>l.map(csvCell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'})
       const el=document.createElement('a')
       el.href=URL.createObjectURL(blob)
@@ -100,7 +102,7 @@ window.__ModuleLoader__.load({
         </section>
       </div>
     }
-    function Detail({r,token,call,manual,assign,busy,move,total,at,focusTable,labelFields=[],seriesMode=false}) {
+    function Detail({r,token,call,manual,assign,busy,move,total,at,focusTable,labelFields=[],seriesMode=false,labelLevel}) {
       const images=r.images.filter(m=>m.format==='NIfTI')
       const [mi,setMi]=state(0),m=r.masks[mi]
       const [which,pick]=state(m?.image||images.find(i=>i.modality==='T2')?.path||images[0]?.path)
@@ -129,7 +131,7 @@ window.__ModuleLoader__.load({
         <div className="between"><div className="row"><button className="mobile" onClick={focusTable}><Icon n="back"/>返回</button><h2 title={r.id}>{r.id}</h2><span className={'tag '+group(r)}>{label(r)}</span></div>
           <div className="row"><button aria-label="上一例" disabled={at<1} onClick={()=>move(-1)}><Icon n="back"/></button><button aria-label="下一例" disabled={at+1>=total} onClick={()=>move(1)}><Icon n="next"/></button></div></div>
         <div className="detailBody">
-        {r.directoryLabel!==undefined?<div className="note">病例标签　<strong className="rd-class">{r.directoryLabel||'未识别'}</strong> · 来自一级目录</div>:
+        {r.directoryLabel!==undefined?<div className="note">病例标签　<strong className="rd-class">{r.directoryLabel||'未识别'}</strong> · 来自{directoryTitle(labelLevel)}</div>:
           r.folderGroup&&<div className="note">目录分组　{r.folderGroup}</div>}
         {!!labelFields.length&&<div className="note">病例表　{r.tableLabels?labelFields.map((f,j)=>f+' '+(r.tableLabels[j]?'已填':'缺失')).join('　'):'编号不在名单中'}</div>}
         {r.issues.length>0&&<div className={'alerts '+group(r)}>{r.issues.map((item,k)=><div key={k}>{item.message}</div>)}</div>}

@@ -1,10 +1,10 @@
 import {lstat, realpath} from 'node:fs/promises'
 import path from 'node:path'
 import {fileURLToPath} from 'node:url'
+import {LayoutError,publicProfile,profileSchema,sequences as modalities} from './layout-plan.mjs'
 
 export const toolInject = ['tools', 'workingDirectory', 'workspaceRegistry']
 const demo = fileURLToPath(new URL('./demo-data', import.meta.url))
-const modalities = ['T1','T1C','T1CE','T2','T2F','FLAIR','DWI','ADC','CT','PET','SWI','PD','T2STAR','MRA','DCE','MR','MRI']
 const issues = ['missing_modality', 'missing_mask', 'absent_case', 'extra_case', 'no_mask',
   'empty_mask', 'invalid_mask', 'invalid_image', 'invalid_dicom', 'grid_mismatch',
   'unmatched_mask', 'ambiguous_mask', 'multiple_images', 'multiple_masks',
@@ -90,7 +90,7 @@ export async function resolveRoot(ctx, agent, input, signal, exec) {
     ctx.workspaceRegistry.list().some(w => w.sessionIds?.includes(session.id) && inside(w.path, target))
   if (!granted && !(absolute && fullLocalAccess(ctx,session))) {
     const denied = '未获该目录的单次只读授权，未生成新清单。请在目标目录的工作区中重新发起。请勿尝试用终端或操作电脑代替本次授权。'
-    check(absolute && exec?.agent === agent && exec.name === 'inspect_imaging_data' &&
+    check(absolute && exec?.agent === agent && ['inspect_imaging_data','probe_imaging_layout'].includes(exec.name) &&
       typeof exec.callId === 'string' && exec.callId, denied)
     let answer
     try {
@@ -98,7 +98,8 @@ export async function resolveRoot(ctx, agent, input, signal, exec) {
       answer = await approval?.request({
         agent, toolName: exec.name, callId: exec.callId, signal,
         reason: '允许本次只读检查以下工作区外目录及其子目录的影像、标注和指定的名单吗？\n' +
-          target + '\n不修改原件。工具只向模型返回汇总数量。'
+          target + '\n不修改原件。' + (exec.name==='probe_imaging_layout'?
+            '授权包含本次结构探查和一次同目录整理。工具只返回匿名结构模板和汇总。':'工具只向模型返回汇总数量。')
       })
     } catch {
       signal.throwIfAborted()
@@ -122,7 +123,7 @@ const scanParams = {
   labelColumn: {type:'string', description:'名单中用户指定的标签列名。必须同时给出 manifest，不推测标签含义。'}
 }
 const filterParams = {
-  directoryLabel:{type:'string',description:'按病例一级目录标签精确筛选，可与 paired 组合。仅传用户提到的标签，例如 HGG，不猜测编码。'},
+  directoryLabel:{type:'string',description:'按本批的病例目录标签精确筛选，可与 paired 组合。仅传用户提到的标签，例如 HGG，不猜测编码。'},
   paired:{type:'array',items:{type:'string',enum:modalities},description:'每个指定序列都要有唯一影像和唯一对应的非空、网格一致的 Mask。可传多个序列取交集。仅表示配对候选。'},
   status: {type:'string', enum:statuses, description:'全部、未见异常、有缺项、待复核对应 all、pass、miss、review。'},
   folderGroup: {type:'string', enum:folderGroups, description:'按上级目录来源筛选，可叠加其他条件。不能据此判定病理分级。'},
@@ -137,9 +138,14 @@ function validateArgs(args, params) {
   for (const [key, value] of Object.entries(args)) {
     check(Object.hasOwn(params, key), '包含不支持的参数。')
     const spec = params[key]
+    if (key==='aliases'||key==='maskCodes') {
+      check(Array.isArray(value)&&value.length<=24,'词码列表无效。')
+      continue
+    }
     const valid = spec.type === 'array'
       ? Array.isArray(value) && value.length <= modalities.length && value.every(v => modalities.includes(v)) &&
         new Set(value).size === value.length
+      : spec.type==='integer' ? Number.isInteger(value)&&value>=spec.minimum&&value<=spec.maximum
       : typeof value === spec.type && (!spec.enum || spec.enum.includes(value))
     check(valid, '请核对 ' + key + ' 的类型或可选值。')
   }
@@ -161,7 +167,7 @@ function scanRules(args) {
 function filterRules(args) {
   const {refine = false, ...filter} = args
   if (filter.directoryLabel!==undefined) check(filter.directoryLabel.trim() && filter.directoryLabel.length<=255 &&
-    !unsafeText.test(filter.directoryLabel) && !/[\\/]/.test(filter.directoryLabel),'请提供一级目录标签名。')
+    !unsafeText.test(filter.directoryLabel) && !/[\\/]/.test(filter.directoryLabel),'请提供目录标签名。')
   if (filter.modality) {
     check(!filter.issue || filter.issue === 'missing_modality', '序列筛选仅用于查找缺少该序列的病例。')
     filter.issue = 'missing_modality'
@@ -230,8 +236,8 @@ const meaning = 'total 和 files 是整批组数和文件数，shown 是当前�
   'cropCandidates 为尺寸不同中疑似裁剪的文件数，cropGroups 为涉及组数。仅供人工复核，不能作为通过。' +
   'received 为实收编号组，completeModalities 为所需序列均检出的组数，images 是 NIfTI 影像文件数，modalityCounts 按组计。maskCases 有标注，usableMaskCases 至少有一份可叠加，' +
   'labelCases 含非零标注，tableLabels 是名单标签齐填的组数，null 表示未核对。' +
-  'hasDirectoryLabels 为真时，directoryLabels 和 directoryClasses 表示当前有一级目录病例标签的组数及类别数。表格未核对不代表无病例标签。' +
-  'inventoryGroups 和 folderCounts 统计 HGG/LGG 来源目录。一级目录标签保留原名，不自行编码或推断病理含义。' +
+  'hasDirectoryLabels 为真时，directoryLabels 和 directoryClasses 表示当前有目录病例标签的组数及类别数。表格未核对不代表无病例标签。' +
+  'inventoryGroups 和 folderCounts 统计 HGG/LGG 来源目录。目录标签保留原名，不自行编码或推断病理含义。' +
   'usableMasks、gridFailures、unmatchedFiles 分别是可叠加、网格未通过、未配对的 Mask 文件数。gridMismatch、duplicateGroups、imageErrors 等异常按组计。' +
   'completeObserved 按整批至少5组中覆盖率≥80%的常见序列计，仅查有无文件。pass 仅表示当前规则未见异常，未指定必需序列时不能宣称模态齐全，无名单不能判断整例缺失。' +
   '不要用 Shell、终端或其他工具读取明细或重扫目录。'
@@ -239,23 +245,26 @@ const meaning = 'total 和 files 是整批组数和文件数，shown 是当前�
 // Native DSH ToolDefinition uses standard JSON Schema. Keep runtime argument
 // validation here so a linked plugin needs no imports from the host's packages.
 export function registerTools(ctx, manager) {
-  function register(name, description, params, run) {
+  function register(name, description, params, run, {required=params.path?['path']:[],profile=false}={}) {
     ctx.tools.register({
-      name, description:description + meaning,
+      name, description:description + (profile?'':meaning),
       parameters:{type:'object', properties:params, additionalProperties:false,
-        ...(params.path ? {required:['path']} : {})},
-      output:{schema, render:(_args, value) => [{type:'text', text:JSON.stringify(value)}]},
+        ...(required.length ? {required} : {})},
+      output:{schema:profile?profileSchema:schema, render:(_args, value) => [{type:'text', text:JSON.stringify(value)}]},
       async execute(args, exec) {
         try {
           const session = localSession(ctx, exec.agent, exec.signal)
           check(!exec.host, '请在本机会话中使用影像数据检查。')
           validateArgs(args, params)
+          check(required.every(k=>Object.hasOwn(args,k)),'请补齐工具的必填参数。')
           const result = await run(args, exec, session.id)
           exec.signal.throwIfAborted()
-          return summary(result)
+          return profile ? publicProfile(result) : summary(result)
         } catch (err) {
           exec.signal.throwIfAborted()
-          if (err instanceof RequestError) throw err
+          if (err instanceof RequestError || err instanceof LayoutError) throw err
+          if (profile) throw new Error('无法探查目录结构。请检查本地目录、读权限和 Python 环境。')
+          if (name==='organize_imaging_data') throw new Error('整理未完成。请重新探查目录，核对层级、编号冲突和目录变动。不要改写原件。')
           // Engine and filesystem errors can contain patient IDs or full paths.
           if (name === 'describe_imaging_data') {
             throw new Error('当前会话没有可用的影像清单。请回到运行 /imaging 的会话，或请用户指定目录后重新检查。')
@@ -268,8 +277,8 @@ export function registerTools(ctx, manager) {
     })
   }
   register('inspect_imaging_data',
-    '用户给出目录要求整理、盘点或检查科研影像时使用。只读扫描并在本会话右侧展示总览和清单。' +
-    '仅给路径时先盘点，按固定文件名发现唯一病例表。不要猜测用户要求的序列、标注目标或名单。' +
+    '用于内置示例或用户明确要求按默认命名规则直接盘点的影像目录。初次整理新目录优先调用 probe_imaging_layout。' +
+    '按固定文件名发现唯一病例表。不要猜测用户要求的序列、标注目标或名单。' +
     '若是在 /imaging 后询问现有清单，请调用 describe_imaging_data。' +
     '内置示例仅传 path=demo 时按 T1、T2、T2 标注和 expected.csv 检查。工作区外只用用户明确给出的本机绝对路径。若未授权，告知用户并停止，不要操作电脑或运行其他命令。',
     scanParams, async (args, exec, sessionId) => {
@@ -287,4 +296,31 @@ export function registerTools(ctx, manager) {
     '若 /imaging 后仅询问统计或解释，请改用 describe_imaging_data。',
     filterParams, (args, exec, sessionId) =>
       manager.filter({sessionId, ...filterRules(args), signal:exec.signal}))
+  register('probe_imaging_layout',
+    '首次整理新的科研影像目录、理解分类数据、重新解释目录结构时先使用。只读获取脱敏层级、模板和词码，不读像素。' +
+    'path 只传用户给出的本机目录。已用 /imaging 结构 或当前会话已有清单时可省略。' +
+    '请结合 imaging-curation 技能，按层级从 1 计数，比较各层 distinct、groups 和 *Hints（覆盖文件数），不要把中心和访视当成标签。' +
+    '证据明确就用返回的 layoutId 调用 organize_imaging_data 显示右栏。未知词码可请用户对照右栏说明，禁止通过终端读取真实文件名。',
+    {path:scanParams.path},async (args,exec,sessionId)=>{
+      const input=args.path??manager.activeRoot(sessionId)
+      const root=input===undefined?undefined:await resolveRoot(ctx,exec.agent,input,exec.signal,exec)
+      return manager.probe({sessionId,root,signal:exec.signal})
+    },{required:[],profile:true})
+  const level=(description,minimum=0)=>({type:'integer',minimum,maximum:10,description})
+  const code={type:'string',pattern:'^K([1-9]|1[0-9]|2[0-4])$'}
+  const {required,maskFor,manifest,labelColumn}=scanParams
+  register('organize_imaging_data',
+    '依据 probe_imaging_layout 返回的结构和用户要求执行一次只读整理，在右栏显示病例、标签、模态、Mask 和异常。' +
+    '示例 SITE/HGG/CASE/T2_MASK.nii 对应 caseLevel=3、labelLevel=2、sequenceLevel=0。' +
+    '仅使用本次词码处理用户确认的非标准命名。此工具不接受路径、代码或正则。规则变化请重新探查。',
+    {layoutId:{type:'string',description:'本会话探查返回的一次性编号，15 分钟内有效。'},
+      caseLevel:level('病例目录序号，从根目录下的 1 开始。0 沿用引擎自动分组，-1 取 NIfTI 文件名首词。',-1),
+      labelLevel:level('分组标签所在目录序号。没有可靠分组时填 0。'),
+      sequenceLevel:level('模态所在的病例下级目录序号。0 从文件名等线索识别。'),
+      aliases:{type:'array',maxItems:24,description:'补充序列词码映射。',items:{type:'object',additionalProperties:false,
+        required:['code','modality'],properties:{code,modality:{type:'string',enum:modalities}}}},
+      maskCodes:{type:'array',items:code,maxItems:24,description:'补充表示 Mask 的词码。'},
+      required,maskFor,manifest,labelColumn},
+    (args,exec,sessionId)=>manager.organize({sessionId,plan:args,...scanRules(args),signal:exec.signal}),
+    {required:['layoutId','caseLevel','labelLevel']})
 }

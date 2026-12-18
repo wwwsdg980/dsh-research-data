@@ -85,8 +85,8 @@ def tokens(stem: str) -> list[str]:
     return [t for t in re.split(r"[_\-. ]+", stem.casefold()) if t]
 
 
-def modality(text: str, extra=()) -> str:
-    hints = {ALIASES.get(x.upper(), x.upper()) for x in tokens(text)}
+def modality(text: str, extra=(), aliases=ALIASES) -> str:
+    hints = {aliases.get(x.upper(), x.upper()) for x in tokens(text)}
     known = MODALITIES.union(extra) & hints
     return next(iter(known)) if len(known) == 1 else ""
 
@@ -113,20 +113,20 @@ def series_variant(rel: str):
     return ""
 
 
-def describe(rel: str, extra=()):
+def describe(rel: str, extra=(), *, aliases=ALIASES, mask_tokens=MASK_TOKENS):
     """Keep site + case + visit separate. Never use a collection folder as a case."""
     parts = PurePosixPath(rel.replace("\\", "/")).parts
     stem = re.sub(r"\.(nii(?:\.gz)?|dcm|dicom)$", "", parts[-1], flags=re.I)
     names = tokens(stem)
     folders = parts[:-1]
-    is_mask = bool(set(names) & MASK_TOKENS) or any(
-        d.casefold() in MASK_TOKENS for d in folders)
-    key = "_".join(t for t in names if t not in MASK_TOKENS | {"restored"})
-    mod = modality(stem, extra)
+    is_mask = bool(set(names) & mask_tokens) or any(
+        d.casefold() in mask_tokens for d in folders)
+    key = "_".join(t for t in names if t not in mask_tokens | {"restored"})
+    mod = modality(stem, extra, aliases)
     if not mod:
-        mod = next((m for d in reversed(folders) if (m := modality(d, extra))), "")
-    path = [d for d in folders if d.casefold() not in COLLECTION
-            and d.upper() not in MODALITIES.union(extra) and d.upper() not in ALIASES]
+        mod = next((m for d in reversed(folders) if (m := modality(d, extra, aliases))), "")
+    path = [d for d in folders if d.casefold() not in COLLECTION and d.casefold() not in mask_tokens
+            and d.upper() not in MODALITIES.union(extra) and d.upper() not in aliases]
     # Keep an explicit site or enclosing cohort to avoid merging repeated IDs.
     # A leading one-digit class can itself look like a case. Only extend it
     # through an explicit case child, never through a visit or a series folder.
@@ -136,7 +136,7 @@ def describe(rel: str, extra=()):
     path = [d for d in path if d not in visits]
     idx = 1 if class_child else next((i for i, d in enumerate(path) if CASE_PATTERN.fullmatch(d)), None)
     prefix = CASE_PREFIX.match(stem)
-    case_hint = prefix[1] if prefix and not modality(prefix[1], extra) else ""
+    case_hint = prefix[1] if prefix and not modality(prefix[1], extra, aliases) else ""
     if idx is not None:
         group = path[:idx + 1]
         if case_hint and case_hint.casefold() != group[-1].casefold():
@@ -150,7 +150,8 @@ def describe(rel: str, extra=()):
         else:
             # Flat collections can still be matched by an explicit non-modality stem.
             first = re.split(r"[_\-. ]+", stem)[0]
-            group = [first] if first and first.casefold() not in COLLECTION and not modality(first, extra) else []
+            group = [first] if (first and first.casefold() not in COLLECTION
+                                and first.casefold() not in mask_tokens and not modality(first, extra, aliases)) else []
     return "/".join(group + visits) if group else "未分组", mod, is_mask, key
 
 

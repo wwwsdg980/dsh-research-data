@@ -22,7 +22,7 @@
       function Reopen({sessionId}){
         const status=useStatus(sessionId)
         if(!status)return null
-        return <button type="button" aria-label={title()} title={status.loading?'正在本机检查影像':'打开影像清单 · 显示 '+status.shown+' / '+status.total+' 例'}
+        return <button type="button" aria-label={title()} title={status.planning?'查看目录结构':status.loading?'正在本机检查影像':'打开影像清单 · 显示 '+status.shown+' / '+status.total+' 例'}
           style={{display:'inline-flex',alignItems:'center',justifyContent:'center',width:28,height:28,
             padding:0,border:0,borderRadius:7,color:'inherit',background:'transparent',cursor:'pointer'}}
           onClick={()=>reveal(sessionId,status.revision)}><Icon n="stack" size={17}/></button>

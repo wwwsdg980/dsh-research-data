@@ -94,9 +94,16 @@ const replies=[
 const describe={name:'describe_imaging_data',args:{},
   prompt:'帮我汇总刚才整理的影像和当前筛选情况，保持右侧清单不变。',
   reply:'本批共有 9 组，当前筛选保留 1 组缺标签的病例。'}
-const turns=[...steps.map(([name,args,prompt,shown],i)=>({name,args,prompt,shown,reply:replies[i]})),{...describe,shown:1}]
+const nested=path.join(workspace,'多层影像')
+const layout={
+  name:'skill',args:{name:'imaging-curation'},total:2,shown:2,
+  prompt:'帮我整理 '+nested+'。第一层是站点，第二层是分组标签，第三层是病例编号，序列写在文件名里。',
+  reply:'已按第三层病例编号整理两组影像，第二层目录作为病例标签。'
+}
+const turns=[...steps.map(([name,args,prompt,shown],i)=>({name,args,prompt,shown,reply:replies[i]})),{...describe,shown:1},layout]
 let serial=0,current=0
 const results=[],calls=[]
+let initialCatalog,skillResult,probeResult,organizeArgs
 const mock=http.createServer(async(req,res)=>{
   try {
     if(req.method!=='POST'||req.url!=='/v1/chat/completions'){res.writeHead(404);res.end();return}
@@ -108,10 +115,32 @@ const mock=http.createServer(async(req,res)=>{
     let call,content='影像资料检查'
     const id=++serial
     if(tools.length){
+      // Inspect the first real model request before any fixture can mention
+      // the skill by name. Only remember presence, never the message bodies.
+      if(!initialCatalog)initialCatalog={
+        tool:tools.includes('skill'),
+        listed:data.messages.some(m=>m.role==='user'&&JSON.stringify(m.content).includes(layout.args.name))
+      }
+      const request=(name,args)=>({id:'call_imaging_'+id,type:'function',function:{name,arguments:JSON.stringify(args)}})
       const last=data.messages.findLast(m=>m.role==='tool'||m.role==='user')
       if(last?.role==='user'&&!calls[current]&&tools.includes(name)){
         calls[current]=name
-        call={id:'call_imaging_'+id,type:'function',function:{name,arguments:JSON.stringify(args)}}
+        call=request(name,args)
+      } else if(last?.role==='tool'&&turns[current]===layout&&skillResult===undefined){
+        skillResult=String(last.content)
+        if(skillResult.includes('probe_imaging_layout')&&tools.includes('probe_imaging_layout')){
+          call=request('probe_imaging_layout',{path:nested})
+        }
+      } else if(last?.role==='tool'&&turns[current]===layout&&probeResult===undefined){
+        // The organization call must use the handle from the preceding
+        // probe in this same turn. Never synthesize it in the fixture.
+        probeResult=String(last.content)
+        let layoutId
+        try { layoutId=JSON.parse(probeResult).layoutId } catch { /* asserted below */ }
+        if(layoutId&&tools.includes('organize_imaging_data')){
+          organizeArgs={layoutId,caseLevel:3,labelLevel:2,sequenceLevel:0}
+          call=request('organize_imaging_data',organizeArgs)
+        }
       } else if(last?.role==='tool'){
         results[current]=String(last.content)
       }
@@ -177,19 +206,30 @@ async function go(){
       await page.keyboard.press('Enter')
     }
     async function ask(i){
-      const {name,prompt,reply,shown}=turns[i]
+      const {name,prompt,reply,shown,total=9}=turns[i]
       current=i
       await send(prompt)
       await find(reply).last().waitFor({timeout:15000})
       assert.equal(calls[i],name,'Requested tool was missing from the DSH registry')
+      if(turns[i]===layout){
+        assert.deepEqual(initialCatalog,{tool:true,listed:true},'Initial skill catalog must expose imaging-curation')
+        assert.match(skillResult||'',/probe_imaging_layout/,'Expected the imaging-curation skill body')
+        assert.ok(probeResult,'Expected a layout profile before organization')
+        assert.doesNotMatch(probeResult,/alpha|beta|siteA|T2(?:_mask)?\.nii\.gz|多层影像/i)
+        const profile=JSON.parse(probeResult)
+        assert.equal(profile.files,4)
+        assert.deepEqual(profile.levels.map(l=>[l.level,l.distinct]),[[1,1],[2,2],[3,2]])
+        assert.ok(typeof profile.layoutId==='string'&&profile.layoutId.length>0)
+        assert.equal(organizeArgs?.layoutId,profile.layoutId)
+      }
       assert.ok(results[i],'Expected a tool response')
-      assert.doesNotMatch(results[i],/P00\d|nii\.gz|[\\/]示例/)
+      assert.doesNotMatch(results[i],/P00\d|nii\.gz|[\\/]示例|alpha|beta|siteA|多层影像/i)
       const summary=JSON.parse(results[i])
-      assert.equal(summary.total,9)
+      assert.equal(summary.total,total)
       if(i===0)assert.deepEqual([summary.received,summary.completeModalities,summary.tableLabels],[8,7,8])
       assert.equal(summary.shown,shown)
       if(i===0)assert.deepEqual([summary.pass,summary.miss,summary.review],[3,3,3])
-      console.log('Tool',i+1,name,summary.shown,'/',summary.total)
+      console.log('Turn',i+1,turns[i]===layout?'skill → probe_imaging_layout → organize_imaging_data':name,summary.shown,'/',summary.total)
       return summary
     }
     for(const i of steps.keys()){
@@ -278,6 +318,7 @@ async function go(){
       console.log('PASS local slash commands → same-session chat summary without resetting the filter')
       await checkDirectoryLabels(page,send)
     }
+    await checkLayoutChain(page,ask,send)
     assert.deepEqual(hashFiles(),original)
     console.log('PASS',noPane?'DSH chat/host':'DSH chat/host/pane','and unmodified synthetic files')
   }catch(e){
@@ -289,12 +330,74 @@ async function go(){
     }
   }finally{await browser?.close();server?.kill();mock.closeAllConnections();mock.close()}
 }
+async function checkLayoutChain(page,ask,send){
+  const cases=[['HGG','alpha'],['LGG','beta']]
+  for(const [label,id] of cases){
+    const dest=path.join(nested,'siteA',label,id)
+    fs.mkdirSync(dest,{recursive:true})
+    for(const file of ['T2.nii.gz','T2_mask.nii.gz']){
+      fs.copyFileSync(path.join(target,'P001',file),path.join(dest,file))
+    }
+  }
+  const original=hashFiles(nested)
+  const summary=await ask(turns.indexOf(layout))
+  assert.equal(summary.directoryLabels,2)
+  if(!noPane){
+    const pane=page.locator('.rd-report')
+    // The preceding scan also had two rows. Wait for the new IDs, not just the count.
+    for(const [label,id] of cases){
+      await pane.locator('.rd-case strong').filter({hasText:id}).waitFor()
+      await pane.getByRole('button',{name:label+' 1 组',exact:true}).waitFor()
+    }
+    await pane.getByText('当前 2 / 2 组',{exact:true}).waitFor()
+    await pane.getByText(/来自第 2 层目录/).waitFor()
+    assert.equal(await pane.locator('.rd-case').count(),2)
+    checkLabelColumn(await downloadCsv(page,'nested-layout.csv'),'病例标签（第 2 层目录）',cases)
+    await page.screenshot({path:path.join(run,'nested-layout.png')})
+    for(const [,id] of cases){
+      await pane.locator('.rd-case').filter({hasText:id}).click()
+      await pane.locator('.inspector img.overlay').waitFor()
+      assert.equal(await pane.locator('.rd-masks button').count(),1)
+      await pane.getByText('返回',{exact:true}).click()
+    }
+    const requests=serial
+    await send('/imaging 结构 "'+nested+'"')
+    const back=pane.getByRole('button',{name:'返回上次清单'})
+    await back.waitFor()
+    await pane.getByText('模型可见的命名模板',{exact:true}).waitFor()
+    const template=await pane.innerText()
+    assert.match(template,/SITE\/HGG\/CASE\/T2/i)
+    assert.match(template,/SITE\/LGG\/CASE\/T2_MASK/i)
+    assert.doesNotMatch(template,/alpha|beta|siteA|T2(?:_mask)?\.nii\.gz/i)
+    await page.screenshot({path:path.join(run,'layout-preview.png')})
+    await back.click()
+    await pane.getByText('当前 2 / 2 组',{exact:true}).waitFor()
+    for(const [,id] of cases)await pane.locator('.rd-case strong').filter({hasText:id}).waitFor()
+    assert.equal(serial,requests,'Layout preview should not request the model')
+    console.log('PASS local structure preview and return to prior report')
+  }
+  assert.deepEqual(hashFiles(nested),original)
+  console.log('PASS imaging-curation discovery and a single-turn skill → probe → organize chain with an opaque layout ID')
+}
 async function downloadCsv(page,name){
   const output=path.join(run,name)
   const pending=page.waitForEvent('download')
   await page.locator('.rd-report').getByText('导出当前',{exact:true}).click()
   await (await pending).saveAs(output)
   return fs.readFileSync(output,'utf8')
+}
+function checkLabelColumn(csv,title,cases){
+  // The exporter quotes every cell. Check the exact classification column,
+  // not the label already present in the relative image paths.
+  const [header,...rows]=csv.trim().split(/\r?\n/).map(line=>
+    Array.from(line.matchAll(/"((?:[^"]|"")*)"/g),m=>m[1].replaceAll('""','"')))
+  const column=header.indexOf(title)
+  assert.ok(column>=0,'Missing CSV column '+title)
+  assert.equal(rows.length,cases.length)
+  for(const [label,id] of cases){
+    const row=rows.find(r=>r[0].endsWith(id))
+    assert.equal(row?.[column],label,'Unexpected directory label for '+id)
+  }
 }
 async function checkDirectoryLabels(page,send){
   const cases=[['HGG','P001'],['LGG','P002']]
@@ -319,18 +422,7 @@ async function checkDirectoryLabels(page,send){
   for(const [label] of cases)await group(label).waitFor()
   await page.screenshot({path:path.join(run,'directory-labels.png')})
 
-  // The exporter quotes every cell. Check the exact classification column,
-  // not the label already present in the relative image paths.
-  const csv=await downloadCsv(page,'directory-labels.csv')
-  const [header,...rows]=csv.trim().split(/\r?\n/).map(line=>
-    Array.from(line.matchAll(/"((?:[^"]|"")*)"/g),m=>m[1].replaceAll('""','"')))
-  const column=header.indexOf('病例标签（一级目录）')
-  assert.ok(column>=0,'The directory label column is missing')
-  assert.equal(rows.length,2)
-  for(const [label,id] of cases){
-    const row=rows.find(r=>r[0].endsWith(id))
-    assert.equal(row?.[column],label,'Unexpected directory label for '+id)
-  }
+  checkLabelColumn(await downloadCsv(page,'directory-labels.csv'),'病例标签（一级目录）',cases)
 
   await group('HGG').click()
   await pane.getByText('当前 1 / 2 组',{exact:true}).waitFor()

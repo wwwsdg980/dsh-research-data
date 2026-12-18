@@ -14,7 +14,7 @@ const presets = {
 export function registerCommands(ctx, manager) {
   ctx.commands.register({
     name:'imaging', description:'本地盘点影像，或筛选当前会话清单。输入「示例」可直接体验。',
-    input:{hint:'目录路径 | 示例 | 标签 HGG | 配对 T2F | 编号重复 | 全部'}, recordInput:false,
+    input:{hint:'目录路径 | 结构 目录路径 | 示例 | 标签 HGG | 配对 T2F | 全部'}, recordInput:false,
     async handler({agent,rawInput='',signal=new AbortController().signal}) {
       const input=rawInput.trim().replace(/^"(.+)"$/, '$1')
       const sessionId=agent?.session?.id
@@ -22,7 +22,12 @@ export function registerCommands(ctx, manager) {
       try {
         localSession(ctx,agent,signal)
         let result
-        if (/^标签\s+/.test(input)) {
+        if (/^结构(?:\s|$)/.test(input)) {
+          const target=input.slice(2).trim().replace(/^"(.+)"$/, '$1')
+          const root=await resolveRoot(ctx,agent,target,signal)
+          const p=await manager.probe({sessionId,root,signal})
+          return {kind:'success',text:'已在本机读取 '+p.files+' 份影像和标注的目录结构。请在同一会话告诉 DSH「用影像整理技能分析刚才的结构并整理到右栏」。'}
+        } else if (/^标签\s+/.test(input)) {
           result=await manager.filter({sessionId,filter:{directoryLabel:input.slice(2).trim()},signal})
         } else if (/^配对\s+/.test(input)) {
           const paired=input.slice(2).trim().toUpperCase().split(/[\s、,+，]+/)

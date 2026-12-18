@@ -1,6 +1,6 @@
 {
   "name": "dsh-research-data",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "影像数据检查 · 按病例整理序列、核对缺项、复核标注并导出清单",
   "private": true,
   "license": "MIT",
@@ -20,6 +20,10 @@
   "files": [
     "index.mjs",
     "catalog.mjs",
+    "layout-profile.mjs",
+    "layout-plan.mjs",
+    "imaging-skill.mjs",
+    "skills/imaging-curation/SKILL.md",
     "commands.mjs",
     "host-tools.mjs",
     "client.js",

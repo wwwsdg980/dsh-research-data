@@ -41,7 +41,7 @@ function setup(cwd = project) {
 
 test('native tool definitions, local session identity and example defaults', async () => {
   const {defs, scans, ctx, exec, inspect} = setup(path.join(demo, 'P001'))
-  assert.deepEqual([...defs.keys()], ['inspect_imaging_data', 'describe_imaging_data', 'filter_imaging_data'])
+  assert.deepEqual([...defs.keys()], ['inspect_imaging_data', 'describe_imaging_data', 'filter_imaging_data','probe_imaging_layout','organize_imaging_data'])
   assert.ok(toolInject.every(name => ctx[name]))
   const def = defs.get(exec.name)
   assert.deepEqual(def.parameters.required, ['path'])
@@ -164,6 +164,29 @@ test('invalid arguments are rejected before authorization or scanning', async ()
     {folderGroup:'not-a-group'}, {folderGroup:['HGG','LGG']}
   ]) await assert.rejects(filter(invalid))
   assert.deepEqual([scans, filters, approvals], [[], [], []])
+})
+
+test('a layout probe cannot escape its workspace via a slash command or a different tool grant', async () => {
+  const {defs,manager,approval,approvals,exec,ctx}=setup(path.join(demo,'P001'))
+  const outside=path.join(demo,'P002')
+  const name='probe_imaging_layout'
+  let visits=0
+  manager.probe=async ({root})=>{
+    assert.equal(root,outside)
+    visits++
+    return {layoutId:'da10c430-ed6d-4c86-be86-fd3ec19d75cb',files:1,nifti:1,dicom:0,
+      blocked:0,levels:[],patterns:[],tokens:[]}
+  }
+  const invoke=()=>defs.get(name).execute({path:outside},{...exec,name})
+  await assert.rejects(invoke(),/授权/)
+  assert.equal(approvals[0].toolName,name)
+  assert.match(approvals[0].reason,/一次同目录整理/)
+  assert.equal(visits,0)
+  approval.request=async()=> 'allowed-once'
+  await assert.rejects(resolveRoot(ctx,exec.agent,outside,exec.signal),/授权/)
+  await assert.rejects(resolveRoot(ctx,exec.agent,outside,exec.signal,{...exec,name:'organize_imaging_data'}),/授权/)
+  assert.equal((await invoke()).files,1)
+  assert.equal(visits,1)
 })
 
 test('workspace membership and single-use approval have distinct boundaries', async () => {

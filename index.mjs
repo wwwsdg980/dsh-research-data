@@ -9,12 +9,13 @@ import {createInterface} from 'node:readline'
 import {createCatalog} from './catalog.mjs'
 import {registerTools,toolInject} from './host-tools.mjs'
 import {registerCommands} from './commands.mjs'
+import {registerImagingSkill} from './imaging-skill.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const channel = '/research-data'
 const DEMO = path.join(here,'demo-data')
 export const name = 'research-data'
-export const inject = ['connection','webServer','commands',...toolInject]
+export const inject = ['connection','webServer','commands','skills',...toolInject]
 const needPython = '影像引擎未启动。请按 README 配置 Python 及 requirements.txt 并重启 DSH。'
 const check = (ok,msg) => { if (!ok) throw new Error(msg) }
 const python = () => {
@@ -158,6 +159,7 @@ export function createService(ctx){
 export function apply(ctx){
   const service=createService(ctx)
   ctx.effect(()=>()=>service.close())
+  registerImagingSkill(ctx)
   registerTools(ctx,service.catalog)
   registerCommands(ctx,service.catalog)
   const dispatch=async(method,payload,signal,peer)=>{

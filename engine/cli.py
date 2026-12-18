@@ -7,7 +7,7 @@ import stat
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from scan import scan
+from scan import probe_layout, scan
 from preview import preview
 from ra_core import check_root, ensure_unlinked
 
@@ -144,8 +144,11 @@ def run(arg):
     root = check_root(Path(arg['root']))
     if not root.is_dir() or root.parent == root:
         raise ValueError("请选择具体的数据文件夹。")
+    if arg['op'] == 'layout':
+        return probe_layout(root)
     if arg['op'] == 'preview':
-        return preview(root, arg['image'], arg.get('mask') or '', arg.get('index'), arg.get('reviewOffset'))
+        return preview(root, arg['image'], arg.get('mask') or '', arg.get('index'),
+                       arg.get('reviewOffset'), layout=arg.get('layout'))
     name, column = arg.get('manifest') or '', arg.get('labelColumn', '')
     notes = []
     if arg.get('discover') is True and not name:
@@ -153,8 +156,9 @@ def run(arg):
     else:
         ids, fields, present = read_roster(root, name, column)
         is_roster = ids is not None
-    data = scan(root, arg['required'], arg['maskFor'], ids if is_roster else None,
-                choices=arg.get('choices') or {}, manifest=name)
+    data = scan(root, arg.get('required', []), arg.get('maskFor', ''), ids if is_roster else None,
+                choices=arg.get('choices') or {}, manifest=name, layout=arg.get('layout'),
+                expected_layout_hash=arg.get('expectedLayoutHash'))
     data['manifestName'] = name
     data['isRoster'] = is_roster
     data['expectedCount'] = len(ids) if is_roster else None

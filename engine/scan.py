@@ -6,7 +6,9 @@ patient identity. No source file is copied, renamed or updated.
 """
 from __future__ import annotations
 
+import hashlib
 import os
+from functools import partial
 from pathlib import Path, PurePosixPath
 from collections import Counter, defaultdict
 import stat
@@ -16,9 +18,10 @@ import numpy as np
 from ra_core import (NIFTI_SUFFIX, check_grid, check_root, crop_offset, describe, ensure_unlinked,
                      folder_series_identity, labels_of, load_volume, member, series_variant)
 from review_pool import review_cases
+from layout import Layout
 
 
-def _paths(root, counts, manifest=None):
+def _paths(root, counts, manifest=None, digest=None):
     stack = [root]
     while stack:
         folder = stack.pop()
@@ -65,9 +68,27 @@ def _paths(root, counts, manifest=None):
                         counts["blocked"] += 1
                 if fmt:
                     counts[fmt] += 1
-                    yield path.relative_to(root).as_posix(), fmt
+                    rel = path.relative_to(root).as_posix()
+                    if digest is not None:
+                        digest.update(f'{fmt}:{meta.st_size}:{meta.st_mtime_ns}:{rel}\0'.encode('utf-8', 'surrogatepass'))
+                    yield rel, fmt
                 else:
                     counts["ignored"] += 1
+
+
+def _inventory(root, manifest=None, *, fingerprint=False):
+    counts = Counter()
+    digest = hashlib.sha256() if fingerprint else None
+    files = list(_paths(root, counts, manifest, digest))
+    if digest is not None:
+        digest.update(f'blocked:{counts["blocked"]}'.encode())
+    return files, counts, digest.hexdigest() if digest is not None else None
+
+
+def probe_layout(root):
+    files, counts, fingerprint = _inventory(check_root(root), fingerprint=True)
+    return {'files': [{'path': rel, 'format': fmt} for rel, fmt in files],
+            'blocked': counts['blocked'], 'layoutHash': fingerprint}
 
 
 def _dicom(path: Path):
@@ -99,13 +120,13 @@ def _new_mask(rel):
     return {"path": rel, "image": "", "state": "unmatched", "shape": [], "labels": []}
 
 
-def _review(root, cid, entries, required, mask_for, choices, used, extra):
+def _review(root, cid, entries, required, mask_for, choices, used, extra, *, descriptors=None):
     case = _new_case(cid)
     if cid == "未分组":
         _issue(case, "unclassified", "无法从目录或文件名识别研究编号，请先确认归属。")
     names, volumes, series, variants = {}, {}, {}, {}
     for rel, fmt in sorted(entries):
-        _, mod, is_mask, key = describe(rel, extra)
+        _, mod, is_mask, key = descriptors[rel] if descriptors and rel in descriptors else describe(rel, extra)
         names[rel] = (mod, key)
         variants[rel] = series_variant(rel)
         if fmt == "DICOM":
@@ -229,7 +250,7 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra):
 
 
 def scan(root: Path, required: list[str], mask_for: str, expected: list[str] | None = None,
-         choices: dict | None = None, manifest=None):
+         choices: dict | None = None, manifest=None, layout=None, expected_layout_hash=None):
     root = check_root(root)
     required = list(dict.fromkeys(s.strip().upper() for s in required if s.strip()))
     mask_for = mask_for.strip().upper()
@@ -240,24 +261,36 @@ def scan(root: Path, required: list[str], mask_for: str, expected: list[str] | N
     if not isinstance(choices, dict) or any(not isinstance(k, str) or not isinstance(v, str)
                                             for k, v in choices.items()):
         raise ValueError("人工对应项应为标注相对路径与影像相对路径的映射。")
-    groups, counts, used = defaultdict(list), Counter(), set()
-    files = list(_paths(root, counts, manifest))
+    rules = Layout(layout) if layout is not None else None
+    groups, used, descriptors = defaultdict(list), set(), {}
+    files, counts, fingerprint = _inventory(root, manifest, fingerprint=expected_layout_hash is not None)
+    if expected_layout_hash is not None and expected_layout_hash != fingerprint:
+        raise ValueError("影像目录已变化，请重新探查后再整理。")
     # Only infer a second numbering system if every volume in this directory
     # carries the same long numeric prefix. Never combine separate directories.
     evidence = defaultdict(list)
     for rel, fmt in files:
-        if fmt == "NIfTI":
+        if fmt == "NIfTI" and not (rules and rules.case):
             evidence[PurePosixPath(rel).parent.as_posix()].append(folder_series_identity(rel))
     inferred = {parent: pairs[0][1] for parent, pairs in evidence.items()
                 if len(pairs) >= 2 and pairs[0] and len(set(pairs)) == 1}
-    frequencies = Counter(inferred.values())
+    secondary = {}
     for rel, fmt in files:
         # DICOM instance filenames commonly contain slice numbers, never use
         # those as case IDs. Series grouping uses the header within the folder.
         grouping_name = rel if fmt == "NIfTI" else PurePosixPath(rel).with_name("image.dcm").as_posix()
         parent = PurePosixPath(rel).parent.as_posix()
-        cid = parent if fmt == "NIfTI" and parent in inferred else describe(grouping_name, extra)[0]
+        if fmt == "NIfTI" and rules:
+            descriptor, source = rules.describe(rel, extra)
+            descriptors[rel] = descriptor
+            cid = parent if parent in inferred else descriptor[0]
+            if rules.case > 0 and secondary.setdefault(cid, source) != source:
+                raise ValueError("同一病例层下存在不同文件编号，请重新核对分组。")
+        else:
+            cid = parent if fmt == "NIfTI" and parent in inferred else describe(grouping_name, extra)[0]
         groups[cid].append((rel, fmt))
+    inferred.update({cid: code for cid, code in secondary.items() if code})
+    frequencies = Counter(inferred.values())
     ids = set(groups)
     if expected is not None:
         for value in expected:
@@ -265,8 +298,9 @@ def scan(root: Path, required: list[str], mask_for: str, expected: list[str] | N
             if not v or v.startswith(("/", "\\")) or ":" in v or ".." in v.split("/"):
                 raise ValueError("应收编号无效，请使用相对研究编号。")
             ids.add(v)
+    reviewer = partial(_review, descriptors=descriptors) if descriptors else _review
     cases = review_cases(root, ids, groups, required, mask_for, choices, used, extra,
-                         _review, _new_case, _issue)
+                         reviewer, _new_case, _issue)
     for item in cases:
         cid = item["id"]
         if item["absent"] or cid == "未分组":

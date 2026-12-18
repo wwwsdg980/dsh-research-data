@@ -7,6 +7,39 @@
         f.modality ? '未检出 '+f.modality : title[f.issue], f.query && '编号含 '+f.query].filter(Boolean).join(' · ')
     }
 
+    function layoutText(l){
+      const c=l.caseLevel===-1?'文件名首词':l.caseLevel===0?'自动识别':'第 '+l.caseLevel+' 层'
+      return ['病例取'+c,l.labelLevel?'标签取第 '+l.labelLevel+' 层':'不取目录标签',
+        l.sequenceLevel?'序列取第 '+l.sequenceLevel+' 层':'序列自动识别',
+        ...Object.entries(l.aliases).map(([key,v])=>key+' → '+v),...l.maskTokens.map(k=>k+' → Mask')].join(' · ')
+    }
+
+    function Structure({data:d,cancel,busy}){
+      const p=d.profile
+      return <div className="rd-inventory">
+        <header><div><h1 title={d.title}>{d.title}</h1><p>目录结构已读取 · 等待对话整理</p></div></header>
+        <section className="box rd-plan">
+          <h2>目录结构</h2>
+          <div>{p.nifti} 份 NIfTI · {p.dicom} 个 DICOM 文件</div>
+          <div className="note">仅清点文件路径，尚未核对像素或 Mask。</div>
+          {!!p.blocked&&<div className="hint">{p.blocked} 个链接或无法读取的项目已跳过。</div>}
+          {p.levels.map(l=><div className="rd-level" key={l.level}><b>第 {l.level} 层</b><span>{l.groups} 个目录</span><span>{l.directFiles} 份直接存放</span></div>)}
+          {!p.levels.length&&<div>文件直接位于所选目录下</div>}
+        </section>
+        <section className="box rd-plan">
+          <h2>模型可见的命名模板</h2>
+          {p.patterns.slice(0,8).map(v=><div className="rd-level" key={v.pattern}><code>{v.pattern}</code><b>{v.count}</b></div>)}
+          <p className="note">CASE 表示可能的病例编号，UNK 表示隐藏的词。只展示最常见的模板。</p>
+        </section>
+        {!!d.words.length&&<section className="box rd-plan"><h2>词码对照 · 仅本机</h2>
+          {d.words.map(t=><div className="rd-level" key={t.code}><b>{t.code}</b><span>{t.value}</span></div>)}
+          <p className="note">在对话里只说代号和含义就够了，例如「K1 是 T2」。</p>
+        </section>}
+        <div className="hint">可以直接说「用影像整理技能分析刚才的结构，按病例整理到右侧」。如果你知道每一层的用途，也可以一起告诉 DSH。</div>
+        {d.hasPrevious&&<button disabled={busy} onClick={cancel}>返回上次清单</button>}
+      </div>
+    }
+
     function Report({sessionId,revision,call}){
       const [data,save]=state(null),[err,fail]=state(''),[chosen,select]=state(null)
       const [busy,spin]=state(false),[reload,retry]=state(0),[limit,more]=state(80)
@@ -32,6 +65,13 @@
           retry(n=>n+1)
         }catch(e){fail(fmt(e));spin(false)}
       }
+      async function cancel(){
+        spin(true);fail('')
+        try{
+          await call('sessionCancelLayout',{sessionId,revision:data.revision})
+          retry(n=>n+1)
+        }catch(e){fail(fmt(e));spin(false)}
+      }
       function pick(i){select(i);pane.current?.scrollTo(0,0)}
       const active=data?.cases?.[chosen]
       return <div className="rd-root rd-report" ref={pane}>
@@ -40,10 +80,12 @@
         {!data&&!err&&<p className="empty">正在读取本次清单…</p>}
         {data&&active&&<CaseBrowser data={data} chosen={chosen} pick={pick}
           preview={(_,p)=>call('sessionPreview',{sessionId,...p})}/>}
-        {data?.loading&&<div className="rd-inventory" aria-live="polite"><h1>正在本机检查影像</h1>
+        {data?.planning&&<Structure data={data} cancel={cancel} busy={busy}/>}
+        {data?.probing&&<div className="rd-inventory"><h1>正在读取目录结构</h1><progress aria-label="正在识别目录层级"/></div>}
+        {data?.loading&&!data.probing&&<div className="rd-inventory" aria-live="polite"><h1>正在本机检查影像</h1>
           <progress aria-label="正在只读盘点"/><p>正在按目录分组，读取影像、核对 Mask 标签与空间网格。大批量数据需要一些时间，完成后清单会自动显示。</p>
           <div className="note">只读检查，原文件保持不变。</div></div>}
-        {data&&!data.loading&&!active&&<Inventory data={data} change={change} pick={pick} busy={busy} limit={limit} more={more}/>}
+        {data&&!data.loading&&!data.planning&&!active&&<Inventory data={data} change={change} pick={pick} busy={busy} limit={limit} more={more}/>}
       </div>
     }
 
@@ -85,7 +127,7 @@
           {!r.images.length&&<p className="note">未收到影像</p>}
         </div>
         <div className="rd-readout" key={r.id+':'+(image?.path||'')}>
-          <Detail key={JSON.stringify([image?.path,selectedMask?.path])} seriesMode={true} r={{...r,issues,images:image?[image]:[],masks:bound}}
+          <Detail key={JSON.stringify([image?.path,selectedMask?.path])} seriesMode={true} labelLevel={data.config.layout?.labelLevel} r={{...r,issues,images:image?[image]:[],masks:bound}}
             token={data.token} manual={{}} labelFields={data.labelFields} total={data.cases.length} at={chosen}
             move={delta=>pick(chosen+delta)} focusTable={()=>pick(null)} call={preview}/>
           {image&&<section className="box rd-masks"><h2>{image.modality||'当前序列'} Mask <small>{bound.length}</small></h2>
@@ -124,6 +166,7 @@
           <p>{cfg.source==='demo'?'合成示例':'本机只读'} · {d.expectedCount==null?'无应收名单':'应收 '+d.expectedCount+' 组'}</p></div>
           <button title="仅导出当前筛选结果" disabled={!cases.length||busy} onClick={()=>exportList(d,cfg,{})}><Icon n="upload" size={14}/>导出当前</button>
         </header>
+        {cfg.layout&&<div className="rd-plan-summary"><b>本次整理规则</b><span>{layoutText(cfg.layout)}</span></div>}
         <section className="box rd-overview" aria-label="整批盘点">
           <div className="rd-totals">
             {[[d.received,'实收组'],[d.fileCount,'影像及标注文件'],[t.images,'NIfTI 影像'],[t.masks,'Mask 文件']].map(([v,n])=>
@@ -131,7 +174,7 @@
           </div>
           <div className="rd-fact"><b>{modalities.length} 种序列</b><span>{modalities.map(([k,v])=>k+' '+v+' 组').join('　')||'无已识别的 NIfTI 序列'}{d.dicomSeries>0&&'　DICOM '+d.dicomSeries+' 套 '+d.dicomTypes.join('、')}</span></div>
           {cfg.useDirectoryLabels?<div className="rd-labels">
-            <div className="rd-fact"><b>病例标签</b><span>来自一级目录 · {d.directoryCoverage} / {d.total} 组</span></div>
+            <div className="rd-fact"><b>病例标签</b><span>来自{directoryTitle(cfg.layout?.labelLevel)} · {d.directoryCoverage} / {d.total} 组</span></div>
             <div className="rd-chips">{d.directoryOptions.map(({value,count})=>
               <button key={value} disabled={busy} aria-pressed={selected===value}
                 onClick={()=>updateChoice(selected===value?null:value,paired)}>{value} {count} 组</button>)}</div>
