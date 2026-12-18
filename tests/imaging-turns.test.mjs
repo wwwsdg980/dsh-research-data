@@ -1,0 +1,163 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import path from 'node:path'
+import {fileURLToPath} from 'node:url'
+import {registerImagingSkill} from '../imaging-skill.mjs'
+import {registerImagingTurns,imagingIntent} from '../imaging-turns.mjs'
+import {registerTools} from '../host-tools.mjs'
+
+const message=(text,kind='user')=>({role:'user',source:{kind},content:[{type:'text',text}]})
+const request=text=>imagingIntent(message(text))
+const directory='D:\\样本\\资料（2) set √'
+const prompt='帮我整理一下 '+directory+' 这个文件夹的数据，在右侧展示。'
+
+test('binds one literal path from the direct request, preserving study names and spaces',()=>{
+  for(const text of [prompt,directory+' 帮我整理一下数据',directory+'，帮我整理一下',
+    '请把这个文件夹的数据整理一下\n'+directory,'整理 “'+directory+'” 中的影像和 Mask',
+    '请整理 '+directory+'。第一层是分组，第二层是病例。','帮我整理一下'+directory+'这个文件夹的数据']){
+    assert.deepEqual(request(text),{kind:'open',target:directory},text)
+  }
+  for(const name of ['我的影像\\病例','这个批次\\一组','科研项目\\我的数据','A，B组','下载\\资料','整理好的数据']){
+    const target='D:\\样本\\'+name
+    assert.equal(request('帮我整理 '+target+' 这个文件夹的数据').target,target)
+  }
+  assert.equal(request('整理 D:\\样本 和 E:\\对照 的影像').kind,'clarify')
+  assert.equal(request('整理 "D:\\影像').kind,'clarify')
+  assert.equal(request('按默认规则整理 '+directory).kind,'default')
+})
+
+test('no tool context, passive paths, code requests or unrelated chat can activate the shortcut',()=>{
+  for(const kind of ['skill-invocation','runtime-context','tool','system'])
+    assert.equal(imagingIntent(message(prompt,kind)),undefined)
+  for(const text of [directory,'整理一下聊天记录','请整理 D:\\今年 的发票','请整理 https://example.org/a 的数据',
+    '不要真的打开 D:\\数据，只是想问怎么整理影像呢','帮我写一个用于整理影像的 Python 脚本，放在 D:\\临时',
+    '这个函数完整的实现是什么','你有多少个工具？','给我一句简短的早安问候。']){
+    assert.equal(imagingIntent(message(text),'report'),undefined,text)
+  }
+  for(const text of ['只看有缺项的。','只显示 HGG','仅保留 T2F','恢复全部。','这批有多少组？']){
+    assert.equal(imagingIntent(message(text),'report').kind,'current')
+  }
+  assert.equal(imagingIntent(message('把这批数据整理到右栏'),'draft').kind,'draft')
+})
+
+function fixture(){
+  const listeners={},definitions=new Map(),disposers=[]
+  let guard,provider,stage,approvals=0
+  const root=fileURLToPath(new URL('../demo-data/',import.meta.url))
+  const ctx={
+    tools:{guard(fn){guard=fn},register(d){definitions.set(d.name,d)}},
+    skills:{registerProvider(make){provider=make()},async get(){return provider.get()}},
+    workingDirectory:{get:()=>root,host:s=>s.host},
+    workspaceRegistry:{list:()=>[]},
+    get:name=>name==='approval'?{request(){approvals++;return 'rejected'}}:undefined,
+    on(name,fn){listeners[name]=fn},
+    effect(fn){disposers.push(fn())}
+  }
+  function agent(id){
+    let allowed,view
+    const all=()=>[...definitions.values(),{name:'pwsh'}].filter(d=>!allowed||allowed.includes(d.name)).concat({name:'cua_run_code'})
+    const tools={
+      restrict(filter){allowed=filter.allow;return ()=>{allowed=undefined}},
+      setHosts(registry){
+        view=registry
+        const undo=registry.include({get:name=>all().find(d=>d.name===name),getAll:all})
+        return ()=>{undo();view=undefined}
+      },
+      getAll:()=>view?view.getAll():all()
+    }
+    return {session:{id,header:{}},ctx:{tools}}
+  }
+  const catalog={stage:()=>stage,activeRoot:()=>root}
+  registerImagingSkill(ctx)
+  const turns=registerImagingTurns(ctx,catalog)
+  registerTools(ctx,catalog,turns)
+  const signal=new AbortController().signal
+  const start=(agent,text,turn=1)=>{
+    const input=message(text)
+    listeners['agent/inbox/claimed']({agent,turn,message:input})
+    return {agent,turn,messages:[input],signal}
+  }
+  const step=({messages,...rest})=>listeners['agent/pre-step']({...rest,messages},async()=>({kind:'enter',messages}))
+  const finish=(agent,turn=1)=>listeners['session/event'](agent.session,{type:'turn/end',data:{turn}})
+  const exec=(agent,name,args={})=>({agent,name,arguments:args,definition:definitions.get(name),signal,callId:'fixture'})
+  const call=(agent,name,args={})=>definitions.get(name).execute(args,exec(agent,name,args))
+  return {agent,step,start,finish,exec,call,guard,turns,listeners,catalog,root,
+    setStage:s=>{stage=s},approvals:()=>approvals,dispose:()=>disposers.forEach(fn=>fn())}
+}
+
+test('the first tool snapshot is restricted, a single bundled skill is injected, and unrelated turns recover',async()=>{
+  const f=fixture(), a=f.agent('A'), b=f.agent('B')
+  const names=agent=>agent.ctx.tools.getAll().map(d=>d.name)
+  const batch=f.start(a,prompt)
+  assert.deepEqual(names(a).sort(),['describe_imaging_data','filter_imaging_data','organize_imaging_data','probe_imaging_layout'])
+  assert.ok(names(b).includes('pwsh'))
+  const d=await f.step(batch)
+  assert.equal(d.messages.length,2)
+  const injection=d.messages[1]
+  assert.equal(injection.source.name,'imaging-curation')
+  assert.match(injection.content[0].text,/probe_imaging_layout\(\{\}\)/)
+  assert.ok(!injection.content[0].text.includes(directory))
+  assert.equal((await f.step({...batch,messages:[]})).messages.length,0)
+  for(const name of ['pwsh','read','glob','skill','run_code','cua_run_code','inspect_imaging_data']){
+    const exec=f.exec(a,name)
+    assert.equal((await f.listeners['tools/pre-execute'](exec,()=>assert.fail())).kind,'deny')
+    assert.match(f.guard(exec).reason,/禁止/)
+    assert.equal(f.guard(f.exec(b,name)),undefined)
+  }
+  const probe=f.exec(a,'probe_imaging_layout')
+  assert.equal(f.guard(probe),undefined)
+  assert.ok(f.guard({...probe,definition:{name:probe.name}}))
+  f.finish(a,0)
+  assert.ok(f.guard(f.exec(a,'pwsh')))
+  f.finish(a)
+  assert.equal(f.guard(f.exec(a,'pwsh')),undefined)
+  assert.ok(names(a).includes('cua_run_code')&&names(a).includes('pwsh'))
+  f.start(a,prompt,2)
+  f.listeners['agent/disposed']({agent:a})
+  assert.equal(f.turns.current(a.session),undefined)
+  f.start(b,prompt,3)
+  f.dispose()
+  assert.ok(names(b).includes('pwsh'))
+})
+
+test('an unsuccessful new request cannot switch directories, reuse a prior batch or retry rejected access',async()=>{
+  const f=fixture(),a=f.agent('A')
+  f.setStage('report')
+  f.start(a,'整理 "'+path.dirname(f.root)+'" 的影像')
+  await assert.rejects(f.call(a,'describe_imaging_data'),/先调用 probe/)
+  await assert.rejects(f.call(a,'probe_imaging_layout',{path:f.root}),/只能读取本轮/)
+  await assert.rejects(f.call(a,'probe_imaging_layout',{path:''}),/未获.*授权/)
+  await assert.rejects(f.call(a,'probe_imaging_layout'),/本轮未获/)
+  assert.equal(f.approvals(),1)
+  assert.ok(f.guard(f.exec(a,'cua_run_code')))
+  f.finish(a)
+  for(const stage of ['draft','report']){
+    f.setStage(stage)
+    f.start(a,'帮我整理这批影像')
+    await assert.rejects(f.call(a,'probe_imaging_layout',{path:path.dirname(f.root)}),/不能切换/)
+    f.finish(a)
+  }
+  assert.equal(f.approvals(),1)
+})
+
+test('late discovery also blocks attempts to fall back to desktop or shell until the turn ends',async()=>{
+  const f=fixture(),a=f.agent('A')
+  const skill=f.exec(a,'skill',{name:'imaging-curation'})
+  const gate=await f.listeners['tools/pre-execute'](skill,async()=>({kind:'allow'}))
+  assert.equal(gate.kind,'allow')
+  assert.equal(f.guard(skill),undefined)
+  assert.ok(f.guard(f.exec(a,'skill',{name:'computer-use'})))
+  assert.ok(f.guard(f.exec(a,'pwsh')))
+  f.finish(a)
+  assert.equal(f.guard(f.exec(a,'pwsh')),undefined)
+})
+
+test('remote and subagent contexts are not routed as local imaging sessions',()=>{
+  const f=fixture(),a=f.agent('remote'),b=f.agent('worker')
+  a.session.host='remote'
+  b.session.header.origin='subagent'
+  for(const agent of [a,b]){
+    f.start(agent,prompt)
+    assert.equal(f.turns.current(agent.session),undefined)
+  }
+})

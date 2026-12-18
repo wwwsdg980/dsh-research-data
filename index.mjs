@@ -10,6 +10,7 @@ import {createCatalog} from './catalog.mjs'
 import {registerTools,toolInject} from './host-tools.mjs'
 import {registerCommands} from './commands.mjs'
 import {registerImagingSkill} from './imaging-skill.mjs'
+import {registerImagingTurns} from './imaging-turns.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const channel = '/research-data'
@@ -160,7 +161,8 @@ export function apply(ctx){
   const service=createService(ctx)
   ctx.effect(()=>()=>service.close())
   registerImagingSkill(ctx)
-  registerTools(ctx,service.catalog)
+  const turns=registerImagingTurns(ctx,service.catalog)
+  registerTools(ctx,service.catalog,turns)
   registerCommands(ctx,service.catalog)
   const dispatch=async(method,payload,signal,peer)=>{
     try {

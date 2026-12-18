@@ -17,11 +17,12 @@ const folder=[
 if(!folder)throw Error('Set DSH_RESEARCH_INSTALL to the folder containing DeepSeek Harness.exe.')
 const exe=path.join(folder,'DeepSeek Harness.exe')
 const launcher=['--expose-internals',path.join(folder,'resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js'),'web']
-const run=fs.mkdtempSync(path.join(process.env.DSH_CHAT_TEST_DIR || os.tmpdir(),'dsh-imaging-'))
+const run=fs.mkdtempSync(path.join(process.env.DSH_CHAT_TEST_DIR || os.tmpdir(),'dsh-fixture-'))
 const home=path.join(run,'home'), profile=path.join(home,'profiles/web')
 const external=process.argv.includes('--full-access-fixture')
 const workspace=path.join(run,'synthetic'),target=path.join(external?run:workspace,'示例（2) 影像 √')
 const noPane=process.argv.includes('--host-only')
+const fresh=process.argv.includes('--fresh')
 const demo=process.argv.includes('--demo')
 const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>
   /^(PATH|PATHEXT|WINDIR|SYSTEMROOT|TEMP|TMP|LANG|LOCALAPPDATA|APPDATA|SYSTEMDRIVE|PROGRAMFILES|PROGRAMFILES\(X86\)|COMSPEC|OS|USERDOMAIN|USERNAME|DSH_RESEARCH_PYTHON)$/i.test(k)))
@@ -77,12 +78,12 @@ function prepare(port){
   fs.writeFileSync(path.join(profile,'cordis.patch.yml'),patch)
 }
 const steps=[
-  ['inspect_imaging_data',{path:target,required:['T1','T2'],maskFor:'T2',manifest:'expected.csv',labelColumn:'outcome'},'请整理 '+target+'，检查 T1、T2 和 T2 标注，对照 expected.csv 的 outcome 列。',9],
+  ['inspect_imaging_data',{path:target,required:['T1','T2'],maskFor:'T2',manifest:'expected.csv',labelColumn:'outcome'},'请按默认规则整理 '+target+'，检查 T1、T2 和 T2 标注，对照 expected.csv 的 outcome 列。',9],
   ['filter_imaging_data',{status:'miss'},'只看有缺项的。',3],
   ['filter_imaging_data',{issue:'missing_label',refine:true},'在这些病例中只看缺标签的。',1],
   ['filter_imaging_data',{status:'all'},'恢复全部。',9]
 ]
-if(demo)steps[0]=['inspect_imaging_data',{path:'demo'},'帮我整理内置影像示例，检查序列、Mask 和病例表。',9]
+if(demo)steps[0]=['inspect_imaging_data',{path:'demo'},'请按默认规则整理内置影像示例，检查序列、Mask 和病例表。',9]
 const replies=[
   '实收 8 组，共 16 份影像和 7 份 Mask。应收名单有 9 组，其中 3 组有缺项，3 组待复核。右侧可逐例查看。',
   '已筛出 3 组，分别缺少序列、标注或整组资料。',
@@ -94,16 +95,29 @@ const replies=[
 const describe={name:'describe_imaging_data',args:{},
   prompt:'帮我汇总刚才整理的影像和当前筛选情况，保持右侧清单不变。',
   reply:'本批共有 9 组，当前筛选保留 1 组缺标签的病例。'}
-const nested=path.join(workspace,'多层影像')
+const nested=path.join(external?run:workspace,'资料（2) set √')
 const layout={
-  name:'skill',args:{name:'imaging-curation'},total:2,shown:2,
-  prompt:'帮我整理 '+nested+'。第一层是站点，第二层是分组标签，第三层是病例编号，序列写在文件名里。',
+  name:'probe_imaging_layout',args:{path:''},total:2,shown:2,
+  prompt:'帮我整理一下 '+nested+' 这个文件夹的数据，在右侧展示。',
   reply:'已按第三层病例编号整理两组影像，第二层目录作为病例标签。'
 }
-const turns=[...steps.map(([name,args,prompt,shown],i)=>({name,args,prompt,shown,reply:replies[i]})),{...describe,shown:1},layout]
+const ordinary={prompt:'给我一句简短的早安问候。',reply:'早安，祝你今天顺利。'}
+const turns=[...steps.map(([name,args,prompt,shown],i)=>({name,args,prompt,shown,reply:replies[i]})),{...describe,shown:1},layout,ordinary]
 let serial=0,current=0
-const results=[],calls=[]
-let initialCatalog,skillResult,probeResult,organizeArgs
+const results=[],calls=[],firstRequest=[]
+let probeResult,organizeArgs
+function requestFacts(messages,tools,prompt){
+  // Earlier turns can contain skill instructions. Only inspect the newly
+  // submitted batch, before the model has had a chance to call any tool.
+  const recent=messages.slice(messages.findLastIndex(m=>m.role==='assistant')+1)
+  const text=recent.filter(m=>m.role==='user').map(m=>typeof m.content==='string'
+    ?m.content:m.content.filter(b=>b.type==='text').map(b=>b.text).join('\n')).join('\n')
+  const skill=text.match(/<skill_content name="imaging-curation">([\s\S]*?)<\/skill_content>/)?.[1]
+  return {
+    tools,prompt:text.includes(prompt),injected:skill!==undefined,
+    instructions:!!skill&&['<skill_instructions>','probe_imaging_layout','organize_imaging_data'].every(t=>skill.includes(t))
+  }
+}
 const mock=http.createServer(async(req,res)=>{
   try {
     if(req.method!=='POST'||req.url!=='/v1/chat/completions'){res.writeHead(404);res.end();return}
@@ -111,26 +125,16 @@ const mock=http.createServer(async(req,res)=>{
     for await(const chunk of req)bytes.push(chunk)
     const data=JSON.parse(Buffer.concat(bytes))
     const tools=(data.tools||[]).map(t=>t.function?.name)
-    const {name,args,reply}=turns[current]
+    const {name,args,reply,prompt}=turns[current]
     let call,content='影像资料检查'
     const id=++serial
     if(tools.length){
-      // Inspect the first real model request before any fixture can mention
-      // the skill by name. Only remember presence, never the message bodies.
-      if(!initialCatalog)initialCatalog={
-        tool:tools.includes('skill'),
-        listed:data.messages.some(m=>m.role==='user'&&JSON.stringify(m.content).includes(layout.args.name))
-      }
+      firstRequest[current]??=requestFacts(data.messages,tools,prompt)
       const request=(name,args)=>({id:'call_imaging_'+id,type:'function',function:{name,arguments:JSON.stringify(args)}})
       const last=data.messages.findLast(m=>m.role==='tool'||m.role==='user')
-      if(last?.role==='user'&&!calls[current]&&tools.includes(name)){
+      if(name&&last?.role==='user'&&!calls[current]&&tools.includes(name)){
         calls[current]=name
         call=request(name,args)
-      } else if(last?.role==='tool'&&turns[current]===layout&&skillResult===undefined){
-        skillResult=String(last.content)
-        if(skillResult.includes('probe_imaging_layout')&&tools.includes('probe_imaging_layout')){
-          call=request('probe_imaging_layout',{path:nested})
-        }
       } else if(last?.role==='tool'&&turns[current]===layout&&probeResult===undefined){
         // The organization call must use the handle from the preceding
         // probe in this same turn. Never synthesize it in the fixture.
@@ -210,12 +214,24 @@ async function go(){
       current=i
       await send(prompt)
       await find(reply).last().waitFor({timeout:15000})
+      if(turns[i]===ordinary){
+        const info=firstRequest[i]
+        assert.ok(info.prompt&&!info.injected,'Ordinary follow-up got imaging instructions')
+        for(const tool of ['pwsh','skill'])assert.ok(info.tools.includes(tool),'Missing restored tool '+tool)
+        assert.equal(calls[i],undefined)
+        console.log('PASS ordinary conversation restores general tools without fresh imaging instructions')
+        return
+      }
       assert.equal(calls[i],name,'Requested tool was missing from the DSH registry')
       if(turns[i]===layout){
-        assert.deepEqual(initialCatalog,{tool:true,listed:true},'Initial skill catalog must expose imaging-curation')
-        assert.match(skillResult||'',/probe_imaging_layout/,'Expected the imaging-curation skill body')
+        const info=firstRequest[i]
+        assert.doesNotMatch(prompt,/\/imaging|影像|<skill_content/)
+        assert.ok(info.prompt&&info.instructions,'Missing prompt or automatic imaging-curation instructions')
+        for(const tool of ['probe_imaging_layout','organize_imaging_data'])assert.ok(info.tools.includes(tool),'Missing tool '+tool)
+        const allowed=['probe_imaging_layout','organize_imaging_data','describe_imaging_data','filter_imaging_data']
+        assert.deepEqual(info.tools.filter(t=>!allowed.includes(t)),[],'Unexpected tools during imaging organization')
         assert.ok(probeResult,'Expected a layout profile before organization')
-        assert.doesNotMatch(probeResult,/alpha|beta|siteA|T2(?:_mask)?\.nii\.gz|多层影像/i)
+        assert.doesNotMatch(probeResult,/alpha|beta|siteA|T2(?:_mask)?\.nii\.gz|资料（2/i)
         const profile=JSON.parse(probeResult)
         assert.equal(profile.files,4)
         assert.deepEqual(profile.levels.map(l=>[l.level,l.distinct]),[[1,1],[2,2],[3,2]])
@@ -223,14 +239,22 @@ async function go(){
         assert.equal(organizeArgs?.layoutId,profile.layoutId)
       }
       assert.ok(results[i],'Expected a tool response')
-      assert.doesNotMatch(results[i],/P00\d|nii\.gz|[\\/]示例|alpha|beta|siteA|多层影像/i)
+      assert.doesNotMatch(results[i],/P00\d|nii\.gz|[\\/]示例|alpha|beta|siteA|资料（2/i)
       const summary=JSON.parse(results[i])
       assert.equal(summary.total,total)
       if(i===0)assert.deepEqual([summary.received,summary.completeModalities,summary.tableLabels],[8,7,8])
       assert.equal(summary.shown,shown)
       if(i===0)assert.deepEqual([summary.pass,summary.miss,summary.review],[3,3,3])
-      console.log('Turn',i+1,turns[i]===layout?'skill → probe_imaging_layout → organize_imaging_data':name,summary.shown,'/',summary.total)
+      console.log('Turn',i+1,turns[i]===layout?'probe_imaging_layout → organize_imaging_data':name,summary.shown,'/',summary.total)
       return summary
+    }
+    if(fresh){
+      // The first message in a brand-new conversation must work without
+      // a previous report, tool call, skill gesture or slash command.
+      await checkLayoutChain(page,ask,send)
+      assert.deepEqual(hashFiles(),original)
+      console.log('PASS natural-language first request in a fresh DSH conversation')
+      return
     }
     for(const i of steps.keys()){
       const {shown}=await ask(i)
@@ -342,8 +366,8 @@ async function checkLayoutChain(page,ask,send){
   const original=hashFiles(nested)
   const summary=await ask(turns.indexOf(layout))
   assert.equal(summary.directoryLabels,2)
+  const pane=page.locator('.rd-report')
   if(!noPane){
-    const pane=page.locator('.rd-report')
     // The preceding scan also had two rows. Wait for the new IDs, not just the count.
     for(const [label,id] of cases){
       await pane.locator('.rd-case strong').filter({hasText:id}).waitFor()
@@ -360,6 +384,9 @@ async function checkLayoutChain(page,ask,send){
       assert.equal(await pane.locator('.rd-masks button').count(),1)
       await pane.getByText('返回',{exact:true}).click()
     }
+  }
+  await ask(turns.indexOf(ordinary))
+  if(!noPane){
     const requests=serial
     await send('/imaging 结构 "'+nested+'"')
     const back=pane.getByRole('button',{name:'返回上次清单'})
@@ -377,7 +404,7 @@ async function checkLayoutChain(page,ask,send){
     console.log('PASS local structure preview and return to prior report')
   }
   assert.deepEqual(hashFiles(nested),original)
-  console.log('PASS imaging-curation discovery and a single-turn skill → probe → organize chain with an opaque layout ID')
+  console.log('PASS automatic imaging-curation guidance, empty-path probe and same-turn organization')
 }
 async function downloadCsv(page,name){
   const output=path.join(run,name)

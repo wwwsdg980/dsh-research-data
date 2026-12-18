@@ -163,7 +163,7 @@ test('the local slash command publishes to the same owner-only RPC as the pane',
   const ctx = {
     effect(fn) { const dispose=fn(); if (typeof dispose==='function') t.after(dispose) },
     commands:{register:def => {command=def}},
-    tools:{register:() => {}},skills:{registerProvider:()=>{}},
+    on(){},tools:{register(){},guard(){}},skills:{registerProvider:()=>{}},
     webServer:{register:r => {route=r}},
     connection:{admit:req => req.admission},
     workingDirectory:{get:() => path.dirname(root), host:session => session.remote},

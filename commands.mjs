@@ -26,7 +26,7 @@ export function registerCommands(ctx, manager) {
           const target=input.slice(2).trim().replace(/^"(.+)"$/, '$1')
           const root=await resolveRoot(ctx,agent,target,signal)
           const p=await manager.probe({sessionId,root,signal})
-          return {kind:'success',text:'已在本机读取 '+p.files+' 份影像和标注的目录结构。请在同一会话告诉 DSH「用影像整理技能分析刚才的结构并整理到右栏」。'}
+          return {kind:'success',text:'已在本机读取 '+p.files+' 份影像和标注的目录结构。可以继续说「把这批数据整理到右栏」。'}
         } else if (/^标签\s+/.test(input)) {
           result=await manager.filter({sessionId,filter:{directoryLabel:input.slice(2).trim()},signal})
         } else if (/^配对\s+/.test(input)) {

@@ -43,6 +43,36 @@ function plan(p) {
     maskCodes:[p.tokens.find(t=>t.hint==='mask').code]}
 }
 
+test('blank model paths only retrieve a pending structure in the same session, never the workspace or last batch', async t=>{
+  const {invoke,probe,apply,data,local,report,service}=await fixture(t)
+  const blank=['','  ','\t\n','\u3000']
+  const missing=err=>/目录/.test(err.message) && /停止/.test(err.message) && /禁止调用终端、电脑操作/.test(err.message)
+  for(const path of blank)await assert.rejects(probe({path}),missing)
+  assert.equal(await service.call('sessionStatus',{sessionId:'A'}),null)
+  assert.equal((await local('结构 "'+data+'"')).kind,'success')
+  const p=await probe({})
+  for(const path of blank)assert.deepEqual(await probe({path}),p)
+  await assert.rejects(probe({path:''},'B'),missing)
+  for(const path of [null,' '+data,data+' ',' '.repeat(4097),'../other']) {
+    await assert.rejects(probe({path}),err=>!err.message.includes(data) && /仅使用影像插件工具/.test(err.message))
+  }
+  await assert.rejects(probe({path:'',sessionId:'B'}),/不支持的参数/)
+  await assert.rejects(invoke('inspect_imaging_data',{path:''}),/明确的本机目录/)
+  await assert.rejects(invoke('describe_imaging_data'),/probe_imaging_layout.*organize_imaging_data.*禁止调用终端/)
+  assert.equal((await apply(plan(p))).total,2)
+  const batch=await report()
+  await assert.rejects(probe({path:''}),missing)
+  assert.equal((await report()).revision,batch.revision)
+})
+
+test('denied probes stop and unexpected failures never expose source paths', async t=>{
+  const {probe,data,service}=await fixture(t)
+  await assert.rejects(probe({path:path.dirname(data)+'-outside'}),/未获.*授权.*停止.*禁止调用终端/)
+  service.catalog.probe=async()=>{throw new Error('private-id '+data)}
+  await assert.rejects(probe({path:data}),err=>/无法探查.*停止.*禁止调用终端/.test(err.message)
+    && !err.message.includes('private-id') && !err.message.includes(data))
+})
+
 test('a locally staged path and aliases stay local through model-assisted organization and preview',async t=>{
   const {invoke,probe,apply,data,local,report,service}=await fixture(t)
   const command=await local('结构 "'+data+'"')

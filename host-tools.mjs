@@ -18,6 +18,7 @@ const device = /^(?:con|aux|nul|prn|com[1-9]|lpt[1-9])(?:\.|$)/i
 const windows = process.platform === 'win32'
 
 class RequestError extends Error {}
+class AccessDenied extends RequestError {}
 function check(ok, message) {
   if (!ok) throw new RequestError(message)
 }
@@ -89,7 +90,7 @@ export async function resolveRoot(ctx, agent, input, signal, exec) {
   const granted = path.relative(demo, target) === '' || inside(cwd, target) ||
     ctx.workspaceRegistry.list().some(w => w.sessionIds?.includes(session.id) && inside(w.path, target))
   if (!granted && !(absolute && fullLocalAccess(ctx,session))) {
-    const denied = '未获该目录的单次只读授权，未生成新清单。请在目标目录的工作区中重新发起。请勿尝试用终端或操作电脑代替本次授权。'
+    const denied = '未获该目录的单次只读授权，未生成新清单。请立即停止，告知用户可在目标目录的工作区中重新发起。'
     check(absolute && exec?.agent === agent && ['inspect_imaging_data','probe_imaging_layout'].includes(exec.name) &&
       typeof exec.callId === 'string' && exec.callId, denied)
     let answer
@@ -104,7 +105,7 @@ export async function resolveRoot(ctx, agent, input, signal, exec) {
     } catch {
       signal.throwIfAborted()
     }
-    check(answer === 'allowed-once', denied)
+    if(answer!=='allowed-once')throw new AccessDenied(denied)
   }
   try {
     return await verifyDirectory(target, signal)
@@ -240,41 +241,69 @@ const meaning = 'total 和 files 是整批组数和文件数，shown 是当前�
   'inventoryGroups 和 folderCounts 统计 HGG/LGG 来源目录。目录标签保留原名，不自行编码或推断病理含义。' +
   'usableMasks、gridFailures、unmatchedFiles 分别是可叠加、网格未通过、未配对的 Mask 文件数。gridMismatch、duplicateGroups、imageErrors 等异常按组计。' +
   'completeObserved 按整批至少5组中覆盖率≥80%的常见序列计，仅查有无文件。pass 仅表示当前规则未见异常，未指定必需序列时不能宣称模态齐全，无名单不能判断整例缺失。' +
-  '不要用 Shell、终端或其他工具读取明细或重扫目录。'
+  '整理和筛选成功后右栏自动更新，不要操作桌面确认。'
+
+const imagingOnly = '仅使用影像插件工具。禁止调用终端、电脑操作、文件搜索或其他工具排查或验证。'
+// Never echo engine or filesystem errors, which can contain paths and identifiers.
+const failures = {
+  probe_imaging_layout:'无法探查目录结构。请停止探查，让用户核对目录、读权限和 Python 环境。',
+  organize_imaging_data:'整理未完成。请核对层级、编号冲突和目录变动。需要重新探查时，仅对用户明确给出的目录调用 probe_imaging_layout。',
+  describe_imaging_data:'当前会话没有可用的影像清单。请向用户确认要整理的目录，再调用 probe_imaging_layout。',
+  filter_imaging_data:'当前会话无法筛选。请通过 describe_imaging_data 核对当前清单和筛选条件。',
+  inspect_imaging_data:'影像检查未完成。请停止检查，让用户核对目录、检查要求、名单和 Python 环境。'
+}
 
 // Native DSH ToolDefinition uses standard JSON Schema. Keep runtime argument
 // validation here so a linked plugin needs no imports from the host's packages.
-export function registerTools(ctx, manager) {
+export function registerTools(ctx, manager, turns) {
   function register(name, description, params, run, {required=params.path?['path']:[],profile=false}={}) {
-    ctx.tools.register({
-      name, description:description + (profile?'':meaning),
+    const definition={
+      name, description:description + (profile?'':meaning) + imagingOnly,
       parameters:{type:'object', properties:params, additionalProperties:false,
         ...(required.length ? {required} : {})},
       output:{schema:profile?profileSchema:schema, render:(_args, value) => [{type:'text', text:JSON.stringify(value)}]},
       async execute(args, exec) {
+        let turn
         try {
           const session = localSession(ctx, exec.agent, exec.signal)
           check(!exec.host, '请在本机会话中使用影像数据检查。')
           validateArgs(args, params)
           check(required.every(k=>Object.hasOwn(args,k)),'请补齐工具的必填参数。')
+          turn=turns?.current(session)
+          check(!turn?.denied,'本轮未获目录授权。请停止操作。')
+          if(turn && ['current','draft'].includes(turn.kind) && params.path)
+            check(!args.path?.trim(),'请传空对象 {} 继续处理当前目录，不能切换到用户未提供的路径。')
+          if(turn?.target && params.path){
+            // A bound path is user input, not an access grant. resolveRoot
+            // still enforces the workspace, symlink and approval checks.
+            const input=args.path??''
+            check(input.length<=4096 && (!input.trim() || input===turn.target ||
+              (windows && input.replaceAll('/','\\').toLowerCase()===turn.target.replaceAll('/','\\').toLowerCase())),
+              '只能读取本轮用户指定的目录。请使用 probe_imaging_layout({}) 获取已绑定目录的结构。')
+            args={...args,path:turn.target}
+          }
+          if(turn?.kind==='open'&&!turn.published && !profile){
+            check(turn.layoutId,'请先调用 probe_imaging_layout({}) 获取本轮新目录的结构。')
+            check(name==='organize_imaging_data' && args.layoutId===turn.layoutId,
+              '请用本轮探查返回的 layoutId 调用 organize_imaging_data 整理新目录。')
+          }
+          if(turn?.kind==='default'&&!turn.published)
+            check(name==='inspect_imaging_data','请先使用 inspect_imaging_data 执行本次默认盘点。')
           const result = await run(args, exec, session.id)
           exec.signal.throwIfAborted()
+          if(turn && profile)turn.layoutId=result.layoutId
+          if(turn && (name==='organize_imaging_data'||name==='inspect_imaging_data'))turn.published=true
           return profile ? publicProfile(result) : summary(result)
         } catch (err) {
           exec.signal.throwIfAborted()
-          if (err instanceof RequestError || err instanceof LayoutError) throw err
-          if (profile) throw new Error('无法探查目录结构。请检查本地目录、读权限和 Python 环境。')
-          if (name==='organize_imaging_data') throw new Error('整理未完成。请重新探查目录，核对层级、编号冲突和目录变动。不要改写原件。')
-          // Engine and filesystem errors can contain patient IDs or full paths.
-          if (name === 'describe_imaging_data') {
-            throw new Error('当前会话没有可用的影像清单。请回到运行 /imaging 的会话，或请用户指定目录后重新检查。')
-          }
-          throw new Error(name === 'filter_imaging_data'
-            ? '当前会话无法筛选，请先完成影像数据检查并确认本批结果仍可用。'
-            : '影像检查未完成，请在本机核对目录、检查要求、名单和 Python 环境。')
+          if(turn && err instanceof AccessDenied)turn.denied=true
+          const reason = err instanceof RequestError || err instanceof LayoutError ? err.message : failures[name]
+          throw new Error(reason + '仅在参数错误且能确定正确值时纠正一次。未获授权、信息不足或再次失败时停止并告知用户。' + imagingOnly)
         }
       }
-    })
+    }
+    turns?.definitions.set(name,definition)
+    ctx.tools.register(definition)
   }
   register('inspect_imaging_data',
     '用于内置示例或用户明确要求按默认命名规则直接盘点的影像目录。初次整理新目录优先调用 probe_imaging_layout。' +
@@ -298,12 +327,16 @@ export function registerTools(ctx, manager) {
       manager.filter({sessionId, ...filterRules(args), signal:exec.signal}))
   register('probe_imaging_layout',
     '首次整理新的科研影像目录、理解分类数据、重新解释目录结构时先使用。只读获取脱敏层级、模板和词码，不读像素。' +
-    'path 只传用户给出的本机目录。已用 /imaging 结构 或当前会话已有清单时可省略。' +
+    '本轮已绑定目录、已读取结构或明确要重新解释当前清单时传空对象 {}。未绑定的新目录只传用户指定的本机 path。' +
     '请结合 imaging-curation 技能，按层级从 1 计数，比较各层 distinct、groups 和 *Hints（覆盖文件数），不要把中心和访视当成标签。' +
     '证据明确就用返回的 layoutId 调用 organize_imaging_data 显示右栏。未知词码可请用户对照右栏说明，禁止通过终端读取真实文件名。',
     {path:scanParams.path},async (args,exec,sessionId)=>{
-      const input=args.path??manager.activeRoot(sessionId)
-      const root=input===undefined?undefined:await resolveRoot(ctx,exec.agent,input,exec.signal,exec)
+      // Some models emit an empty string for an optional path. Only retrieve
+      // a pending draft then, never resolve it to cwd or rescan an older batch.
+      const supplied=Object.hasOwn(args,'path')
+      const input=supplied?args.path:manager.activeRoot(sessionId)
+      const blank=supplied && input.length<=4096 && !input.trim()
+      const root=input===undefined||blank?undefined:await resolveRoot(ctx,exec.agent,input,exec.signal,exec)
       return manager.probe({sessionId,root,signal:exec.signal})
     },{required:[],profile:true})
   const level=(description,minimum=0)=>({type:'integer',minimum,maximum:10,description})

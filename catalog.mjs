@@ -164,7 +164,7 @@ export function createCatalog(engine, safeRoot, demo) {
     signal?.throwIfAborted()
     if (!root) {
       const draft=draftFor(sessionId)
-      if (!draft) throw new LayoutError('请先提供明确的本机目录，或在本地输入 /imaging 结构 加目录路径。')
+      if (!draft) throw new LayoutError('本会话没有待整理的结构。请先提供明确的本机目录。仅当用户已给出目录时，传入该目录作为 path 调用 probe_imaging_layout，否则请询问用户。')
       return draft.data
     }
     drafts.delete(sessionId)
@@ -316,5 +316,8 @@ export function createCatalog(engine, safeRoot, demo) {
     }
     throw new Error('请求不受支持。')
   }
-  return {scan,filter,describe,probe,activeRoot,organize,rpc,close:()=>{batches.clear();drafts.clear()}}
+  function stage(id) {
+    return draftFor(id) ? 'draft' : batches.has(id) ? 'report' : undefined
+  }
+  return {scan,filter,describe,probe,activeRoot,organize,stage,rpc,close:()=>{batches.clear();drafts.clear()}}
 }

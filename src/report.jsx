@@ -35,7 +35,7 @@
           {d.words.map(t=><div className="rd-level" key={t.code}><b>{t.code}</b><span>{t.value}</span></div>)}
           <p className="note">在对话里只说代号和含义就够了，例如「K1 是 T2」。</p>
         </section>}
-        <div className="hint">可以直接说「用影像整理技能分析刚才的结构，按病例整理到右侧」。如果你知道每一层的用途，也可以一起告诉 DSH。</div>
+        <div className="hint">整理过程中无需再发消息。如果只读取了结构，可以继续说「把这批数据按病例整理到右侧」，也可以补充每一层的用途。</div>
         {d.hasPrevious&&<button disabled={busy} onClick={cancel}>返回上次清单</button>}
       </div>
     }
