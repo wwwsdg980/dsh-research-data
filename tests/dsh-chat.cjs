@@ -89,6 +89,12 @@ const replies=[
   '其中 1 组的结局字段未填写。右侧只显示这一组。',
   '已恢复全部 9 组。点击病例编号可以切换序列，查看影像和对应标注。'
 ]
+// This turn must use the batch and filter set by local slash commands,
+// even though the model never saw those commands in the conversation.
+const describe={name:'describe_imaging_data',args:{},
+  prompt:'帮我汇总刚才整理的影像和当前筛选情况，保持右侧清单不变。',
+  reply:'本批共有 9 组，当前筛选保留 1 组缺标签的病例。'}
+const turns=[...steps.map(([name,args,prompt,shown],i)=>({name,args,prompt,shown,reply:replies[i]})),{...describe,shown:1}]
 let serial=0,current=0
 const results=[],calls=[]
 const mock=http.createServer(async(req,res)=>{
@@ -98,7 +104,7 @@ const mock=http.createServer(async(req,res)=>{
     for await(const chunk of req)bytes.push(chunk)
     const data=JSON.parse(Buffer.concat(bytes))
     const tools=(data.tools||[]).map(t=>t.function?.name)
-    const [name,args]=steps[current]
+    const {name,args,reply}=turns[current]
     let call,content='影像资料检查'
     const id=++serial
     if(tools.length){
@@ -109,7 +115,7 @@ const mock=http.createServer(async(req,res)=>{
       } else if(last?.role==='tool'){
         results[current]=String(last.content)
       }
-      content=replies[current]
+      content=reply
     }
     const base={id:'chatcmpl-'+id,model:'local-imaging',created:Math.floor(Date.now()/1000)}
     const usage={prompt_tokens:1100,completion_tokens:35,total_tokens:1135}
@@ -165,12 +171,16 @@ async function go(){
     try{await find('开始使用').waitFor({timeout:800});await page.keyboard.press('Escape');await find('开始使用').waitFor({state:'hidden',timeout:1200})}catch{}
     await find('Imaging Mock').first().waitFor()
     const entry=page.locator('textarea:visible,[contenteditable=true]:visible').last()
-    for(const [i,[name,,prompt,shown]] of steps.entries()){
-      current=i
+    async function send(prompt){
       await entry.focus()
       await page.keyboard.insertText(prompt)
       await page.keyboard.press('Enter')
-      await find(replies[i]).last().waitFor({timeout:15000})
+    }
+    async function ask(i){
+      const {name,prompt,reply,shown}=turns[i]
+      current=i
+      await send(prompt)
+      await find(reply).last().waitFor({timeout:15000})
       assert.equal(calls[i],name,'Requested tool was missing from the DSH registry')
       assert.ok(results[i],'Expected a tool response')
       assert.doesNotMatch(results[i],/P00\d|nii\.gz|[\\/]示例/)
@@ -180,11 +190,26 @@ async function go(){
       assert.equal(summary.shown,shown)
       if(i===0)assert.deepEqual([summary.pass,summary.miss,summary.review],[3,3,3])
       console.log('Tool',i+1,name,summary.shown,'/',summary.total)
+      return summary
+    }
+    for(const i of steps.keys()){
+      const {shown}=await ask(i)
       if(!noPane){
         await checkPane(page,i,shown)
         if(i===0){
           await page.waitForFunction(()=>document.querySelector('.rd-report')?.getBoundingClientRect().right<=window.innerWidth+1)
           const pane=page.locator('.rd-report')
+          const t1=pane.getByRole('button',{name:/^T1\s*0$/})
+          const t2=pane.getByRole('button',{name:/^T2\s*4$/})
+          for(const [button,n] of [[t2,4],[t1,0],[t1,4],[t2,9]]){
+            await button.click()
+            await pane.getByText('当前 '+n+' / 9 组',{exact:true}).waitFor()
+            assert.equal(await t1.getAttribute('aria-pressed'),String(n===0))
+            assert.equal(await t2.getAttribute('aria-pressed'),String(n!==9))
+            if(n===4)assert.deepEqual(await pane.locator('.rd-case strong').allTextContents(),['P001','P002','P003','P008'])
+            if(n===0)assert.equal(await pane.getByText('导出当前',{exact:true}).isDisabled(),true)
+          }
+          console.log('PASS T2 and T1 pairing intersection and deselection')
           await pane.locator('.rd-case').filter({hasText:'P001'}).click()
           await pane.locator('.inspector img.overlay').waitFor()
           await page.screenshot({path:path.join(run,'browser.png')})
@@ -228,15 +253,26 @@ async function go(){
       await pane.getByText('当前 9 / 9 组',{exact:true}).waitFor()
       const serialBefore=serial
       for(const [args,n] of [['缺标签',1],['缺项',3],[target,9]]){
-        await entry.focus()
-        await page.keyboard.insertText('/imaging '+args)
-        await page.keyboard.press('Enter')
+        await send('/imaging '+args)
         await pane.getByText('当前 '+n+' / 9 组',{exact:true}).waitFor()
       }
       await pane.getByText(/未指定必需序列/).waitFor()
       assert.equal(await pane.getByText(/没有应收名单/).count(),0)
+      await send('/imaging 缺标签')
+      await pane.getByText('当前 1 / 9 组',{exact:true}).waitFor()
+      const caseIds=()=>pane.locator('.rd-case strong').allTextContents()
+      assert.deepEqual(await caseIds(),['P007'])
       assert.equal(serial,serialBefore,'Slash commands should not contact the model')
       console.log('PASS local slash commands, path-only roster detection and narrow pane')
+      const summary=await ask(steps.length)
+      assert.deepEqual([summary.pass,summary.miss,summary.review],[0,1,0])
+      // A prior model-led scan required T1/T2. This path-only scan did not.
+      assert.equal(summary.hasRequirements,false)
+      await pane.getByText('当前 1 / 9 组',{exact:true}).waitFor()
+      await pane.getByText(/未指定必需序列/).waitFor()
+      assert.deepEqual(await caseIds(),['P007'])
+      await page.screenshot({path:path.join(run,'describe.png')})
+      console.log('PASS local slash commands → same-session chat summary without resetting the filter')
     }
     assert.deepEqual(hashFiles(),original)
     console.log('PASS',noPane?'DSH chat/host':'DSH chat/host/pane','and unmodified synthetic files')
@@ -263,6 +299,7 @@ async function checkPane(page,i,shown){
     await (await pending).saveAs(output)
     const csv=fs.readFileSync(output,'utf8')
     assert.ok(csv.includes('P007')&&!csv.includes('P001')&&!csv.includes('P003'))
+    assert.ok(csv.includes('T2 配对候选')&&csv.includes('T1 标注非零体素数')&&csv.includes('人工复核意见'))
   }
   console.log('Pane',i+1,ids.join(','))
 }

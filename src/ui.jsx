@@ -5,7 +5,7 @@ window.__ModuleLoader__.load({
     const {useState: state, useEffect: effect, useRef: ref} = React
     const css = CSS_PLACEHOLDER
     const demo = {source:'demo',title:'内置合成示例',required:['T1','T2'],maskFor:'T2',manifest:'expected.csv',sub:''}
-    const known = ['T1','T2','T1CE','FLAIR','DWI','ADC','CT','PET']
+    const known = ['T1','T1C','T2','T2F','T1CE','FLAIR','DWI','ADC','CT','PET']
     const paths = {
       stack:'M3 7l9-4 9 4-9 4-9-4Zm0 5 9 4 9-4M3 17l9 4 9-4',
       folder:'M3 18V6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Zm0-8h18',
@@ -35,11 +35,17 @@ window.__ModuleLoader__.load({
       return '"'+s.replaceAll('"','""')+'"'
     }
     function exportList(d,cfg,choices){
+      const sequences=Object.keys(d.totals?.modalityCounts||{}).sort()
       const lines=[['研究编号','清点结果','待办详情','应收模态','标注目标','实收影像（相对路径）','标注 → 影像','标注检查','人工指定对应','批次提示','Mask 非零标签值',...(d.labelFields||[]).map(f=>f+' 填写情况')]]
+      if(d.totals)lines[0].push('目录分组（未核实）','当前条件',...sequences.flatMap(m=>[m+' 影像数',m+' 标注数',m+' 唯一影像可读',m+' 标注非零体素数',m+' 配对候选']),'人工复核意见')
       for(const row of d.cases)lines.push([row.id,label(row),row.issues.map(x=>x.message).join(' | '),cfg.required.join('、'),cfg.maskFor,
         row.images.map(m=>m.path).join(' | '),row.masks.map(m=>m.path+' → '+(m.image||'未指定')).join(' | '),
-        row.masks.map(m=>caption[m.state]).join(' | '),row.masks.filter(m=>choices[m.path]).map(m=>m.path+' → '+choices[m.path]).join(' | '),d.warnings.join(' | '),
+          row.masks.map(m=>m.cropOffset?'疑似裁剪，待核偏移 '+m.cropOffset.join(','):caption[m.state]).join(' | '),row.masks.filter(m=>choices[m.path]).map(m=>m.path+' → '+choices[m.path]).join(' | '),d.warnings.join(' | '),
         row.masks.map(m=>(m.labels||[]).join('、')||'—').join(' | '),...(d.labelFields||[]).map((_,j)=>!row.tableLabels?'不在名单':row.tableLabels[j]?'已填':'缺失')])
+      if(d.totals)d.cases.forEach((row,i)=>lines[i+1].push(row.folderGroup||'',d.filters.map(filterLabel).join(' + ')||'全部',...sequences.flatMap(m=>{
+        const a=row.sequences[m]
+        return [a?.images||0,a?.masks||0,Number(!!a?.readable),a?.nonzero??'',Number(!!a?.paired)]
+      }),''))
       const blob=new Blob(['\uFEFF'+lines.map(l=>l.map(csvCell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'})
       const el=document.createElement('a')
       el.href=URL.createObjectURL(blob)
@@ -101,13 +107,16 @@ window.__ModuleLoader__.load({
       const [visible,show]=state(true)
       const [frame,draw]=state(null),[ix,seek]=state(null),[err,fail]=state(''),[waiting,wait]=state(false)
       const base=images.find(a=>a.path===which)
-      const mask=m?.state==='ok'&&m.image===which?m.path:''
+        const [reviewCrop,locate]=state(false)
+        const canLocate=seriesMode&&m?.cropOffset&&m.image===which
+        const locating=!!canLocate&&reviewCrop
+        const mask=(m?.state==='ok'||locating)&&m.image===which?m.path:''
       const key=which+'|'+mask
       effect(()=>{
         if(!base)return
         let active=true
         fail('');wait(true)
-        const timeout=setTimeout(()=>call('preview',{token,image:which,mask,index:ix})
+          const timeout=setTimeout(()=>call('preview',{token,image:which,mask,index:ix,reviewCrop:locating})
           .then(p=>{if(active)draw({...p,key})}).catch(e=>{if(active)fail(fmt(e))}).finally(()=>{if(active)wait(false)}),ix===null?0:85)
         return ()=>{active=false;clearTimeout(timeout)}
       },[key,ix,token])
@@ -120,6 +129,7 @@ window.__ModuleLoader__.load({
         <div className="between"><div className="row"><button className="mobile" onClick={focusTable}><Icon n="back"/>返回</button><h2 title={r.id}>{r.id}</h2><span className={'tag '+group(r)}>{label(r)}</span></div>
           <div className="row"><button aria-label="上一例" disabled={at<1} onClick={()=>move(-1)}><Icon n="back"/></button><button aria-label="下一例" disabled={at+1>=total} onClick={()=>move(1)}><Icon n="next"/></button></div></div>
         <div className="detailBody">
+        {r.folderGroup&&<div className="note">目录分组　{r.folderGroup} · 未核实临床含义</div>}
         {!!labelFields.length&&<div className="note">病例表　{r.tableLabels?labelFields.map((f,j)=>f+' '+(r.tableLabels[j]?'已填':'缺失')).join('　'):'编号不在名单中'}</div>}
         {r.issues.length>0&&<div className={'alerts '+group(r)}>{r.issues.map((item,k)=><div key={k}>{item.message}</div>)}</div>}
         {!seriesMode&&r.masks.length>1&&<select aria-label="选择标注" value={mi} onChange={e=>{setMi(+e.target.value);pick(r.masks[+e.target.value].image||images[0]?.path);seek(null);choose('')}}>{r.masks.map((a,i)=><option key={i} value={i}>{a.path}</option>)}</select>}
@@ -127,7 +137,12 @@ window.__ModuleLoader__.load({
           <div className="row"><select id="rd-choose" value={choice} onChange={e=>{choose(e.target.value);if(e.target.value){pick(e.target.value);seek(null)}}}><option value="">请核对来源后选择</option>
           {eligible.map(i=><option key={i.path} value={i.path}>{i.path}</option>)}</select>
           <button disabled={!choice||busy} className="accent" onClick={()=>assign(m.path,choice)}>确认并复查</button></div></div>}
-        {base?<><div className="between subhead">
+          {canLocate&&<div className="rd-crop">
+            <strong>疑似裁剪 · 待人工复核</strong>
+            <p>按文件头定位，体素偏移 ({m.cropOffset.join(', ')})。橙色仅示意标注位置，不会改写文件或计入已配对。</p>
+            <button aria-pressed={locating} onClick={()=>{seek(null);show(true);locate(!locating)}}>{locating?'关闭定位预览':'预览裁剪位置'}</button>
+          </div>}
+          {base?<><div className="between subhead">
           {seriesMode?<strong className="rd-current" title={which}>{base.modality||'未知'} · {short(which)}</strong>:<select aria-label="预览影像" value={which} onChange={e=>{pick(e.target.value);seek(null)}}>{images.map(a=><option key={a.path} value={a.path}>{short(a.path)} · {a.modality||'未知'}</option>)}</select>}
           <button className="switch" disabled={!mask} role="switch" aria-checked={!!mask&&visible} onClick={()=>show(!visible)}><i/>标注叠加</button></div>
           <div className="viewer">
@@ -135,7 +150,7 @@ window.__ModuleLoader__.load({
             <img alt={r.id+' 切片'} src={'data:image/png;base64,'+actual.png}/>
             {actual.overlay&&visible&&<img alt="标注叠加层" className="overlay" src={'data:image/png;base64,'+actual.overlay}/>}</div>
             <span className="v1">{base.modality||'NIfTI'} · Z {actual.index+1}</span>
-            <span className="v2">{mask&&visible?'● Mask':''}</span></>:<span>正在读取切片…</span>}
+              <span className="v2">{mask&&visible?(locating?'● 裁剪位置待核':'● Mask'):''}</span></>:<span>正在读取切片…</span>}
             {waiting&&actual&&<span className="v3">读取中</span>}
           </div>
           <div className="row slider"><span>切片</span><input aria-label="切片" type="range" disabled={!actual||!!err} min="1" max={actual?.depth??1} value={sel+1} onChange={e=>seek(+e.target.value-1)}/><span>{actual?(sel+1)+' / '+actual.depth:'—'}</span></div>
@@ -143,7 +158,7 @@ window.__ModuleLoader__.load({
             <div>间距</div><b>{base.spacing.length?base.spacing.map(n=>Number(n.toFixed(3))).join(' × ')+' '+(base.unit==='unknown'?'单位未注明':base.unit):'—'}</b>
             <div>标注</div><b>{m?.path||(seriesMode?'当前序列无已配对标注':'未检测到')}</b>
             {m&&<><div>对应关系</div><b>{m.image||'待确认'} {manual[m.path]?'（人工指定）':m.image?'（候选）':''}</b>
-              <div>标注检查</div><b>{caption[m.state]}{m.labels?.length?' · 标签 '+m.labels.slice(0,8).join('、'):''}</b></>}
+              <div>标注检查</div><b>{caption[m.state]}{m.labels?.length?' · 标签 '+m.labels.slice(0,8).join('、'):''}{m.nonzero!=null?' · '+m.nonzero+' 个非零体素':''}</b></>}
           </div>
           {m&&manual[m.path]&&<button className="undo" onClick={()=>assign(m.path,'')} disabled={busy}>撤销人工指定</button>}
           <p className="note">按文件原始体素轴预览。可叠加只表示网格相容，仍需核对部位、时间点和标注含义。</p>

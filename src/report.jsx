@@ -1,7 +1,8 @@
     const buckets={all:'全部',pass:'未见异常',miss:'有缺项',review:'待复核'}
-    Object.assign(title,{complete_modalities:'必需序列均有',mask_foreground:'Mask 有前景',usable_mask:'有可叠加标注'})
+    Object.assign(title,{complete_modalities:'必需序列均有',mask_foreground:'Mask 有前景',usable_mask:'有可叠加标注',
+      duplicate_source_id:'编号重复',missing_observed:'缺常见序列',crop_candidate:'疑似裁剪'})
     function filterLabel(f){
-      return [f.status && f.status!=='all' && buckets[f.status],
+      return [f.status && f.status!=='all' && buckets[f.status],f.folderGroup,f.paired?.join(' + ')&&f.paired.join(' + ')+' 配对候选',
         f.modality ? '未检出 '+f.modality : title[f.issue], f.query && '编号含 '+f.query].filter(Boolean).join(' · ')
     }
 
@@ -20,26 +21,29 @@
       async function change(status){
         spin(true);fail('')
         try{
-          await call('sessionFilter',{sessionId,revision:data.revision,status})
+          await call('sessionFilter',{sessionId,revision:data.revision,...(Array.isArray(status)?{paired:status}:{status})})
           retry(n=>n+1)
         }catch(e){fail(fmt(e));spin(false)}
       }
       function pick(i){select(i);pane.current?.scrollTo(0,0)}
-      const active=data?.cases[chosen]
+      const active=data?.cases?.[chosen]
       return <div className="rd-root rd-report" ref={pane}>
         <style>{css}</style>
         {err&&<div className="error" role="alert">{err} <button onClick={()=>retry(n=>n+1)}>重试</button></div>}
         {!data&&!err&&<p className="empty">正在读取本次清单…</p>}
         {data&&active&&<CaseBrowser data={data} chosen={chosen} pick={pick}
           preview={(_,p)=>call('sessionPreview',{sessionId,...p})}/>}
-        {data&&!active&&<Inventory data={data} change={change} pick={pick} busy={busy} limit={limit} more={more}/>}
+        {data?.loading&&<div className="rd-inventory" aria-live="polite"><h1>正在本机检查影像</h1>
+          <progress aria-label="正在只读盘点"/><p>正在按目录分组，读取影像、核对 Mask 标签与空间网格。大批量数据需要一些时间，完成后清单会自动显示。</p>
+          <div className="note">只读检查，原文件保持不变。</div></div>}
+        {data&&!data.loading&&!active&&<Inventory data={data} change={change} pick={pick} busy={busy} limit={limit} more={more}/>}
       </div>
     }
 
     function CaseBrowser({data,chosen,pick,preview}){
       const r=data.cases[chosen]
       const [selected,setSeries]=state(null), [query,search]=state('')
-      const linked=r.masks.find(m=>m.image)?.image
+      const linked=r.masks.find(m=>m.state==='ok')?.image||r.masks.find(m=>m.image)?.image
       const image=r.images.find(i=>selected?.id===r.id&&i.path===selected.path)
         ||r.images.find(i=>i.path===linked)||r.images.find(i=>i.format==='NIfTI')||r.images[0]
       const bound=r.masks.filter(m=>m.image&&m.image===image?.path)
@@ -48,7 +52,7 @@
       const missing=data.config.required.filter(m=>!r.images.some(i=>i.format==='NIfTI'&&i.modality===m))
       const options=data.cases.map((item,i)=>({item,i})).filter(({item})=>item.id.toLowerCase().includes(query.trim().toLowerCase()))
       const first=Math.max(0,options.findIndex(o=>o.i===chosen)-100)
-      const list=options.slice(first,first+201)
+      const list=options.length<=500?options:options.slice(first,first+201)
       const nav=ref(null)
       effect(()=>{nav.current?.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest'})},[chosen,query])
       return <div className="rd-explorer">
@@ -78,7 +82,7 @@
             {!r.masks.length&&<p className="note">本组未检出 Mask 文件</p>}
             {r.masks.map(m=><button key={m.path} disabled={!m.image} title={m.path}
               aria-pressed={m===bound[0]} onClick={()=>setSeries({id:r.id,path:m.image,mask:m.path})}>
-              <span>{short(m.path)}</span><small>{caption[m.state]}{m.labels?.length?' · 非零值 '+m.labels.slice(0,12).join('、')+(m.labels.length>12?' 等 '+m.labels.length+' 种':''):''}</small>
+              <span>{short(m.path)}</span><small>{m.cropOffset?'疑似裁剪':caption[m.state]}{m.labels?.length?' · 非零值 '+m.labels.slice(0,12).join('、')+(m.labels.length>12?' 等 '+m.labels.length+' 种':''):''}</small>
             </button>)}
           </section>
         </div>
@@ -88,7 +92,12 @@
     function Inventory({data:d,change,pick,busy,limit,more}){
       const {config:cfg,totals:t,cases,filters,labelFields}=d
       const modalities=Object.entries(t.modalityCounts)
-      const active=filters.length===0?'all':filters.length===1&&!filters[0].query&&!filters[0].issue?filters[0].status:null
+      const active=filters.length===0?'all':filters.length===1&&!filters[0].query?filters[0].issue||filters[0].folderGroup||filters[0].status:null
+      const paired=filters.length===1?filters[0].paired||[]:[]
+      const shortcuts=[...Object.entries(t.folderCounts).map(([name,n])=>[name,name,n]),
+        ['crop_candidate','疑似裁剪',t.cropGroups],
+        ['missing_observed','缺常见序列',d.missingObserved],['duplicate_source_id','编号重复',t.duplicateGroups],
+        ['invalid_image','影像异常',t.imageErrors],['grid_mismatch','网格不符',t.gridMismatch],['unmatched_mask','未配对',t.unmatchedMask]].filter(a=>a[2])
       const rules=cfg.required.length?cfg.required.join('、')+(cfg.maskFor?' + '+cfg.maskFor+' 标注':''):'仅盘点 · 未指定必需序列'
       return <div className="rd-inventory" aria-busy={busy}>
         <header>
@@ -102,12 +111,25 @@
               <div key={n}><b>{v}</b><span>{n}</span></div>)}
           </div>
           <div className="rd-fact"><b>{modalities.length} 种序列</b><span>{modalities.map(([k,v])=>k+' '+v+' 组').join('　')||'无已识别的 NIfTI 序列'}{d.dicomSeries>0&&'　DICOM '+d.dicomSeries+' 套 '+d.dicomTypes.join('、')}</span></div>
+          {!!t.inventoryGroups&&<div className="rd-fact"><b>目录分组</b><span>{Object.entries(t.folderCounts).map(([g,n])=>g+' '+n+' 组').join('　')} · 未核实临床含义</span></div>}
           <div className="rd-fact"><b>Mask</b><span>{t.maskCases} 组有标注 · {t.usableMaskCases} 组可叠加 · {d.emptyMasks} 组空标注</span></div>
+          {!!t.masks&&<div className="rd-fact"><b>逐份检查</b><span>{t.usableMasks} 可叠加 · {t.shapeFailures} 尺寸不同 · {t.coordinateFailures} 空间校验失败 · {t.unmatchedFiles} 未配对</span></div>}
+          {!!t.cropCandidates&&<div className="rd-fact"><b>疑似裁剪</b><span>尺寸不同的标注中有 {t.cropCandidates} 份可定位预览，仍需复核</span></div>}
           <div className="rd-fact"><b>非零标签</b><span>{d.maskValues.length?d.maskValues.slice(0,12).join('、')+(d.maskValues.length>12?' 等 '+d.maskValues.length+' 种':'')+' · '+t.labelCases+' 组有前景':'未检出'}</span></div>
           <div className="rd-fact"><b>病例表</b><span>{cfg.manifest&&cfg.manifest+' · '}{labelFields.length?(d.labelCount?labelFields.map((f,j)=>f+' '+d.coverage[j]+'/'+d.labelCount).join('　')+' 已填':'未匹配到编号'):cfg.manifest?'未识别标签列，可指定列名':'未核对 · 可在对话中指定名单'}</span></div>
           <div className="rd-rules"><Icon n="list" size={14}/>{rules}{!!cfg.required.length&&' · '+d.completeModalities+' 组必需序列齐全'}</div>
         </section>
-        {!!d.warnings.length&&<div className="hint">{d.warnings.join(' ')}</div>}
+        {!!t.masks&&!!modalities.length&&<section className="box rd-pairing">
+          <h2>按序列筛选配对候选</h2>
+          <div className="rd-chips">{modalities.map(([m])=><button key={m} disabled={busy} aria-pressed={paired.includes(m)}
+            onClick={()=>{const next=paired.includes(m)?paired.filter(k=>k!==m):[...paired,m];change(next.length?next:'all')}}>
+            {m} <b>{t.pairedCounts[m]}</b></button>)}</div>
+          <div className="note">{paired.length?'同时满足 '+paired.join(' + ')+' 的有 '+cases.length+' 组。':'数字为各序列独立组数，点选多项取交集。'}每项需唯一影像与非空、网格一致的 Mask。仍需核实编号与标签。</div>
+        </section>}
+        {!!d.warnings.length&&<details className="hint"><summary>{t.duplicateGroups?'发现跨目录重复编号，已分开保留 · ':''}查看 {d.warnings.length} 条盘点说明</summary>{d.warnings.map((w,i)=><div key={i}>{w}</div>)}</details>}
+        {!!shortcuts.length&&<div className="rd-chips">{shortcuts.map(([key,name,n])=><button key={key} disabled={busy} aria-pressed={active===key}
+          title={key==='missing_observed'?'整批覆盖至少 80% 的序列有 '+d.observed.join('、'):name}
+          onClick={()=>change(active===key?'all':key)}>{name} <b>{n}</b></button>)}</div>}
         <div className="tabs" aria-label="整批分组">{Object.entries(buckets).map(([k,name])=>
           <button key={k} className={k} disabled={busy} aria-pressed={k===active} onClick={()=>change(k)}>{name} <b>{k==='all'?d.total:t[k]}</b></button>)}</div>
         <div className="between rd-filter"><strong>当前 {cases.length} / {d.total} 组</strong><span>{filters.map(filterLabel).join(' + ')||'点击编号查看影像'}</span></div>
@@ -117,7 +139,8 @@
             const mask=!r.masks.length?'无 Mask':r.masks.find(m=>m.state!=='ok')?
               caption[r.masks.find(m=>m.state!=='ok').state]:'Mask 可叠加'
             const table=r.tableLabels? r.tableLabels.every(Boolean)?'病例标签已填':'缺 '+labelFields.filter((_,j)=>!r.tableLabels[j]).join('、'):labelFields.length?'未匹配到表行':''
-            const line=[r.absent?'未收到文件':seq.join(' / ')||'无影像',!r.absent&&mask,table].filter(Boolean).join(' · ')
+            const good=Object.entries(r.sequences).filter(([,v])=>v.paired).map(([m])=>m)
+            const line=[r.absent?'未收到文件':seq.join(' / ')||'无影像',!r.absent&&(good.length?'配对 '+good.join(' / '):mask),table].filter(Boolean).join(' · ')
             return <button className="rd-case" key={r.id} onClick={()=>pick(i)} disabled={busy}>
               <span><strong title={r.id}>{r.id}</strong><small title={line}>{line}</small></span>
               <span className={'tag '+group(r)}>{label(r)}</span><Icon n="next" size={14}/>

@@ -17,6 +17,17 @@
 .rd-report .tabs button{flex:auto;height:31px;padding:0 4px}
 .rd-report .rd-filter{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
 .rd-report .rd-filter strong{font-size:13px;color:var(--fg);white-space:nowrap}
+.rd-report .rd-pairing{padding:12px 14px;display:grid;gap:8px}
+.rd-report .rd-pairing h2{font-size:13px;margin:0}
+.rd-report .rd-chips{display:flex;flex-wrap:wrap;gap:6px}
+.rd-report .rd-chips button{font-size:12px;padding:5px 9px;gap:6px;height:28px}
+.rd-report .rd-chips button[aria-pressed=true]{background:var(--teal);color:white;border-color:var(--teal)}
+.rd-report .rd-inventory progress{width:100%;accent-color:var(--teal)}
+.rd-report .rd-inventory summary{cursor:pointer}
+.rd-report .rd-inventory details.hint{display:block}
+.rd-report .rd-crop{padding:10px 12px;font-size:12px;color:#784700;background:#fff5db;border-radius:9px}
+.rd-report .rd-crop p{margin:4px 0 8px;line-height:1.55}
+.rd-report .rd-crop button{font-size:12px}
 .rd-report button.rd-case{width:100%;background:white;border:none;border-radius:0;height:auto;min-height:60px;padding:10px 12px;text-align:left;gap:7px;display:flex}
 .rd-report .rd-case+.rd-case{border-top:1px solid #e7efed}
 .rd-report .rd-case strong{font-weight:650;font-size:14px}

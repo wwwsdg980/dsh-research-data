@@ -15,7 +15,7 @@ const stats = {
 }
 
 function setup(cwd = project) {
-  const defs = new Map(), scans = [], filters = [], approvals = []
+  const defs = new Map(), scans = [], filters = [], descriptions = [], approvals = []
   const session = {id:'session-a', header:{cwd}}
   const signal = new AbortController().signal
   const exec = {agent:{session}, signal, name:'inspect_imaging_data', callId:'call-1'}
@@ -28,17 +28,20 @@ function setup(cwd = project) {
   }
   const manager = {
     async scan(options) { scans.push(options); return stats },
+    async describe(options) { descriptions.push(options); return stats },
     async filter(options) { filters.push(options); return stats }
   }
   registerTools(ctx, manager)
   const inspect = (args, invocation = exec) => defs.get(exec.name).execute(args, invocation)
+  const describe = (args = {}, invocation = exec) =>
+    defs.get('describe_imaging_data').execute(args, {...invocation, name:'describe_imaging_data'})
   const filter = args => defs.get('filter_imaging_data').execute(args, {...exec, name:'filter_imaging_data'})
-  return {ctx, defs, scans, filters, approvals, approval, manager, exec, inspect, filter}
+  return {ctx, defs, scans, filters, descriptions, approvals, approval, manager, exec, inspect, describe, filter}
 }
 
 test('native tool definitions, local session identity and example defaults', async () => {
   const {defs, scans, ctx, exec, inspect} = setup(path.join(demo, 'P001'))
-  assert.deepEqual([...defs.keys()], ['inspect_imaging_data', 'filter_imaging_data'])
+  assert.deepEqual([...defs.keys()], ['inspect_imaging_data', 'describe_imaging_data', 'filter_imaging_data'])
   assert.ok(toolInject.every(name => ctx[name]))
   const def = defs.get(exec.name)
   assert.deepEqual(def.parameters.required, ['path'])
@@ -67,6 +70,52 @@ test('a directory alone inventories files without inventing a roster or requirem
   assert.equal(scans[2].manifest, '')
 })
 
+test('describing a batch binds only the live session and never scans or filters', async () => {
+  const {exec, defs, describe, scans, filters, descriptions, approvals} = setup()
+  assert.deepEqual(defs.get('describe_imaging_data').parameters, {
+    type:'object', properties:{}, additionalProperties:false
+  })
+  assert.deepEqual(await describe(), stats)
+  await describe({}, {...exec, agent:{session:{id:'session-b', header:{}}}})
+  assert.deepEqual(descriptions, ['session-a','session-b'].map(sessionId => ({sessionId, signal:exec.signal})))
+  for (const args of [{sessionId:'session-b'}, {path:demo}, {query:'ABC'}, {refine:true}, null]) {
+    await assert.rejects(describe(args))
+  }
+  await assert.rejects(describe({}, {...exec, agent:undefined}))
+  await assert.rejects(describe({}, {...exec, host:{id:'remote'}}))
+  await assert.rejects(describe({}, {...exec, signal:AbortSignal.abort()}), {name:'AbortError'})
+  assert.equal(descriptions.length, 2)
+  assert.deepEqual([scans, filters, approvals], [[], [], []])
+})
+
+test('only numeric counts and allowed folder and sequence names reach the model', async () => {
+  const {describe, manager, defs} = setup()
+  const aggregate = {
+    ...stats, inventoryGroups:8, imageErrors:0, maskErrors:0, emptyMasks:1, gridMismatch:1,
+    unmatchedMask:0, unknownSeries:0, completeObserved:6, folderCounts:{HGG:3, LGG:5},
+    sequenceByFolder:{HGG:{T1:2, T1C:3, T2:3, T2F:2}, LGG:{T1:5, T1C:5, T2:5, T2F:5}}
+  }
+  manager.describe = async () => ({
+    ...aggregate, root:demo, id:'private-id', rows:[{id:'private-id'}],
+    folderCounts:{...aggregate.folderCounts, 'private-id':1},
+    sequenceByFolder:{
+      ...aggregate.sequenceByFolder, HGG:{...aggregate.sequenceByFolder.HGG, [demo]:1},
+      'private-id':{T1:1}, secret:'private-id'
+    }
+  })
+  const result = await describe()
+  assert.deepEqual(result, aggregate)
+  const rendered = defs.get('describe_imaging_data').output.render({}, result)
+  assert.deepEqual(JSON.parse(rendered[0].text), aggregate)
+  for (const bad of [{imageErrors:'private-id'}, {folderCounts:{HGG:-1}}, {sequenceByFolder:{LGG:{T1:demo}}}]) {
+    manager.describe = async () => ({...stats,...bad})
+    await assert.rejects(describe(), /统计不可用/)
+  }
+  manager.describe = async () => { throw Error('private-id ' + demo) }
+  await assert.rejects(describe(), err => err.message.includes('当前会话') &&
+    !err.message.includes('private-id') && !err.message.includes(demo))
+})
+
 test('filters use only the current session and distinguish replacement from refinement', async () => {
   const {exec, filters, filter} = setup()
   await filter({})
@@ -74,6 +123,11 @@ test('filters use only the current session and distinguish replacement from refi
   await filter({status:'miss', modality:'T2', refine:true})
   assert.deepEqual(filters[1].filter, {status:'miss', issue:'missing_modality', modality:'T2'})
   assert.equal(filters[1].refine, true)
+  await filter({folderGroup:'HGG', status:'review', issue:'missing_observed'})
+  assert.deepEqual(filters.at(-1).filter, {folderGroup:'HGG', status:'review', issue:'missing_observed'})
+  await filter({folderGroup:'LGG', modality:'T1C', refine:true})
+  assert.deepEqual(filters.at(-1).filter, {folderGroup:'LGG', modality:'T1C', issue:'missing_modality'})
+  assert.equal(filters.at(-1).refine, true)
   for (const issue of ['no_mask', 'has_mask', 'missing_label', 'has_label', 'grid_mismatch']) {
     await filter({issue, query:' P001 '})
     assert.deepEqual(filters.at(-1).filter, {issue, query:'P001'})
@@ -94,7 +148,8 @@ test('invalid arguments are rejected before authorization or scanning', async ()
   for (const invalid of badScan) await assert.rejects(inspect(invalid))
   for (const invalid of [
     null, {status:'missing'}, {issue:'bad'}, {issue:'missing_mask', modality:'T1'}, {query:0}, {query:'  '},
-    {modality:'unrecognized'}, {query:'P' + '\r'}, {sessionId:'other'}, {refine:'true'}, {path:demo}
+    {modality:'unrecognized'}, {query:'P' + '\r'}, {sessionId:'other'}, {refine:'true'}, {path:demo},
+    {folderGroup:'not-a-group'}, {folderGroup:['HGG','LGG']}
   ]) await assert.rejects(filter(invalid))
   assert.deepEqual([scans, filters, approvals], [[], [], []])
 })

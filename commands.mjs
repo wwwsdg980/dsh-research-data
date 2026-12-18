@@ -3,14 +3,18 @@ import {resolveRoot,localSession} from './host-tools.mjs'
 const presets = {
   '全部':{status:'all'}, '未见异常':{status:'pass'}, '缺项':{status:'miss'}, '复核':{status:'review'},
   '缺标注':{issue:'no_mask'}, '空标注':{issue:'empty_mask'}, '缺标签':{issue:'missing_label'},
-  '整例未收':{issue:'absent_case'}, '网格不符':{issue:'grid_mismatch'}
+  '整例未收':{issue:'absent_case'}, '网格不符':{issue:'grid_mismatch'},
+  '缺常见序列':{issue:'missing_observed'}, '编号重复':{issue:'duplicate_source_id'},
+  '疑似裁剪':{issue:'crop_candidate'},
+  '可叠加':{issue:'usable_mask'}, '未配对':{issue:'unmatched_mask'}, '影像异常':{issue:'invalid_image'},
+  HGG:{folderGroup:'HGG'}, LGG:{folderGroup:'LGG'}
 }
 
 // An explicit, model-free path for testing the same catalog and panel in DSH.
 export function registerCommands(ctx, manager) {
   ctx.commands.register({
     name:'imaging', description:'本地盘点影像，或筛选当前会话清单。输入「示例」可直接体验。',
-    input:{hint:'示例 | 目录路径 | 缺项 | 缺标注 | 缺标签 | 复核 | 全部'}, recordInput:false,
+    input:{hint:'目录路径 | 示例 | 缺常见序列 | 配对 T2F | 编号重复 | 网格不符 | 全部'}, recordInput:false,
     async handler({agent,rawInput='',signal=new AbortController().signal}) {
       const input=rawInput.trim().replace(/^"(.+)"$/, '$1')
       const sessionId=agent?.session?.id
@@ -18,7 +22,10 @@ export function registerCommands(ctx, manager) {
       try {
         localSession(ctx,agent,signal)
         let result
-        if (Object.hasOwn(presets,input)) {
+        if (/^配对\s+/.test(input)) {
+          const paired=input.slice(2).trim().toUpperCase().split(/[\s、,+，]+/)
+          result=await manager.filter({sessionId,filter:{paired},signal})
+        } else if (Object.hasOwn(presets,input)) {
           result=await manager.filter({sessionId,filter:presets[input],signal})
         } else {
           const demo=input==='示例' || input==='demo'

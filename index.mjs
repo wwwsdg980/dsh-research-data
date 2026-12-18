@@ -67,10 +67,12 @@ export function worker() {
       if(!child)start()
       const timeout=setTimeout(stop,payload.op==='preview'?30000:180000)
       pending=(e,v)=>{
+        signal?.removeEventListener('abort',stop)
         pending=null;clearTimeout(timeout)
         if(!disposed && child)idle=setTimeout(stop,180000).unref()
         if(e)reject(e);else resolve(v)
       }
+      signal?.addEventListener('abort',stop,{once:true})
       child.stdin.write(JSON.stringify(payload)+'\n')
     })).finally(()=>{count--})
     queue=task.catch(()=>{})

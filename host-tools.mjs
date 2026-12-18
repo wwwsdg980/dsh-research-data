@@ -9,7 +9,8 @@ const issues = ['missing_modality', 'missing_mask', 'absent_case', 'extra_case',
   'empty_mask', 'invalid_mask', 'invalid_image', 'invalid_dicom', 'grid_mismatch',
   'unmatched_mask', 'ambiguous_mask', 'multiple_images', 'multiple_masks',
   'unknown_modality', 'unclassified', 'dicom_inventory', 'missing_label', 'has_label', 'has_mask',
-  'complete_modalities','mask_foreground','usable_mask']
+  'complete_modalities','mask_foreground','usable_mask','missing_observed','duplicate_source_id','crop_candidate']
+const folderGroups = ['HGG', 'LGG']
 const statuses = ['all', 'pass', 'miss', 'review']
 const unsafeText = /[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/
 const device = /^(?:con|aux|nul|prn|com[1-9]|lpt[1-9])(?:\.|$)/i
@@ -120,7 +121,9 @@ const scanParams = {
   labelColumn: {type:'string', description:'名单中用户指定的标签列名。必须同时给出 manifest，不推测标签含义。'}
 }
 const filterParams = {
+  paired:{type:'array',items:{type:'string',enum:modalities},description:'每个指定序列都要有唯一影像和唯一对应的非空、网格一致的 Mask。可传多个序列取交集。仅表示配对候选。'},
   status: {type:'string', enum:statuses, description:'全部、未见异常、有缺项、待复核对应 all、pass、miss、review。'},
+  folderGroup: {type:'string', enum:folderGroups, description:'按上级目录来源筛选，可叠加其他条件。不能据此判定病理分级。'},
   issue: {type:'string', enum:issues, description:'has_mask 有标注，no_mask 有影像但无任何标注，missing_mask 缺指定标注，absent_case 名单中整例未收。has_label 和 missing_label 核对指定名单标签列是否有值。'},
   modality: {type:'string', enum:modalities, description:'筛选缺少该必需序列的病例，仅与 missing_modality 搭配。'},
   query: {type:'string', description:'用户已明确给出的研究编号或编号片段。'},
@@ -168,20 +171,33 @@ function filterRules(args) {
 }
 
 const counts = ['total', 'shown', 'pass', 'miss', 'review']
-const optionalCounts = ['files', 'received', 'completeModalities', 'unclassified', 'images', 'masks', 'maskCases', 'usableMaskCases', 'labelCases']
+const optionalCounts = ['files', 'received', 'completeModalities', 'unclassified', 'images',
+  'masks', 'maskCases', 'usableMaskCases', 'labelCases', 'inventoryGroups', 'imageErrors',
+  'maskErrors', 'emptyMasks', 'gridMismatch', 'unmatchedMask', 'unknownSeries', 'completeObserved',
+  'duplicateGroups', 'usableMasks', 'gridFailures', 'unmatchedFiles','shapeFailures','coordinateFailures','cropCandidates','cropGroups']
 const countFields = keys => Object.fromEntries(keys.map(k => [k, {type:'integer'}]))
+const countMapSchema = keys => ({type:'object', additionalProperties:false, properties:countFields(keys)})
 const schema = {
   type:'object', additionalProperties:false, required:counts,
   properties:{
     ...countFields([...counts, ...optionalCounts]),
     tableLabels:{oneOf:[{type:'integer'}, {type:'null'}]},
-    modalityCounts:{type:'object', additionalProperties:false, properties:countFields(modalities)},
+    modalityCounts:countMapSchema(modalities),
+    pairedCounts:countMapSchema(modalities),
+    folderCounts:countMapSchema(folderGroups),
+    sequenceByFolder:{type:'object', additionalProperties:false, properties:
+      Object.fromEntries(folderGroups.map(group => [group, countMapSchema(modalities)]))},
     hasManifest:{type:'boolean'}, hasRequirements:{type:'boolean'}
   }
 }
 function count(value) {
   check(Number.isSafeInteger(value) && value >= 0, '检查统计不可用，请在右侧面板重试。')
   return value
+}
+function countMap(source, allowed, read = count) {
+  check(source && typeof source === 'object' && !Array.isArray(source), '检查统计不可用，请在右侧面板重试。')
+  return Object.fromEntries(allowed.filter(key => Object.hasOwn(source, key))
+    .map(key => [key, read(source[key])]))
 }
 // The canonical tool value can also reach programmatic callers. Whitelist
 // aggregate fields here, before rendering, not just in the chat display.
@@ -196,19 +212,24 @@ function summary(result) {
   if (Object.hasOwn(result, 'tableLabels')) {
     output.tableLabels = result.tableLabels === null ? null : count(result.tableLabels)
   }
-  if (result.modalityCounts) {
-    output.modalityCounts = {}
-    for (const key of modalities) {
-      if (Object.hasOwn(result.modalityCounts, key)) output.modalityCounts[key] = count(result.modalityCounts[key])
-    }
+  if (result.modalityCounts) output.modalityCounts = countMap(result.modalityCounts, modalities)
+  if (result.pairedCounts) output.pairedCounts = countMap(result.pairedCounts, modalities)
+  if (result.folderCounts) output.folderCounts = countMap(result.folderCounts, folderGroups)
+  if (result.sequenceByFolder) {
+    output.sequenceByFolder = countMap(result.sequenceByFolder, folderGroups, row => countMap(row, modalities))
   }
   return output
 }
 
-const meaning = 'total 和 files 是整批组数和文件数，shown 及其余数量按当前筛选统计。' +
+const meaning = 'total 和 files 是整批组数和文件数，shown 是当前匹配数。' +
+  'pairedCounts 按序列统计唯一且可叠加的候选组数，未确认标签语义和身份。shapeFailures 为尺寸不同、coordinateFailures 为同尺寸空间校验失败的 Mask 文件数。' +
+  'cropCandidates 为尺寸不同中疑似裁剪的文件数，cropGroups 为涉及组数。仅供人工复核，不能作为通过。' +
   'received 为实收编号组，completeModalities 为所需序列均检出的组数，images 是 NIfTI 影像文件数，modalityCounts 按组计。maskCases 有标注，usableMaskCases 至少有一份可叠加，' +
   'labelCases 含非零标注，tableLabels 是名单标签齐填的组数，null 表示未核对。' +
-  'pass 仅表示当前规则未见异常，未指定必需序列时不能宣称模态齐全，无名单不能判断整例缺失。'
+  'inventoryGroups 为可按上级目录归组的数量，HGG/LGG 只表示目录来源，不能作为病理真值。' +
+  'usableMasks、gridFailures、unmatchedFiles 分别是可叠加、网格未通过、未配对的 Mask 文件数。gridMismatch、duplicateGroups、imageErrors 等异常按组计。' +
+  'completeObserved 按整批至少5组中覆盖率≥80%的常见序列计，仅查有无文件。pass 仅表示当前规则未见异常，未指定必需序列时不能宣称模态齐全，无名单不能判断整例缺失。' +
+  '不要用 Shell、终端或其他工具读取明细或重扫目录。'
 
 // Native DSH ToolDefinition uses standard JSON Schema. Keep runtime argument
 // validation here so a linked plugin needs no imports from the host's packages.
@@ -231,6 +252,9 @@ export function registerTools(ctx, manager) {
           exec.signal.throwIfAborted()
           if (err instanceof RequestError) throw err
           // Engine and filesystem errors can contain patient IDs or full paths.
+          if (name === 'describe_imaging_data') {
+            throw new Error('当前会话没有可用的影像清单。请回到运行 /imaging 的会话，或请用户指定目录后重新检查。')
+          }
           throw new Error(name === 'filter_imaging_data'
             ? '当前会话无法筛选，请先完成影像数据检查并确认本批结果仍可用。'
             : '影像检查未完成，请在本机核对目录、检查要求、名单和 Python 环境。')
@@ -240,16 +264,22 @@ export function registerTools(ctx, manager) {
   }
   register('inspect_imaging_data',
     '用户给出目录要求整理、盘点或检查科研影像时使用。只读扫描并在本会话右侧展示总览和清单。' +
-    '仅给路径时先盘点，按固定文件名发现唯一病例表。不要猜测用户要求的序列、标注目标或名单。不要用终端重扫或打印明细。' +
+    '仅给路径时先盘点，按固定文件名发现唯一病例表。不要猜测用户要求的序列、标注目标或名单。' +
+    '若是在 /imaging 后询问现有清单，请调用 describe_imaging_data。' +
     '内置示例仅传 path=demo 时按 T1、T2、T2 标注和 expected.csv 检查。工作区外只用用户明确给出的本机绝对路径。若未授权，告知用户并停止，不要操作电脑或运行其他命令。',
     scanParams, async (args, exec, sessionId) => {
       const rules = scanRules(args)
       const root = await resolveRoot(ctx, exec.agent, args.path, exec.signal, exec)
       return manager.scan({sessionId, root, ...rules, signal:exec.signal})
     })
+  register('describe_imaging_data',
+    '在 /imaging 或影像检查后，用户询问当前这批数据的情况、分组、问题、建议检查规则时，优先用此工具读取同一会话的汇总。' +
+    '无需路径，不重扫，不改变筛选。根据计数提出候选规则，先让用户确认，不能把推断当成课题要求。具体病例请用户在右侧查看。',
+    {}, (_args, exec, sessionId) => manager.describe({sessionId, signal:exec.signal}))
   register('filter_imaging_data',
     '用户要求筛选、查找或重置当前右侧影像病例清单时使用，不重新扫描。complete_modalities 为必需序列均有，usable_mask 至少一个可叠加标注，mask_foreground 有非零标注。' +
-    '默认替换已有筛选，空参数显示全部。多条件取交集。仅在用户要求进一步缩小时传 refine=true。',
+    'missing_observed 是缺至少一种本批常见序列。默认替换已有筛选，空参数显示全部。多条件取交集。仅在用户要求进一步缩小时传 refine=true。' +
+    '若 /imaging 后仅询问统计或解释，请改用 describe_imaging_data。',
     filterParams, (args, exec, sessionId) =>
       manager.filter({sessionId, ...filterRules(args), signal:exec.signal}))
 }

@@ -145,7 +145,7 @@ def run(arg):
     if not root.is_dir() or root.parent == root:
         raise ValueError("请选择具体的数据文件夹。")
     if arg['op'] == 'preview':
-        return preview(root, arg['image'], arg.get('mask') or '', arg.get('index'))
+        return preview(root, arg['image'], arg.get('mask') or '', arg.get('index'), arg.get('reviewOffset'))
     name, column = arg.get('manifest') or '', arg.get('labelColumn', '')
     notes = []
     if arg.get('discover') is True and not name:

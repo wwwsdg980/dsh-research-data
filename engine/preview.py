@@ -10,7 +10,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from ra_core import check_grid, check_root, describe, labels_of, load_volume, member
+from ra_core import (check_grid, check_root, crop_offset, describe, folder_series_identity,
+                     labels_of, load_volume, member, series_variant)
 
 
 def _png(array):
@@ -27,7 +28,7 @@ def _signature(path):
         raise ValueError("文件已变化，请重新扫描。") from None
 
 
-def preview(root: Path, image: str, mask: str = "", index: int | None = None):
+def preview(root: Path, image: str, mask: str = "", index: int | None = None, review_offset=None):
     """Index is the zero-based native third voxel axis, not anatomical orientation."""
     root = check_root(root)
     base = member(root, image)
@@ -45,20 +46,33 @@ def preview(root: Path, image: str, mask: str = "", index: int | None = None):
     if mask:
         other = member(root, mask)
         mc, mm, flag, _ = describe(mask)
-        if not flag or case == "未分组" or case != mc or (mod and mm and mod != mm) or other == base:
+        a, b = folder_series_identity(image), folder_series_identity(mask)
+        same_group = a == b if a or b else case != "未分组" and case == mc
+        if (not flag or not same_group or (mod and mm and mod != mm)
+                or series_variant(image) != series_variant(mask) or other == base):
             raise ValueError("底图与标注不属于同一候选分组或模态。")
         before = _signature(other)
         mvol, labels = load_volume(other)
-        check_grid(vol, mvol)
+        x, y, z = 0, 0, 0
+        if review_offset is None:
+            check_grid(vol, mvol)
+        else:
+            verified = crop_offset(vol, mvol)
+            if verified is None or verified != review_offset:
+                raise ValueError("无法验证标注的裁剪位置，请重新扫描。")
+            x, y, z = verified
         if not labels_of(labels):
             raise ValueError("标注无前景，无法叠加。")
         if index is None:
             counts = np.count_nonzero(labels, axis=(0, 1))
             best = np.flatnonzero(counts == counts.max())
-            index = int(best[len(best) // 2])
-        foreground = labels[:, :, index].T > 0
-        rgba = np.zeros((*foreground.shape, 4), dtype=np.uint8)
-        rgba[foreground] = [34, 197, 173, 255]
+            index = int(best[len(best) // 2]) + z
+        # Only materialize a single plane. Never create a restored label volume.
+        rgba = np.zeros((vol.shape[1], vol.shape[0], 4), dtype=np.uint8)
+        if z <= index < z + mvol.shape[2]:
+            foreground = labels[:, :, index - z].T > 0
+            patch = rgba[y:y + mvol.shape[1], x:x + mvol.shape[0]]
+            patch[foreground] = [224, 149, 38, 255] if review_offset is not None else [34, 197, 173, 255]
         overlay = _png(rgba)
         if _signature(member(root, mask)) != before:
             raise ValueError("标注已变化，请重新扫描。")

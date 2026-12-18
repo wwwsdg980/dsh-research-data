@@ -11,9 +11,11 @@ from pathlib import Path, PurePosixPath
 from collections import Counter, defaultdict
 import stat
 import warnings
+import numpy as np
 
-from ra_core import (NIFTI_SUFFIX, check_grid, check_root, describe, ensure_unlinked,
-                     labels_of, load_volume, member)
+from ra_core import (NIFTI_SUFFIX, check_grid, check_root, crop_offset, describe, ensure_unlinked,
+                     folder_series_identity, labels_of, load_volume, member, series_variant)
+from review_pool import review_cases
 
 
 def _paths(root, counts, manifest=None):
@@ -39,6 +41,15 @@ def _paths(root, counts, manifest=None):
                 stack.append(path)
             elif stat.S_ISREG(meta.st_mode):
                 name = path.name.lower()
+                if name.startswith("._"):
+                    try:
+                        with path.open("rb") as f:
+                            if f.read(4) == b"\x00\x05\x16\x07":
+                                counts["sidecars"] += 1
+                                continue
+                    except OSError:
+                        counts["blocked"] += 1
+                        continue
                 fmt = ""
                 if name.endswith(NIFTI_SUFFIX):
                     fmt = "NIfTI"
@@ -89,10 +100,11 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra):
     case = _new_case(cid)
     if cid == "未分组":
         _issue(case, "unclassified", "无法从目录或文件名识别研究编号，请先确认归属。")
-    names, volumes, series = {}, {}, {}
+    names, volumes, series, variants = {}, {}, {}, {}
     for rel, fmt in sorted(entries):
         _, mod, is_mask, key = describe(rel, extra)
         names[rel] = (mod, key)
+        variants[rel] = series_variant(rel)
         if fmt == "DICOM":
             try:
                 uid, dmod = _dicom(member(root, rel))
@@ -108,6 +120,7 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra):
             continue
         if is_mask:
             row = _new_mask(rel)
+            row["modality"] = mod
             case["masks"].append(row)
         else:
             row = {"path": rel, "format": fmt, "modality": mod, "shape": [], "spacing": []}
@@ -118,6 +131,7 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra):
                 row.update(vol.metadata())
                 if is_mask:
                     row["labels"] = labels_of(pixels)
+                    row["nonzero"] = int(np.count_nonzero(pixels))
                     if not row["labels"]:
                         row["state"] = "empty"
                         _issue(case, "empty_mask", f"{rel}：标注无前景，请确认是否为预期阴性。")
@@ -139,7 +153,7 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra):
     for req in required:
         if not by_mod.get(req):
             _issue(case, "missing_modality", f"未检出 {req} 的 NIfTI 影像，请核实命名或补交。")
-    if by_mod.get("") and required:
+    if by_mod.get(""):
         _issue(case, "unknown_modality", f"另有 {len(by_mod[''])} 份影像模态未识别，请核实命名。")
     selected = defaultdict(set)
     linked = defaultdict(list)
@@ -148,7 +162,8 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra):
     for mask in case["masks"]:
         rel = mask["path"]
         mod, key = names[rel]
-        eligible = [im for im in images if not mod or not im["modality"] or im["modality"] == mod]
+        eligible = [im for im in images if variants[im["path"]] == variants[rel] and
+                    (not mod or not im["modality"] or im["modality"] == mod)]
         mask["eligible"] = [i["path"] for i in eligible if i["path"] in volumes]
         # A manual selection is authoritative only for the relation, never for QC.
         if rel in choices:
@@ -161,10 +176,10 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra):
         else:
             candidates = [im["path"] for im in eligible if key and names[im["path"]][1] == key]
             if not candidates and mod:
-                candidates = list(by_mod.get(mod, []))
+                candidates = [im["path"] for im in eligible if im["modality"] == mod]
             # A generic mask name has no evidence beyond a unique base in its group.
             if not candidates and not mod and (not key or key.casefold() == cid.casefold()):
-                candidates = [im["path"] for im in images]
+                candidates = [im["path"] for im in eligible]
             if cid == "未分组":
                 candidates = []
         if mod == mask_for or any(names[path][0] == mask_for for path in candidates):
@@ -189,7 +204,13 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra):
             check_grid(volumes[image], volumes[rel])
         except ValueError as exc:
             mask["state"] = "grid"
-            _issue(case, "grid_mismatch", f"{rel} 与 {image} 无法直接叠加。{exc}")
+            mask["gridReason"] = "shape" if volumes[image].shape != volumes[rel].shape else "coordinates"
+            offset = crop_offset(volumes[image], volumes[rel]) if mask["labels"] else None
+            if offset is not None:
+                mask["cropOffset"] = offset
+                _issue(case, "grid_mismatch", f"{rel} 尺寸不同，疑似裁剪。可按头文件坐标预览，需复核位置。")
+            else:
+                _issue(case, "grid_mismatch", f"{rel} 与 {image} 无法直接叠加。{exc}")
         else:
             if mask["state"] != "empty":
                 mask["state"] = "ok"
@@ -217,11 +238,22 @@ def scan(root: Path, required: list[str], mask_for: str, expected: list[str] | N
                                             for k, v in choices.items()):
         raise ValueError("人工对应项应为标注相对路径与影像相对路径的映射。")
     groups, counts, used = defaultdict(list), Counter(), set()
-    for rel, fmt in _paths(root, counts, manifest):
+    files = list(_paths(root, counts, manifest))
+    # Only infer a second numbering system if every volume in this directory
+    # carries the same long numeric prefix. Never combine separate directories.
+    evidence = defaultdict(list)
+    for rel, fmt in files:
+        if fmt == "NIfTI":
+            evidence[PurePosixPath(rel).parent.as_posix()].append(folder_series_identity(rel))
+    inferred = {parent: pairs[0][1] for parent, pairs in evidence.items()
+                if len(pairs) >= 2 and pairs[0] and len(set(pairs)) == 1}
+    frequencies = Counter(inferred.values())
+    for rel, fmt in files:
         # DICOM instance filenames commonly contain slice numbers, never use
         # those as case IDs. Series grouping uses the header within the folder.
         grouping_name = rel if fmt == "NIfTI" else PurePosixPath(rel).with_name("image.dcm").as_posix()
-        cid = describe(grouping_name, extra)[0]
+        parent = PurePosixPath(rel).parent.as_posix()
+        cid = parent if fmt == "NIfTI" and parent in inferred else describe(grouping_name, extra)[0]
         groups[cid].append((rel, fmt))
     ids = set(groups)
     if expected is not None:
@@ -230,17 +262,29 @@ def scan(root: Path, required: list[str], mask_for: str, expected: list[str] | N
             if not v or v.startswith(("/", "\\")) or ":" in v or ".." in v.split("/"):
                 raise ValueError("应收编号无效，请使用相对研究编号。")
             ids.add(v)
-    cases = []
-    for cid in sorted(ids, key=lambda c: (c.casefold(), c)):
-        if cid not in groups:
-            item = _new_case(cid, True)
-            _issue(item, "absent_case", "应收名单中有此编号，目录内未找到对应影像或标注。")
-        else:
-            item = _review(root, cid, groups[cid], required, mask_for, choices, used, extra)
-        cases.append(item)
+    cases = review_cases(root, ids, groups, required, mask_for, choices, used, extra,
+                         _review, _new_case, _issue)
+    for item in cases:
+        cid = item["id"]
+        if item["absent"] or cid == "未分组":
+            continue
+        group = PurePosixPath(cid).parent.name.upper()
+        if group in ("HGG", "LGG"):
+            item["folderGroup"] = group
+        if cid in inferred:
+            item["grouping"] = "folder"
+            if frequencies[inferred[cid]] > 1:
+                _issue(item, "duplicate_source_id", "文件编号还出现在其他目录中，已分开保留，请核实是否重复。")
     if choices.keys() - used:
         raise ValueError("人工对应的标注已不存在或未识别，请刷新清单。")
     notes = []
+    if inferred:
+        notes.append(f"{len(inferred)} 组按病例目录归档，目录编号与文件编号不同，尚未核实唯一患者数。")
+    repeated = sum(n > 1 for n in frequencies.values())
+    if repeated:
+        notes.append(f"有 {repeated} 个文件编号跨目录重复，涉及 {sum(n for n in frequencies.values() if n > 1)} 组，未合并。")
+    if counts["sidecars"]:
+        notes.append(f"已排除 {counts['sidecars']} 个 macOS 元数据文件。")
     if counts["blocked"]:
         notes.append(f"已跳过 {counts['blocked']} 个链接、重解析点或不可读取的目录项，清点可能不完整。")
     if counts["ignored"]:

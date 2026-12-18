@@ -91,6 +91,28 @@ def modality(text: str, extra=()) -> str:
     return next(iter(known)) if len(known) == 1 else ""
 
 
+def folder_series_identity(rel: str):
+    """Candidate study code directory plus a separate long numeric acquisition ID."""
+    p = PurePosixPath(rel.replace("\\", "/"))
+    folder = p.parent.name
+    if not re.match(r"^[A-Za-z]{1,5}[0-9]{2,5}(?![0-9])", folder) or folder.upper() in MODALITIES or TIMEPOINT.fullmatch(folder):
+        return None
+    number = re.match(r"^([0-9]{6,})[_-](?=[A-Za-z])", p.name)
+    if number and p.name.lower().endswith(NIFTI_SUFFIX):
+        return p.parent.as_posix(), number[1]
+    return None
+
+
+def series_variant(rel: str):
+    """Preserve unrecognised numbered versions, e.g. T2F1 versus T2F."""
+    stem = re.sub(r"\.nii(?:\.gz)?$", "", PurePosixPath(rel).name, flags=re.I)
+    for token in tokens(stem):
+        name = token.upper()
+        if name not in MODALITIES and any(name.startswith(m) and name[len(m):].isdigit() for m in MODALITIES):
+            return name
+    return ""
+
+
 def describe(rel: str, extra=()):
     """Keep site + case + visit separate. Never use a collection folder as a case."""
     parts = PurePosixPath(rel.replace("\\", "/")).parts
@@ -235,6 +257,35 @@ def _grid(vol):
         if not np.isfinite(delta).all() or delta.max() > GRID_TOLERANCE_MM:
             raise ValueError("文件内部 qform 与 sform 不一致。")
     return unit, scale, corners
+
+
+def crop_offset(image, mask):
+    """Return a conservative integer translation for a *review-only* crop.
+
+    Check both transforms independently, then all eight physical corners.
+    No clipping, rotation, resampling, or guessing unknown units.
+    """
+    if image.shape == mask.shape or any(a < b for a, b in zip(image.shape, mask.shape)):
+        return None
+    try:
+        unit, scale, _ = _grid(image)
+        other_unit, _, corners = _grid(mask)
+        if unit != other_unit or not np.allclose(image.spacing, mask.spacing, atol=1e-5, rtol=1e-5):
+            return None
+        transform = np.linalg.solve(image.affine, mask.affine)
+        if not np.isfinite(transform).all() or not np.allclose(transform[:3, :3], np.eye(3), atol=1e-5, rtol=1e-5):
+            return None
+        offset = np.rint(transform[:3, 3])
+        if np.any(offset < 0) or np.any(offset + mask.shape > image.shape):
+            return None
+        placement = np.eye(4)
+        placement[:3, 3] = offset
+        delta = np.linalg.norm(((image.affine @ placement - mask.affine) @ corners)[:3] * scale, axis=0)
+        if np.isfinite(delta).all() and delta.max() <= GRID_TOLERANCE_MM:
+            return [int(v) for v in offset]
+    except (ValueError, np.linalg.LinAlgError, FloatingPointError):
+        pass
+    return None
 
 
 def check_grid(image, mask):
