@@ -1,5 +1,5 @@
     const buckets={all:'全部',pass:'未见异常',miss:'有缺项',review:'待复核'}
-    Object.assign(title,{complete_modalities:'必需序列均有',mask_foreground:'Mask 有前景',usable_mask:'有可叠加标注',
+    Object.assign(title,{complete_modalities:'必需序列均有',mask_foreground:'Mask 有前景',usable_mask:'有可叠加标注',dicom_overlay:'DICOM 可叠加 Mask',
       duplicate_source_id:'编号重复',missing_observed:'缺常见序列',crop_candidate:'疑似裁剪',
       has_directory_label:'有目录标签',missing_directory_label:'缺目录标签'})
     function filterLabel(f){
@@ -94,18 +94,24 @@
     function CaseBrowser({data,chosen,pick,preview}){
       const r=data.cases[chosen]
       const [selected,setSeries]=state(null), [query,search]=state('')
-      const linked=r.masks.find(m=>m.state==='ok')?.image||r.masks.find(m=>m.image)?.image
+      const linked=defaultImage(r)
       const image=r.images.find(i=>selected?.id===r.id&&i.path===selected.path)
         ||r.images.find(i=>i.path===linked)||r.images.find(i=>i.format==='NIfTI')||r.images[0]
       const dicom=r.images.filter(isDicom)
       const dicomIndex=dicom.indexOf(image)
-      const bound=r.masks.filter(m=>m.image&&m.image===image?.path)
-      const nearby=r.masks.filter(m=>!m.image&&m.dicomFolderHint&&m.dicomFolderHint===image?.path)
-      const unbound=r.masks.filter(m=>!m.image&&!m.dicomFolderHint)
+      const bound=r.masks.filter(m=>image&&maskTarget(m)===image.path)
+      const nearby=r.masks.filter(m=>!maskTarget(m)&&m.dicomFolderHint&&m.dicomFolderHint===image?.path)
+      const unbound=r.masks.filter(m=>!maskTarget(m)&&!m.dicomFolderHint)
       const relevant=new Set([image?.path,...bound.map(m=>m.path)])
       const issues=r.issues.filter(i=>!i.file||relevant.has(i.file)||i.code==='zero_byte'||i.code==='invalid_dicom')
-      const selectedMask=selected?.id===r.id&&bound.find(m=>m.path===selected.mask)
-      if(selectedMask)bound.unshift(...bound.splice(bound.indexOf(selectedMask),1))
+      const selectedMask=(selected?.id===r.id&&bound.find(m=>m.path===selected.mask))||bound[0]
+      const maskPicker=image&&(!isDicom(image)||!!bound.length)&&<section className="box rd-masks"><h2>{image.modality||'当前序列'} Mask <small>{bound.length}</small></h2>
+        {!bound.length&&<p className="note">当前序列没有已配对的 Mask</p>}
+        {bound.map(m=><button key={m.path} title={m.path}
+          aria-pressed={m===selectedMask} onClick={()=>setSeries({id:r.id,path:image.path,mask:m.path})}>
+          <span>{short(m.path)}</span><small>{m.cropOffset?'疑似裁剪':maskStatus(m)}{m.labels?.length?' · 非零值 '+m.labels.slice(0,12).join('、')+(m.labels.length>12?' 等 '+m.labels.length+' 种':''):''}</small>
+        </button>)}
+      </section>
       const missing=data.config.required.filter(m=>!r.images.some(i=>i.format==='NIfTI'&&i.modality===m))
       const options=data.cases.map((item,i)=>({item,i})).filter(({item})=>item.id.toLowerCase().includes(query.trim().toLowerCase()))
       const first=Math.max(0,options.findIndex(o=>o.i===chosen)-100)
@@ -128,32 +134,29 @@
             <small>{short(s.path).replace(/\.nii(\.gz)?$/i,'')===s.modality?'NIfTI':short(s.path).replace(/\.nii(\.gz)?$/i,'')}</small>
             {r.masks.some(m=>m.image===s.path)&&<span>Mask</span>}
           </button>)}
-          {dicom.map((s,k)=><button key={s.path} className="rd-series" title={s.path} aria-pressed={s===image} onClick={()=>setSeries({id:r.id,path:s.path})}>
-            <strong>{dicomName(s,k)}</strong>
-            <small>DICOM · {s.fileCount} 个文件</small>
+          {dicom.map((s,k)=><button key={s.path} className="rd-series" title={[s.seriesDescription,s.path].filter(Boolean).join(' · ')} aria-pressed={s===image} onClick={()=>setSeries({id:r.id,path:s.path})}>
+            <strong>{s.modality||'DICOM'} · 第 {k+1} 套</strong>
+            {!!s.seriesDescription&&<span className="rd-series-description">{s.seriesDescription}</span>}
+            <small>{s.seriesNumber?'序列 '+s.seriesNumber:'DICOM'} · {s.fileCount} 个文件</small>
+            <small>{r.masks.some(m=>m.dicomImage===s.path)?'可叠加 Mask':s.previewable?'可预览':'仅序列头'}</small>
           </button>)}
           {!r.absent&&missing.map(m=><button disabled key={m}>{dicom.length?'NIfTI ':''}{m} 缺失</button>)}
           {!r.images.length&&<p className="note">{fileProblemText(r.fileProblems)?'无可读影像':'未收到影像'}</p>}
         </div>
         <div className="rd-readout" key={r.id+':'+(image?.path||'')}>
-          <Detail key={JSON.stringify([image?.path,selectedMask?.path])} seriesMode={true} labelLevel={data.config.layout?.labelLevel} r={{...r,issues,images:image?[image]:[],masks:bound}}
+          <Detail key={JSON.stringify([image?.path,selectedMask?.path])} seriesMode={true} labelLevel={data.config.layout?.labelLevel}
+            r={{...r,issues,images:image?[image]:[],masks:selectedMask?[selectedMask]:[]}} maskPicker={isDicom(image)&&maskPicker}
             token={data.token} manual={{}} labelFields={data.labelFields} total={data.cases.length} at={chosen} dicomIndex={dicomIndex}
             move={delta=>pick(chosen+delta)} focusTable={()=>pick(null)} call={preview}/>
-          {image&&!isDicom(image)&&<section className="box rd-masks"><h2>{image.modality||'当前序列'} Mask <small>{bound.length}</small></h2>
-            {!bound.length&&<p className="note">当前序列没有已配对的 Mask</p>}
-            {bound.map(m=><button key={m.path} title={m.path}
-              aria-pressed={m===bound[0]} onClick={()=>setSeries({id:r.id,path:m.image,mask:m.path})}>
-              <span>{short(m.path)}</span><small>{m.cropOffset?'疑似裁剪':caption[m.state]}{m.labels?.length?' · 非零值 '+m.labels.slice(0,12).join('、')+(m.labels.length>12?' 等 '+m.labels.length+' 种':''):''}</small>
-            </button>)}
-          </section>}
+          {!isDicom(image)&&maskPicker}
           {!!nearby.length&&<section className="box rd-unbound"><h2>本序列同目录的 Mask · {nearby.length} 份</h2>
-            <p className="note">只按目录归类，尚未验证空间对应关系。</p>
             {nearby.map(m=><div key={m.path}><b>{short(m.path)}</b>
+              <p>{m.dicomReason||'仅在相同目录下，未验证空间对应关系，不能叠加。'}</p>
               {m.labels?.length?' · 非零值 '+m.labels.slice(0,12).join('、'):''}
               {r.issues.filter(i=>i.file===m.path&&i.code!=='unmatched_mask').map((issue,i)=><p key={i}>{issue.message}</p>)}</div>)}
           </section>}
           {!!unbound.length&&<details className="box rd-unbound" open={isDicom(image)||!image}><summary>未关联到影像的 Mask · {unbound.length} 份待核</summary>
-            {unbound.map(m=><div key={m.path}><b>{short(m.path)}</b> · {caption[m.state]}
+            {unbound.map(m=><div key={m.path}><b>{short(m.path)}</b> · {m.dicomReason||maskStatus(m)}
               {m.labels?.length?' · 非零值 '+m.labels.slice(0,12).join('、'):''}
               {r.issues.filter(i=>i.file===m.path).map((issue,i)=><p key={i}>{issue.message}</p>)}</div>)}
           </details>}
@@ -179,7 +182,7 @@
       const shortcuts=[...(cfg.useDirectoryLabels?[]:Object.entries(t.folderCounts).map(([name,n])=>[name,name,n])),
         ...(cfg.useDirectoryLabels?[['missing_directory_label','缺目录标签',d.total-d.directoryCoverage]]:[]),
         ['zero_byte','零字节文件',t.zeroByteCases],['zero_only','仅零字节',t.zeroOnlyCases],['invalid_dicom','序列头异常',t.invalidDicomCases],['dicom_inventory','有 DICOM 序列',t.dicomCases],
-        ['volume_limit','超限未检查',t.overLimitCases],
+        ['dicom_overlay','DICOM 可叠加 Mask',t.dicomOverlayCases],['volume_limit','整卷未检查',t.overLimitCases],
         ['crop_candidate','疑似裁剪',t.cropGroups],
         ['missing_observed','缺常见序列',d.missingObserved],['duplicate_source_id','编号重复',t.duplicateGroups],
         ['invalid_image','影像异常',t.imageErrors],['grid_mismatch','网格不符',t.gridMismatch],['unmatched_mask','未配对',t.unmatchedMask]].filter(a=>a[2])
@@ -202,10 +205,11 @@
             {!!t.zeroOnlyCases&&<div>其中 {t.zeroOnlyCases} 组的影像和标注文件全是零字节，已保留目录分组供核对。</div>}
             {!!t.invalidDicom&&<div>{t.invalidDicom} 个非空 DICOM 文件读头失败，未计入序列。</div>}
           </div>}
-          {!!t.overLimitCases&&<div className="hint">超过单体积读取上限 · {t.overLimitImages} 份 NIfTI 影像和 {t.overLimitMasks} 份 Mask 未检查像素。文件是否完整需单独核实。</div>}
+          {!!t.overLimitCases&&<div className="hint">超过单体积读取上限 · {t.overLimitImages} 份 NIfTI 影像和 {t.overLimitMasks} 份 Mask 未做整卷检查。文件完整性和整卷标签统计待核实。</div>}
           {!!t.dicomSeries&&<div className="rd-fact"><b>DICOM</b><span>
             {dicom.map(([k,v])=>k+' '+v+' 套').join('　')} · {t.dicomCases} 组 · {t.dicomFiles} 个文件
-            <br/>仅核对序列头。像素预览和 Mask 配对仅支持 NIfTI。
+            <br/>{t.dicomPreviewableSeries||0} 套支持逐层预览 · {t.dicomOverlayMasks||0} 份 Mask 可叠加
+            <br/>清点时核对序列头和空间几何，预览时按需读取像素。
           </span></div>}
           {!!t.images&&<div className="rd-fact"><b>{t.dicomSeries||!modalities.length?'NIfTI':modalities.length+' 种序列'}</b><span>{modalities.map(([k,v])=>k+' '+v+' 组').join('　')||'无已识别的 NIfTI 序列'}</span></div>}
           {cfg.useDirectoryLabels?<div className="rd-labels">
@@ -214,10 +218,10 @@
               <button key={value} disabled={busy} aria-pressed={selected===value}
                 onClick={()=>updateChoice(selected===value?null:value,paired)}>{value} {count} 组</button>)}</div>
           </div>:!!t.inventoryGroups&&<div className="rd-fact"><b>目录分组</b><span>{Object.entries(t.folderCounts).map(([g,n])=>g+' '+n+' 组').join('　')}</span></div>}
-          {!onlyProblems&&<div className="rd-fact"><b>Mask</b><span>{t.maskCases} 组有标注{t.images?' · '+t.usableMaskCases+' 组可叠加':''} · {d.emptyMasks} 组空标注</span></div>}
-          {!!t.masks&&!!t.images&&<div className="rd-fact"><b>逐份检查</b><span>{t.usableMasks} 可叠加 · {t.shapeFailures} 尺寸不同 · {t.coordinateFailures} 空间校验失败 · {t.unmatchedFiles} 未配对</span></div>}
+          {!onlyProblems&&<div className="rd-fact"><b>Mask</b><span>{t.maskCases} 组有标注{t.images?' · '+t.usableMaskCases+' 组可叠加到 NIfTI':''} · {d.emptyMasks} 组空标注</span></div>}
+          {!!t.masks&&!!t.images&&<div className="rd-fact"><b>逐份检查</b><span>{t.usableMasks} 可叠加到 NIfTI · {t.shapeFailures} 尺寸不同 · {t.coordinateFailures} 空间校验失败 · {t.unmatchedFiles} 未配对</span></div>}
           {!!t.cropCandidates&&<div className="rd-fact"><b>疑似裁剪</b><span>尺寸不同的标注中有 {t.cropCandidates} 份可定位预览，仍需复核</span></div>}
-          {!!t.masks&&<div className="rd-fact"><b>Mask 值</b><span>{d.maskValues.length?d.maskValues.slice(0,12).join('、')+(d.maskValues.length>12?' 等 '+d.maskValues.length+' 种':'')+' · '+t.labelCases+' 组有前景':'未检出'}</span></div>}
+          {!!t.masks&&<div className="rd-fact"><b>Mask 值</b><span>{d.maskValues.length?d.maskValues.slice(0,12).join('、')+(d.maskValues.length>12?' 等 '+d.maskValues.length+' 种':'')+' · '+t.labelCases+' 组有前景':t.overLimitMasks?'超限部分未做整卷统计':'未检出'}</span></div>}
           <div className="rd-fact"><b>病例表</b><span>{cfg.manifest&&cfg.manifest+' · '}{labelFields.length?(d.labelCount?labelFields.map((f,j)=>f+' '+d.coverage[j]+'/'+d.labelCount).join('　')+' 已填':'未匹配到编号'):cfg.manifest?'未识别标签列，可指定列名':'未核对 · 可在对话中指定名单'}</span></div>
           <div className="rd-rules"><Icon n="list" size={14}/>{rules}{!!cfg.required.length&&' · '+d.completeModalities+' 组必需序列齐全'}</div>
         </section>
@@ -241,8 +245,9 @@
             const series=r.images.filter(isDicom)
             if(series.length)seq.push('DICOM '+series.length+' 套 '+[...new Set(series.map(img=>img.modality||'未知'))].join('、'))
             const errors=fileProblemText(r.fileProblems)
-            const mask=!r.masks.length?'无 Mask':r.masks.find(m=>m.state!=='ok')?
-              caption[r.masks.find(m=>m.state!=='ok').state]:'Mask 可叠加'
+            const overlays=r.masks.filter(m=>m.dicomImage).length
+            const mask=!r.masks.length?'无 Mask':overlays?overlays+' 份 Mask 可叠加到 DICOM':
+              r.masks.find(m=>m.state!=='ok')?maskStatus(r.masks.find(m=>m.state!=='ok')):'Mask 可叠加'
             const table=r.tableLabels? r.tableLabels.every(Boolean)?'病例标签已填':'缺 '+labelFields.filter((_,j)=>!r.tableLabels[j]).join('、'):labelFields.length?'未匹配到表行':''
             const good=Object.entries(r.sequences).filter(([,v])=>v.paired).map(([m])=>m)
             const line=[r.absent?'未收到文件':seq.join(' / ')||(errors?'无可读影像':'无影像'),errors,

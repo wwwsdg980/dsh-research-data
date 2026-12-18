@@ -19,13 +19,21 @@ window.__ModuleLoader__.load({
     }
     function Icon({n='stack',size=16}){return <svg aria-hidden="true" width={size} height={size} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={paths[n]}/></svg>}
     const caption={ok:'可叠加',empty:'空标注',invalid:'读取异常',grid:'网格不符',ambiguous:'多候选',unmatched:'未配对'}
-    const title={missing_modality:'缺模态',missing_mask:'缺标注',grid_mismatch:'网格不符',empty_mask:'空标注',ambiguous_mask:'配对待定',absent_case:'整例未收',unmatched_mask:'未配对',multiple_images:'多套影像',multiple_masks:'多份标注',extra_case:'名单之外',unknown_modality:'模态待定',dicom_inventory:'仅清点'}
+    const title={missing_modality:'缺模态',missing_mask:'缺标注',grid_mismatch:'网格不符',empty_mask:'空标注',ambiguous_mask:'配对待定',absent_case:'整例未收',unmatched_mask:'未配对',multiple_images:'多套影像',multiple_masks:'多份标注',extra_case:'名单之外',unknown_modality:'模态待定',dicom_inventory:'DICOM 清点'}
     Object.assign(title,{missing_label:'缺病例标签',has_label:'病例标签已填',has_mask:'有标注',no_mask:'无标注',invalid_mask:'标注异常',invalid_image:'影像异常',invalid_dicom:'序列头异常',zero_byte:'零字节文件',unclassified:'未分组'})
     const fmt = e=>e?.message||'操作失败，请重试。'
     const short = s=>s.split('/').pop()
     const isDicom = i=>i?.format==='DICOM'
-    Object.assign(title,{zero_only:'仅零字节',volume_limit:'超限未检查'})
-    caption.limit='超限未检查'
+    Object.assign(title,{zero_only:'仅零字节',volume_limit:'整卷未检查'})
+    caption.limit='超限未做整卷检查'
+    function maskStatus(m){
+      if(!m.dicomImage)return caption[m.state]||'待核对'
+      return 'DICOM 几何通过'+(m.state==='limit'||m.overLimit?' · 整卷未检查':m.state==='empty'?' · 空标注':'')
+    }
+    const maskTarget=m=>m?.image||m?.dicomImage
+    const defaultImage=r=>r.masks.find(m=>m.state==='ok'&&m.image)?.image||r.masks.find(m=>m.dicomImage)?.dicomImage||
+      r.masks.find(m=>m.image)?.image||r.images.find(i=>i.format==='NIfTI'&&!i.overLimit)?.path||
+      r.images.find(i=>i.previewable)?.path||r.images[0]?.path
     const zeroFiles = p=>(p?.emptyDicom||0)+(p?.emptyNifti||0)
     function fileProblemText(p){
       return [zeroFiles(p)&&'零字节 '+zeroFiles(p)+' 个',p?.invalidDicom&&'DICOM 头异常 '+p.invalidDicom+' 个'].filter(Boolean).join(' · ')
@@ -52,8 +60,8 @@ window.__ModuleLoader__.load({
       const lines=[['研究编号','清点结果','待办详情','应收模态','标注目标',dicom?'NIfTI 影像（相对路径）':'实收影像（相对路径）','标注 → 影像','标注检查','人工指定对应','批次提示','Mask 非零标签值',...(d.labelFields||[]).map(f=>f+' 填写情况')]]
       if(d.totals)lines[0].push(cfg.useDirectoryLabels?'病例标签（'+directoryTitle(cfg.layout?.labelLevel)+'）':'目录分组（未核实）','当前条件',...sequences.flatMap(m=>[m+' 影像数',m+' 标注数',m+' 唯一影像可读',m+' 标注非零体素数',m+' 配对候选']),'人工复核意见')
       for(const row of d.cases)lines.push([row.id,label(row),row.issues.map(x=>x.message).join(' | '),cfg.required.join('、'),cfg.maskFor,
-        row.images.filter(m=>!isDicom(m)).map(m=>m.path).join(' | '),row.masks.map(m=>m.path+' → '+(m.image||'未指定')).join(' | '),
-          row.masks.map(m=>m.cropOffset?'疑似裁剪，待核偏移 '+m.cropOffset.join(','):caption[m.state]).join(' | '),row.masks.filter(m=>choices[m.path]).map(m=>m.path+' → '+choices[m.path]).join(' | '),d.warnings.join(' | '),
+        row.images.filter(m=>!isDicom(m)).map(m=>m.path).join(' | '),row.masks.map(m=>m.path+' → '+(maskTarget(m)||'未指定')).join(' | '),
+          row.masks.map(m=>m.cropOffset?'疑似裁剪，待核偏移 '+m.cropOffset.join(','):maskStatus(m)).join(' | '),row.masks.filter(m=>choices[m.path]).map(m=>m.path+' → '+choices[m.path]).join(' | '),d.warnings.join(' | '),
         row.masks.map(m=>(m.labels||[]).join('、')||'—').join(' | '),...(d.labelFields||[]).map((_,j)=>!row.tableLabels?'不在名单':row.tableLabels[j]?'已填':'缺失')])
       if(d.totals)d.cases.forEach((row,i)=>lines[i+1].push(cfg.useDirectoryLabels?row.directoryLabel||'':row.folderGroup||'',d.filters.map(filterLabel).join(' + ')||'全部',...sequences.flatMap(m=>{
         const a=row.sequences[m]
@@ -118,7 +126,7 @@ window.__ModuleLoader__.load({
             :<p className="note">示例含 8 组模拟 MR 和 9 个应收编号。要检查自己的资料，请选数据工作区或先在 DSH 添加工作区。</p>}
           <label>必需的 NIfTI 序列</label>
           <div className="chips">{mods.map(m=><button key={m} aria-pressed={c.required.includes(m)} onClick={()=>change({required:c.required.includes(m)?c.required.filter(x=>x!==m):[...c.required,m],maskFor:m===c.maskFor?'':c.maskFor})}>{c.required.includes(m)&&<Icon n="check" size={13}/>}{m}</button>)}</div>
-          <div className="note">可多选，留空只盘点。DICOM 仅清点序列头，不计入这些要求。</div>
+          <div className="note">可多选，留空只盘点。必需序列按 NIfTI 核对，DICOM 单独统计。</div>
           <div className="cols"><div><label htmlFor="rd-mask">需要标注的序列</label><select id="rd-mask" value={c.maskFor} onChange={e=>change({maskFor:e.target.value})}>
             <option value="">不强制要求</option>{c.required.map(m=><option value={m} key={m}>{m} · Mask</option>)}</select></div>
             <div><label htmlFor="rd-name">应收名单文件名（可选）</label><input id="rd-name" value={c.manifest} onChange={e=>change({manifest:e.target.value})} placeholder="例如 expected.csv"/></div></div>
@@ -128,33 +136,109 @@ window.__ModuleLoader__.load({
         </section>
       </div>
     }
-    function Detail({r,token,call,manual,assign,busy,move,total,at,focusTable,labelFields=[],seriesMode=false,labelLevel,dicomIndex}) {
-      const images=r.images.filter(m=>m.format==='NIfTI')
-      const dicom=r.images.filter(isDicom)
-      const [mi,setMi]=state(0),m=r.masks[mi]
-      const [which,pick]=state(m?.image||images.find(i=>i.modality==='T2')?.path||images[0]?.path)
-      const [visible,show]=state(true)
-      const [frame,draw]=state(null),[ix,seek]=state(null),[err,fail]=state(''),[waiting,wait]=state(false)
-      const base=images.find(a=>a.path===which)
-        const [reviewCrop,locate]=state(false)
-        const canLocate=seriesMode&&m?.cropOffset&&m.image===which
-        const locating=!!canLocate&&reviewCrop
-        const mask=(m?.state==='ok'||locating)&&m.image===which?m.path:''
-      const key=which+'|'+mask
+    // Remount on series, mask or crop changes. Keep the requested slice
+    // separate from the last response so a late frame can never be mislabelled.
+    function SliceViewer({base,id,token,call,mask,locating,heading}){
+      const [visible,show]=state(true),[transparency,setTransparency]=state(34)
+      const [frame,draw]=state(null),[ix,seek]=state(null),[err,fail]=state(''),[attempt,retry]=state(0)
+      const viewer=ref(null)
+      const depth=frame?.depth||base.shape?.[2]||1
+      const sel=ix??frame?.index??Math.floor(depth/2)
+      const actual=frame?.index===sel?frame:null
+      const dicom=isDicom(base)
+      const canSeek=!!frame||!!(dicom&&err)
+      const canOverlay=!!mask&&!frame?.overlayIssue
       effect(()=>{
-        if(!base)return
-        if(base.overLimit){fail('超过单体积读取上限，未读取像素或验证配对。');return}
+        fail('')
+        if(actual)return
         let active=true
-        fail('');wait(true)
-          const timeout=setTimeout(()=>call('preview',{token,image:which,mask,index:ix,reviewCrop:locating})
-          .then(p=>{if(active)draw({...p,key})}).catch(e=>{if(active)fail(fmt(e))}).finally(()=>{if(active)wait(false)}),ix===null?0:85)
+        const timeout=setTimeout(async()=>{
+          try{
+            const next=await call('preview',{token,image:base.path,mask,index:ix,reviewCrop:locating})
+            if(active)draw(prev=>({...next,markedIndices:next.markedIndices??prev?.markedIndices}))
+          }catch(e){if(active)fail(fmt(e))}
+        },ix===null?0:60)
         return ()=>{active=false;clearTimeout(timeout)}
-      },[key,ix,token])
-      const actual=frame?.key===key?frame:null
-      const sel=ix??actual?.index??0
-      const eligible=images.filter(i=>m?.eligible?.includes(i.path))
+      },[ix,attempt])
+      effect(()=>{
+        const node=viewer.current
+        if(!node||depth<2||!canSeek)return
+        const unavailable=new Set(frame?.unavailableIndices)
+        // React's delegated wheel listener can be passive in the desktop host.
+        function scroll(e){
+          if(e.ctrlKey||e.metaKey||!e.deltaY||Math.abs(e.deltaX)>Math.abs(e.deltaY))return
+          e.preventDefault()
+          const step=Math.sign(e.deltaY)
+          seek(v=>{
+            let target=(v??frame?.index??Math.floor(depth/2))+step
+            while(unavailable.has(target))target+=step
+            return target<0||target>=depth?v:target
+          })
+        }
+        node.addEventListener('wheel',scroll,{passive:false})
+        return ()=>node.removeEventListener('wheel',scroll)
+      },[depth,frame?.index,canSeek])
+      const marks=mask?frame?.markedIndices:null
+      const previous=marks?.findLast(i=>i<sel),next=marks?.find(i=>i>sel)
+      const ratio=(base.shape[0]*base.spacing[0])/(base.shape[1]*base.spacing[1])
+      const foreground=actual?.foreground!==false
+      return <>
+        <div className="between subhead">{heading}
+          <button className="switch" disabled={!canOverlay} role="switch" aria-checked={canOverlay&&visible} onClick={()=>show(!visible)}><i/>标注叠加</button>
+        </div>
+        <div className={'viewer'+(dicom?' rd-dicom-view':'')} ref={viewer} title={depth>1?'滚动鼠标滚轮切换切片':''}>
+          {err?<div role="alert">{err} <button onClick={()=>retry(v=>v+1)}>重试</button></div>:actual?<><div key={actual.index} className="slice" style={{'--ratio':ratio}}>
+            <img alt={id+' 切片'} src={'data:image/png;base64,'+actual.png}/>
+            {actual.overlay&&visible&&mask&&foreground&&<img alt="标注叠加层" className="overlay" style={{opacity:(100-transparency)/100}} src={'data:image/png;base64,'+actual.overlay}/>}
+          </div>
+          <span className="v1">{base.modality||base.format} · Z {actual.index+1}</span>
+          {mask&&visible&&!actual.overlayIssue&&<span className="v2">{!foreground?'本层无标注':locating?'● 裁剪位置待核':'● Mask'}</span>}
+          </>:<span>{ix===null?'正在读取切片…':'正在读取第 '+(sel+1)+' 层…'}</span>}
+        </div>
+        {actual?.overlayIssue&&<div className="hint">{actual.overlayIssue}</div>}
+        {dicom&&base.previewIssue&&<div className="hint">{base.previewIssue}</div>}
+        {!!base.unavailableCount&&<div className="hint">{base.unavailableCount} 层像素不完整，滚轮跳过这些层，保留原层号。</div>}
+        <div className="row slider"><span>切片</span><input aria-label="切片" type="range" disabled={!canSeek||depth<2} min="1" max={depth} value={sel+1} onChange={e=>seek(+e.target.value-1)}/><span>{canSeek?(sel+1)+' / '+depth:'—'}</span></div>
+        {canOverlay&&visible&&<div className="row slider"><span>标注透明度</span><input aria-label="标注透明度" type="range" min="0" max="100" value={transparency} onChange={e=>setTransparency(+e.target.value)}/><span>{transparency}%</span></div>}
+        {!!marks?.length&&<div className="row rd-marks">
+          <button aria-label="上一标注层" disabled={previous==null} onClick={()=>seek(previous)}><Icon n="back" size={13}/>上一标注层</button>
+          <span>{marks.length} 层有标注</span>
+          <button aria-label="下一标注层" disabled={next==null} onClick={()=>seek(next)}>下一标注层<Icon n="next" size={13}/></button>
+        </div>}
+      </>
+    }
+    function Detail({r,token,call,manual,assign,busy,move,total,at,focusTable,labelFields=[],seriesMode=false,labelLevel,dicomIndex,maskPicker}) {
+      const dicom=r.images.filter(isDicom)
+      const [which,pick]=state(()=>defaultImage(r))
+      function maskIndex(path){
+        const matched=r.masks.findIndex(m=>maskTarget(m)===path)
+        if(matched!==-1)return matched
+        if(dicom.some(i=>i.path===path))return r.masks.findIndex(m=>m.dicomFolderHint===path)
+        return r.masks.findIndex(m=>!m.dicomImage&&!m.dicomFolderHint)
+      }
+      const [mi,setMi]=state(()=>maskIndex(which))
+      const base=r.images.find(a=>a.path===which),m=r.masks[mi]
+      const dcm=isDicom(base)
+      const [reviewCrop,locate]=state(false)
+      const canLocate=seriesMode&&m?.cropOffset&&m.image===which
+      const locating=!!canLocate&&reviewCrop
+      const mask=m&&(dcm?m.dicomImage===which:(m.state==='ok'||locating)&&m.image===which)?m.path:''
+      const eligible=r.images.filter(i=>!isDicom(i)&&m?.eligible?.includes(i.path))
       const canAssign=assign&&m&&['unmatched','ambiguous'].includes(m.state)&&eligible.length>0&&r.id!=='未分组'
       const [choice,choose]=state('')
+      function selectImage(path){
+        pick(path);setMi(maskIndex(path));locate(false);choose('')
+      }
+      function selectMask(index){
+        const target=r.masks[index]
+        setMi(index);pick(maskTarget(target)||target.dicomFolderHint||r.images.find(i=>!isDicom(i))?.path||which)
+        locate(false);choose('')
+      }
+      const heading=base&&(seriesMode?<strong className="rd-current" title={which}>{dcm?dicomName(base,dicomIndex):((base.modality||'未知')+' · '+short(which))}</strong>:
+        <select aria-label="预览影像" value={which} onChange={e=>selectImage(e.target.value)}>{r.images.map(a=><option key={a.path} value={a.path}>
+          {isDicom(a)?dicomName(a,dicom.indexOf(a)):short(a.path)+' · '+(a.modality||'未知')}</option>)}</select>)
+      const blocked=dcm?!base.previewable:base?.overLimit
+      const alerts=r.issues.length>0&&<div className={'alerts '+group(r)}>{r.issues.map((item,k)=><div key={k}>{item.message}</div>)}</div>
       return <section className="box inspector">
         <div className="between"><div className="row"><button className="mobile" onClick={focusTable}><Icon n="back"/>返回</button><h2 title={r.id}>{r.id}</h2><span className={'tag '+group(r)}>{label(r)}</span></div>
           <div className="row"><button aria-label="上一例" disabled={at<1} onClick={()=>move(-1)}><Icon n="back"/></button><button aria-label="下一例" disabled={at+1>=total} onClick={()=>move(1)}><Icon n="next"/></button></div></div>
@@ -162,46 +246,37 @@ window.__ModuleLoader__.load({
         {r.directoryLabel!==undefined?<div className="note">病例标签　<strong className="rd-class">{r.directoryLabel||'未识别'}</strong> · 来自{directoryTitle(labelLevel)}</div>:
           r.folderGroup&&<div className="note">目录分组　{r.folderGroup}</div>}
         {!!labelFields.length&&<div className="note">病例表　{r.tableLabels?labelFields.map((f,j)=>f+' '+(r.tableLabels[j]?'已填':'缺失')).join('　'):'编号不在名单中'}</div>}
-        {r.issues.length>0&&<div className={'alerts '+group(r)}>{r.issues.map((item,k)=><div key={k}>{item.message}</div>)}</div>}
-        {!seriesMode&&r.masks.length>1&&<select aria-label="选择标注" value={mi} onChange={e=>{setMi(+e.target.value);pick(r.masks[+e.target.value].image||images[0]?.path);seek(null);choose('')}}>{r.masks.map((a,i)=><option key={i} value={i}>{a.path}</option>)}</select>}
+        {!dcm&&alerts}
+        {!seriesMode&&!!r.masks.length&&(r.masks.length>1||mi<0)&&<select aria-label="选择标注" value={mi} onChange={e=>selectMask(+e.target.value)}>
+          {mi<0&&<option value="-1" disabled>当前序列无对应标注</option>}{r.masks.map((a,i)=><option key={i} value={i}>{a.path}</option>)}</select>}
+        {maskPicker}
         {canAssign&&<div className="assign"><label htmlFor="rd-choose">指定标注对应的影像</label>
-          <div className="row"><select id="rd-choose" value={choice} onChange={e=>{choose(e.target.value);if(e.target.value){pick(e.target.value);seek(null)}}}><option value="">请核对来源后选择</option>
+          <div className="row"><select id="rd-choose" value={choice} onChange={e=>{choose(e.target.value);if(e.target.value)pick(e.target.value)}}><option value="">请核对来源后选择</option>
           {eligible.map(i=><option key={i.path} value={i.path}>{i.path}</option>)}</select>
           <button disabled={!choice||busy} className="accent" onClick={()=>assign(m.path,choice)}>确认并复查</button></div></div>}
           {canLocate&&<div className="rd-crop">
             <strong>疑似裁剪 · 待人工复核</strong>
             <p>按文件头定位，体素偏移 ({m.cropOffset.join(', ')})。橙色仅示意标注位置，不会改写文件或计入已配对。</p>
-            <button aria-pressed={locating} onClick={()=>{seek(null);show(true);locate(!locating)}}>{locating?'关闭定位预览':'预览裁剪位置'}</button>
+            <button aria-pressed={locating} onClick={()=>locate(!locating)}>{locating?'关闭定位预览':'预览裁剪位置'}</button>
           </div>}
-          {base?<><div className="between subhead">
-          {seriesMode?<strong className="rd-current" title={which}>{base.modality||'未知'} · {short(which)}</strong>:<select aria-label="预览影像" value={which} onChange={e=>{pick(e.target.value);seek(null)}}>{images.map(a=><option key={a.path} value={a.path}>{short(a.path)} · {a.modality||'未知'}</option>)}</select>}
-          <button className="switch" disabled={!mask} role="switch" aria-checked={!!mask&&visible} onClick={()=>show(!visible)}><i/>标注叠加</button></div>
-          <div className="viewer">
-            {err?<div role="alert">{err}</div>:actual?<><div className="slice" style={{'--ratio':(base.shape[0]*base.spacing[0])/(base.shape[1]*base.spacing[1])}}>
-            <img alt={r.id+' 切片'} src={'data:image/png;base64,'+actual.png}/>
-            {actual.overlay&&visible&&<img alt="标注叠加层" className="overlay" src={'data:image/png;base64,'+actual.overlay}/>}</div>
-            <span className="v1">{base.modality||'NIfTI'} · Z {actual.index+1}</span>
-              <span className="v2">{mask&&visible?(locating?'● 裁剪位置待核':'● Mask'):''}</span></>:<span>正在读取切片…</span>}
-            {waiting&&actual&&<span className="v3">读取中</span>}
-          </div>
-          <div className="row slider"><span>切片</span><input aria-label="切片" type="range" disabled={!actual||!!err} min="1" max={actual?.depth??1} value={sel+1} onChange={e=>seek(+e.target.value-1)}/><span>{actual?(sel+1)+' / '+actual.depth:'—'}</span></div>
-          <div className="meta"><div>影像</div><b>{which}</b><div>体素矩阵</div><b>{base.shape.join(' × ')||'读取失败'}</b>
-            <div>间距</div><b>{base.spacing.length?base.spacing.map(n=>Number(n.toFixed(3))).join(' × ')+' '+(base.unit==='unknown'?'单位未注明':base.unit):'—'}</b>
-            <div>标注</div><b>{m?.path||(seriesMode?'当前序列无已配对标注':'未检测到')}</b>
-            {m&&<><div>对应关系</div><b>{m.image||'待确认'} {manual[m.path]?'（人工指定）':m.image?'（候选）':''}</b>
-              <div>标注检查</div><b>{caption[m.state]}{m.labels?.length?' · 标签 '+m.labels.slice(0,8).join('、'):''}{m.nonzero!=null?' · '+m.nonzero+' 个非零体素':''}</b></>}
+        {base?<>{blocked?<>{heading}<div className="hint">{dcm?base.previewIssue||'当前 DICOM 序列仅支持查看序列头。':'超过单体积读取上限，未做整卷检查。'}</div></>:
+          <SliceViewer key={JSON.stringify([token,which,mask,locating])} base={base} id={r.id} token={token} call={call} mask={mask} locating={locating} heading={heading}/>}
+          <div className={'meta'+(dcm?' rd-dicom':'')}>
+            {dcm?<><div>DICOM</div><b>{dicomName(base,dicomIndex??dicom.indexOf(base))}</b>
+              <div>序列描述</div><b>{base.seriesDescription||'未提供'}</b>
+              <div>文件数</div><b>{base.fileCount} 个读头成功</b>
+              <div>代表文件</div><b>{which}</b></>:<><div>影像</div><b>{which}</b></>}
+            {!!base.shape?.length&&<><div>体素矩阵</div><b>{base.shape.join(' × ')}</b></>}
+            {!!base.spacing?.length&&<><div>间距</div><b>{base.spacing.map(n=>Number(n.toFixed(3))).join(' × ')} {dcm?'mm':base.unit==='unknown'?'单位未注明':base.unit}</b></>}
+            <div>标注</div><b>{m?.path||(seriesMode?'当前序列无已配对标注':'未检测到对应标注')}</b>
+            {m&&<>{!dcm&&<><div>对应关系</div><b>{m.image||'待确认'} {manual[m.path]?'（人工指定）':m.image?'（候选）':''}</b></>}
+              <div>标注检查</div><b>{dcm&&!mask?m.dicomReason||'仅在相同目录下，未验证空间对应关系':maskStatus(m)}{m.labels?.length?' · 标签 '+m.labels.slice(0,8).join('、'):''}{m.nonzero!=null?' · '+m.nonzero+' 个非零体素':''}</b></>}
           </div>
           {m&&manual[m.path]&&<button className="undo" onClick={()=>assign(m.path,'')} disabled={busy}>撤销人工指定</button>}
-          <p className="note">按文件原始体素轴预览。可叠加只表示网格相容，仍需核对部位、时间点和标注含义。</p>
-        </>:!dicom.length&&<p className="empty">{r.absent?'名单内尚未收到对应资料':fileProblemText(r.fileProblems)?'无可读影像 · '+fileProblemText(r.fileProblems):'此组没有可预览的 NIfTI 影像'}</p>}
-        {dicom.map((i,k)=><div key={i.path} className="meta rd-dicom">
-          <div>DICOM</div><b>{dicomName(i,dicomIndex??k)}</b>
-          <div>序列描述</div><b>{i.seriesDescription||'未提供'}</b>
-          <div>文件数</div><b>{i.fileCount} 个读头成功</b>
-          <div>代表文件</div><b>{i.path}</b>
-        </div>)}
-        {!!dicom.length&&<p className="note">DICOM 仅核对序列头，未读取像素或核验 Mask 配对。序列描述仅在本机显示，不随 CSV 导出。</p>}
-        {!base&&r.masks.map(m=><p key={m.path} className="note">{m.path} · {caption[m.state]}</p>)}
+          {dcm?<><p className="note">序列描述仅在本机显示，不随 CSV 导出。{!blocked&&'按需读取单层像素。可叠加仅表示几何匹配，仍需确认部位、时间点和标注含义。'}</p>{alerts}</>:
+            <p className="note">按文件原始体素轴预览。可叠加只表示网格相容，仍需核对部位、时间点和标注含义。</p>}
+        </>:<p className="empty">{r.absent?'名单内尚未收到对应资料':fileProblemText(r.fileProblems)?'无可读影像 · '+fileProblemText(r.fileProblems):'此组没有可预览的影像'}</p>}
+        {!base&&r.masks.map(m=><p key={m.path} className="note">{m.path} · {maskStatus(m)}</p>)}
         </div>
       </section>
     }
@@ -278,7 +353,7 @@ window.__ModuleLoader__.load({
                     const imgs=r.images.filter(i=>i.format==='NIfTI'&&i.modality===m)
                     return <td key={m} title={imgs.map(i=>i.path).join(' , ')||'未检出'}>{!imgs.length?<span className="dash">—</span>:imgs.some(i=>!i.shape.length)?<span className="multi"><Icon n="warn"/></span>:imgs.length>1?<span className="multi">{imgs.length} 套</span>:<Icon n="check"/>}</td>
                   }):<td>{r.images.length}</td>}
-                  <td>{!r.masks.length?<span className="dash">—</span>:r.masks.some(m=>m.state!=='ok')?<span className="multi"><Icon n="warn"/></span>:<Icon n="check"/>}</td>
+                  <td>{!r.masks.length?<span className="dash">—</span>:r.masks.some(m=>m.state!=='ok'&&m.state!=='dicom')?<span className="multi"><Icon n="warn"/></span>:<Icon n="check"/>}</td>
                   <td><span className={'tag '+group(r)}>{label(r)}</span></td><td><Icon n="next" size={13}/></td>
                 </tr>)}</tbody></table>
                 {!rows.length&&<p className="empty">没有符合条件的记录</p>}

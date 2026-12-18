@@ -36,6 +36,75 @@ test('safeRoot resolves only real directories inside the workspace', async () =>
   await assert.rejects(safeRoot(path.parse(project).root))
 })
 
+test('both preview APIs authorize DICOM only from the scan and ignore client-supplied digests',async t=>{
+  const root=await realpath(demo), sessionId='synthetic', layout={caseLevel:1,labelLevel:0}
+  const image='caseA/series/001.dcm', mask='caseA/roi.nii.gz', other='caseA/other.dcm'
+  const stackKey='a'.repeat(64),dicomKey='b'.repeat(64),forged='e'.repeat(64)
+  const series=(path,key=stackKey,previewable=true)=>({path,format:'DICOM',fileCount:4,
+    modality:'MR',previewable,stackKey:key,seriesDescription:'private',seriesNumber:12345})
+  const cases=[
+    {id:'caseA',images:[series(image),series(other,'d'.repeat(64)),
+      series('off.dcm',stackKey,false),series('missing.dcm',''),series('upper.dcm','B'.repeat(64)),
+      series('short.dcm','c'.repeat(63)),series('array.dcm',[stackKey]),
+      {format:'NIfTI',path:'caseA/T2.nii',modality:'T2',shape:[2,2,2],stackKey}],
+      masks:[
+        {path:mask,state:'limit',dicomImage:image,dicomKey},
+        {path:'hint.nii',dicomFolderHint:image,dicomKey},
+        {path:'bad.nii',dicomImage:image,dicomKey:dicomKey+'0'},
+        {path:'no-key.nii',dicomImage:image},
+        {path:'legacy.nii',image,state:'ok'},
+        {path:'caseA/T2_mask.nii',image:'caseA/T2.nii',state:'ok'}
+      ],issues:[{code:'dicom_inventory'}]},
+    {id:'caseB',images:[series('caseB/001.dcm')],masks:[{path:'caseB/roi.nii',dicomImage:image,dicomKey}],
+      issues:[{code:'dicom_inventory'}]}
+  ]
+  const previews=[]
+  const service=createService({}, {close(){},async run(req){
+    if (req.op==='scan') return {cases,fileCount:40,labelFields:[],warnings:[]}
+    previews.push(req)
+    return {index:req.index}
+  }})
+  t.after(()=>service.close())
+  const summary=await service.catalog.scan({sessionId,root},{layout})
+  assert.doesNotMatch(JSON.stringify(summary),/private|caseA|12345|\.dcm|stackKey|dicomKey|[ab]{64}/)
+  const report=await service.call('sessionReport',{sessionId})
+  assert.deepEqual([report.totals.dicomPreviewableSeries,report.totals.dicomOverlayMasks],[3,1])
+  const withOverlay=await service.call('sessionFilter',{sessionId,revision:report.revision,status:'dicom_overlay'})
+  assert.deepEqual([withOverlay.shown,withOverlay.dicomOverlayCases,withOverlay.dicomOverlayMasks],[1,1,1])
+  service.catalog.filter({sessionId,filter:{status:'all'}})
+  const legacy=await service.call('scan',{source:'demo'})
+  for (const [method,data] of [['sessionPreview',report],['preview',legacy]]) {
+    assert.doesNotMatch(JSON.stringify(data),/stackKey|dicomKey|[ab]{64}/)
+    assert.equal(data.cases[0].masks[0].dicomImage,image)
+    assert.equal(data.cases[0].masks[1].dicomFolderHint,image)
+    assert.equal(data.cases[0].masks[2].dicomImage,undefined)
+    // Mutating the UI result cannot promote the directory hint into a grant.
+    Object.assign(data.cases[0].masks[1],{dicomImage:image,dicomKey:forged})
+    const request={sessionId,token:data.token,image,mask,index:2,root:'fake',stackKey:forged,
+      dicomKey:forged,reviewOffset:[9,9,9],layout:{caseLevel:8}}
+    const show=overrides=>service.call(method,{...request,...overrides})
+    const base={op:'preview',root,index:2,...(method==='sessionPreview'?{layout}:{})}
+    await show()
+    assert.deepEqual(previews.at(-1),{...base,image,mask,stackKey,dicomKey})
+    await show({mask:'',index:null})
+    assert.deepEqual(previews.at(-1),{...base,image,mask:'',index:null,stackKey,dicomKey:''})
+    await show({image:'caseA/T2.nii',mask:'caseA/T2_mask.nii'})
+    assert.deepEqual(previews.at(-1),{...base,image:'caseA/T2.nii',mask:'caseA/T2_mask.nii'})
+    const before=previews.length
+    for (const bad of [
+      {token:method==='preview'?report.token:legacy.token},{image:other},{image:'../outside.dcm'},
+      {image:'caseA/series/002.dcm',mask:''},{image:'caseB/001.dcm'},{reviewCrop:true},
+      {mask:'hint.nii'},{mask:'bad.nii'},{mask:'no-key.nii'},{mask:'caseB/roi.nii'},
+      {mask:'legacy.nii'},{mask:'caseA/T2_mask.nii'},{image:'caseA/T2.nii'},{mask:null},
+      ...['off.dcm','missing.dcm','upper.dcm','short.dcm','array.dcm'].map(image=>({image,mask:''}))
+    ]) await assert.rejects(show(bad),/清单/)
+    await assert.rejects(show({index:100000}),/切片/)
+    assert.equal(previews.length,before)
+  }
+  service.catalog.filter({sessionId,filter:{query:'caseB'}})
+  await assert.rejects(service.call('sessionPreview',{sessionId,token:report.token,image,mask}),/清单/)
+})
+
 test('host service with the synthetic collection and a real Python worker', async t => {
   const workspace = {id: request.source, title: '研究工作区', path: project}
   const registry = {

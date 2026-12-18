@@ -16,6 +16,63 @@ const covered = (c,required) => required.length>0 && !c.absent && !has(c,'unclas
   required.every(m=>c.images.some(i=>i.format==='NIfTI' && i.modality===m))
 const check = (ok, message) => { if (!ok) throw new Error(message) }
 
+const digest = value => typeof value==='string' && /^[a-f0-9]{64}$/.test(value)
+
+// Snapshot authorization from the worker, not from a later UI request. Keep
+// the digests off the wire, including in legacy scan responses.
+export function preparePreviews(scan) {
+  const previews=new Map()
+  const cases=scan.cases.map(c=>{
+    const local=new Map()
+    const images=c.images.map(({stackKey,...image})=>{
+      if (image.format==='DICOM') {
+        image.previewable=image.previewable===true && digest(stackKey)
+        if (!image.previewable) return image
+      } else if (image.format!=='NIfTI') return image
+      local.set(image.path,{id:c.id,stackKey:image.format==='DICOM'?stackKey:'',masks:new Map()})
+      return image
+    })
+    const masks=c.masks.map(({dicomKey,...mask})=>{
+      const nifti=local.get(mask.image)
+      if (nifti && !nifti.stackKey) {
+        if (mask.state==='ok') nifti.masks.set(mask.path,{})
+        if (mask.state==='grid' && Array.isArray(mask.cropOffset))
+          nifti.masks.set(mask.path,{reviewOffset:[...mask.cropOffset]})
+      }
+      // A folder hint alone never authorizes an overlay. A valid DICOM
+      // pairing is independent of the mask's NIfTI status (including limit).
+      const dicom=local.get(mask.dicomImage)
+      if (dicom?.stackKey && digest(dicomKey)) dicom.masks.set(mask.path,{dicomKey})
+      else delete mask.dicomImage
+      return mask
+    })
+    for (const [image,grant] of local) previews.set(image,grant)
+    return {...c,images,masks}
+  })
+  return {data:{...scan,cases},previews}
+}
+
+export function previewRequest(batch,{image,mask='',index=null,reviewCrop=false}) {
+  const grant=batch?.previews.get(image)
+  const denied='影像或配对不在当前清单，请重新选择。'
+  check(grant && typeof image==='string' && image && typeof mask==='string' &&
+    (!batch.rows || batch.rows.some(c=>c.id===grant.id)),denied)
+  const pair=mask ? grant.masks.get(mask) : undefined
+  check((!mask || pair) && typeof reviewCrop==='boolean',denied)
+  check(index===null || (Number.isSafeInteger(index)&&index>=0&&index<100000),'切片位置无效。')
+  const request={op:'preview',root:batch.root,image,mask,index}
+  if (batch.config?.layout) request.layout=batch.config.layout
+  if (grant.stackKey) {
+    check(!reviewCrop,denied)
+    return {...request,stackKey:grant.stackKey,dicomKey:pair?.dicomKey||''}
+  }
+  if (reviewCrop) {
+    check(batch.rows && pair?.reviewOffset,denied)
+    request.reviewOffset=pair.reviewOffset
+  } else check(!pair?.reviewOffset,denied)
+  return request
+}
+
 const inventoryCase = c => !c.absent && !has(c,'unclassified') &&
   (c.images.some(i=>i.format==='NIfTI') || c.masks.length>0)
 
@@ -87,6 +144,7 @@ function matches(c, {status:group, issue, modality, query, folderGroup, paired, 
   if (issue === 'missing_observed') return inventoryCase(c) && !covered(c,observed)
   if (issue === 'mask_foreground') return c.masks.some(m=>m.labels?.length)
   if (issue === 'usable_mask') return c.masks.some(m=>m.state==='ok')
+  if (issue === 'dicom_overlay') return c.masks.some(m=>m.dicomImage)
   if (issue === 'crop_candidate') return c.masks.some(m=>m.cropOffset)
   return !issue || has(c, issue)
 }
@@ -99,6 +157,7 @@ function fileCount(value=0) {
 function count(cases) {
   const r = {pass:0, miss:0, review:0, images:0, masks:0, maskCases:0, usableMaskCases:0,
     dicomSeries:0, dicomFiles:0, dicomCases:0, dicomModalities:{},
+    dicomPreviewableSeries:0, dicomOverlayMasks:0, dicomOverlayCases:0,
     emptyDicom:0, emptyNifti:0, zeroByteCases:0, zeroOnlyCases:0, invalidDicom:0, invalidDicomCases:0,
     overLimitMasks:0, overLimitImages:0, overLimitCases:0,
     labelCases:0, tableLabels:0, unclassified:0, modalityCounts:{}, folderCounts:{}, sequenceByFolder:{},
@@ -116,11 +175,15 @@ function count(cases) {
       if (image.format!=='DICOM') continue
       dicom=true
       r.dicomSeries++
+      if (image.previewable) r.dicomPreviewableSeries++
       r.dicomFiles+=fileCount(image.fileCount)
       const m=image.modality
       if (dicomModalities.includes(m)) r.dicomModalities[m]=(r.dicomModalities[m]||0)+1
     }
     if (dicom) r.dicomCases++
+    const overlays=c.masks.filter(m=>m.dicomImage).length
+    if(overlays) r.dicomOverlayCases++
+    r.dicomOverlayMasks+=overlays
     if (onlyZero(c)) r.zeroOnlyCases++
     if (has(c,'volume_limit')) r.overLimitCases++
     r.overLimitImages+=c.images.filter(i=>i.overLimit).length
@@ -230,7 +293,7 @@ export function createCatalog(engine, safeRoot, demo) {
     try {
       signal?.throwIfAborted()
       check(await safeRoot(root) === root, '目录已改变，请重新选择。')
-      const data = await engine.run({op:'scan',root,required,maskFor,manifest,labelColumn,discover:!manifest,...execution},signal,
+      const scanResult = await engine.run({op:'scan',root,required,maskFor,manifest,labelColumn,discover:!manifest,...execution},signal,
         ({done,total})=>{
           if(Number.isSafeInteger(done)&&Number.isSafeInteger(total)&&total>0&&done>=0&&done<=total)
             busy.get(sessionId).progress={done,total}
@@ -238,6 +301,7 @@ export function createCatalog(engine, safeRoot, demo) {
       const layout=execution?.layout
       const isDemo = root === await safeRoot(demo)
       signal?.throwIfAborted()
+      const {data,previews}=preparePreviews(scanResult)
       const config = {source:isDemo?'demo':'local', title:isDemo?'内置合成示例':path.basename(root), required, maskFor, manifest:data.manifestName||manifest, labelColumn}
       for (const c of data.cases) c.sequences=sequenceChecks(c)
       if(layout)config.layout=layout
@@ -249,7 +313,7 @@ export function createCatalog(engine, safeRoot, demo) {
       const totals = count(data.cases), inventory = data.cases.filter(inventoryCase)
       const coverage = count(inventory).modalityCounts
       const observed = inventory.length<5 ? [] : Object.keys(coverage).filter(m=>coverage[m]>=inventory.length*.8).sort()
-      const b = {root, config, data, byCase, directories, rows:data.cases, filters:[], revision:randomUUID(), token:randomUUID(), totals, observed,
+      const b = {root, config, data, previews, byCase, directories, rows:data.cases, filters:[], revision:randomUUID(), token:randomUUID(), totals, observed,
         missingObserved:observed.length ? inventory.filter(c=>!covered(c,observed)).length : 0}
       commit(sessionId,b)
       return summarize(b)
@@ -332,22 +396,17 @@ export function createCatalog(engine, safeRoot, demo) {
       if (p.paired) return filter({sessionId,filter:{paired:p.paired},signal})
       if (['HGG','LGG'].includes(p.status)) return filter({sessionId,filter:{folderGroup:p.status},signal})
       if (['missing_observed','duplicate_source_id','grid_mismatch','crop_candidate','usable_mask','invalid_image',
-        'unmatched_mask','missing_directory_label','zero_byte','zero_only','volume_limit','invalid_dicom','dicom_inventory'].includes(p.status))
+        'unmatched_mask','missing_directory_label','zero_byte','zero_only','volume_limit','invalid_dicom','dicom_inventory','dicom_overlay'].includes(p.status))
         return filter({sessionId,filter:{issue:p.status},signal})
       check(['pass','miss','review','all'].includes(p.status),'清单已更新，请重试。')
       return filter({sessionId,filter:{status:p.status},signal})
     }
     if (method==='sessionPreview') {
-      const {token,image,mask='',index=null}=p
-      const c = b.rows.find(c=>c.images.some(i=>i.format==='NIfTI' && i.path===image))
-      const paired = c?.masks.find(m=>m.path===mask && m.image===image)
-      const reviewOffset = p.reviewCrop===true && paired?.state==='grid' ? paired.cropOffset : undefined
-      check(b.token===token && c && (p.reviewCrop===true ? !!reviewOffset : !mask || paired?.state==='ok'),
-        '影像不在当前清单，请重新选择。')
-      check(index===null || (Number.isSafeInteger(index)&&index>=0&&index<100000),'切片位置无效。')
+      check(b.token===p.token,'影像不在当前清单，请重新选择。')
+      const request=previewRequest(b,p)
       check(await safeRoot(b.root)===b.root,'目录已改变，请重新检查。')
-      return engine.run({op:'preview',root:b.root,image,mask,index,reviewOffset,
-        ...(b.config.layout?{layout:b.config.layout}:{})},signal)
+      check(batches.get(sessionId)===b && !busy.has(sessionId) && !draftFor(sessionId),'清单已更新，请重试。')
+      return engine.run(request,signal)
     }
     throw new Error('请求不受支持。')
   }

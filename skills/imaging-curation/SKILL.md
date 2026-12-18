@@ -23,6 +23,7 @@ description: 在 DSH 中理解科研影像目录和命名，按病例、分类�
 - 病例号为文件名首词时使用 `caseLevel=-1`。已有标准布局需要保留引擎的自动分组时使用 0。
 - DICOM 目录末层 UID 是序列编号样式。对 CASE/UID 布局用 caseLevel=1、labelLevel=0、sequenceLevel=0，继续调用整理工具。工具会按 DICOM 头的序列标识清点，同层 NIfTI 标注另计。即使有零字节文件也要完成其余数据的盘点。
 - DICOM 文件数、序列套数、模态种类、涉及病例组数分别说明。用 dicomModalities 报告 CT、MR 等模态，不能把序列数当作模态数。原始序列描述只在右栏可见。不能根据目录名或序列号猜测增强期相、像素完整性或空间配对。报告零字节文件数和涉及的组数，不能把零字节标注当成无前景。
+- 询问 DICOM 阅片时，区分支持逐层预览的套数 dicomPreviewableSeries、与 DICOM 几何一致的标注份数 dicomOverlayMasks 和涉及的病例组数 dicomOverlayCases。按「能叠加 Mask 的 DICOM 病例」筛选时用 issue=dicom_overlay。右栏选病例和序列，在图上滚轮翻片，点击标注切换。文件头核对通过不能证明像素完整或解剖对齐。
 - 仅解释结构时可以停在探查。需要整理时，以本地执行返回的计数为准，模板中的出现次数不能替代真实病例数。
 
 ## 复核和继续对话

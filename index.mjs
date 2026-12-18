@@ -6,7 +6,7 @@ import {homedir} from 'node:os'
 import path from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {createInterface} from 'node:readline'
-import {createCatalog} from './catalog.mjs'
+import {createCatalog,preparePreviews,previewRequest} from './catalog.mjs'
 import {registerTools,toolInject} from './host-tools.mjs'
 import {registerCommands} from './commands.mjs'
 import {registerImagingSkill} from './imaging-skill.mjs'
@@ -108,8 +108,8 @@ export async function safeRoot(root,sub=''){
   return target
 }
 
-export function createService(ctx){
-  const engine=worker(), picked=new Map(), scans=new Map()
+export function createService(ctx,engine=worker()){
+  const picked=new Map(), scans=new Map()
   const catalog=createCatalog(engine,safeRoot,DEMO)
   const reg=()=>ctx.get('workspaceRegistry')
   const picker=()=>ctx.get('directoryPicker')?.capability()
@@ -141,23 +141,16 @@ export function createService(ctx){
       check(choices&&typeof choices==='object'&&!Array.isArray(choices)&&Object.entries(choices).every(([k,v])=>
           typeof v==='string' && [k,v].every(a=>a.length<1024&&!/[:\0]/.test(a)&&!path.isAbsolute(a)&&!a.split(/[\\/]/).includes('..'))),'配对选择无效。')
       const root=await rootFor(source,sub)
-      const data=await engine.run({op:'scan',root,required,maskFor,manifest,choices},signal)
-      const pairs=new Map()
-      for(const c of data.cases) for(const img of c.images) {
-        if(img.format==='NIfTI') pairs.set(img.path,c.masks.filter(m=>m.state==='ok' && m.image===img.path).map(m=>m.path))
-      }
-      const token=remember(scans,{root,source,sub,pairs})
+      const {data,previews}=preparePreviews(await engine.run({op:'scan',root,required,maskFor,manifest,choices},signal))
+      const token=remember(scans,{root,source,sub,previews})
       return {...data,token}
     }
     if(method==='preview'){
-      const {token,image,mask='',index=null}=p
-      const batch=scans.get(token)
-      check(batch && batch.pairs.has(image) && (!mask||batch.pairs.get(image).includes(mask)),
-        '影像不在本次清单中，请重新扫描。')
-      check(index===null||(Number.isSafeInteger(index)&&index>=0&&index<100000),'切片位置无效。')
+      const batch=scans.get(p.token)
+      const request=previewRequest(batch,p)
       const root=await rootFor(batch.source,batch.sub)
-      check(root===batch.root,'目录已改变，请重新扫描。')
-      return engine.run({op:'preview',root,image,mask,index},signal)
+      check(root===batch.root && scans.get(p.token)===batch,'目录已改变，请重新扫描。')
+      return engine.run(request,signal)
     }
     throw new Error('请求不受支持。')
   }

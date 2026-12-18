@@ -14,6 +14,8 @@ from ra_core import (check_grid, check_root, crop_offset, describe, folder_serie
                      labels_of, load_volume, member, series_variant)
 from layout import Layout, series_case
 from ra_core import series_scope
+from dicom_stack import ViewError, recover_stack, read_slice
+from dicom_overlay import overlay as dicom_overlay
 
 
 def _png(array):
@@ -30,10 +32,35 @@ def _signature(path):
         raise ValueError("文件已变化，请重新扫描。") from None
 
 
+def _dicom_preview(root, image, mask, index, stack_key, dicom_key):
+    stack = recover_stack(root, image, stack_key)
+    depth = stack.shape[2]
+    if index is not None and (type(index) is not int or not 0 <= index < depth):
+        raise ValueError("切片序号超出范围。")
+    layer, marks, issue = None, [], ""
+    if mask:
+        try:
+            index, layer, marks, issue = dicom_overlay(root, stack, image, mask, dicom_key, index)
+        except ViewError:
+            raise
+        except Exception:
+            issue = "标注像素不完整或含无效标签，仅显示原图。"
+    if index is None:
+        index = min((i for i, (_, plane) in enumerate(stack.frames) if not plane.truncated),
+                    key=lambda i: abs(i - depth // 2))
+    return {"png": _png(read_slice(root, stack, index)), "index": index, "depth": depth,
+            "foreground": layer is not None, "overlay": _png(layer) if layer is not None else "",
+            "markedIndices": marks, "overlayIssue": issue, "unavailableIndices": stack.unavailable}
+
+
 def preview(root: Path, image: str, mask: str = "", index: int | None = None, review_offset=None,
-            layout=None):
+            layout=None, stack_key="", dicom_key=""):
     """Index is the zero-based native third voxel axis, not anatomical orientation."""
     root = check_root(root)
+    if stack_key:
+        if review_offset is not None:
+            raise ValueError("DICOM 预览不允许手动偏移。")
+        return _dicom_preview(root, image, mask, index, stack_key, dicom_key)
     base = member(root, image)
     rules = Layout(layout) if layout is not None else None
     (case, mod, is_mask, _), image_id = rules.describe(image) if rules else (describe(image), '')

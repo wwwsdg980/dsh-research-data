@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import re
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path, PurePosixPath
@@ -20,6 +19,8 @@ import numpy as np
 from ra_core import (NIFTI_SUFFIX, VolumeLimitError, check_grid, check_root, crop_offset, describe, ensure_unlinked,
                      folder_series_identity, labels_of, load_volume, member, series_variant, series_scope)
 from review_pool import review_cases
+from dicom_stack import ViewError, header as _dicom, make_stack
+from dicom_overlay import bind_mask
 from layout import Layout, series_case
 
 
@@ -97,23 +98,6 @@ def probe_layout(root):
             'blocked': counts['blocked'], 'layoutHash': fingerprint}
 
 
-def _dicom(path: Path):
-    """Only series fields. Free-text series descriptions stay in the local viewer."""
-    import pydicom
-    ds = pydicom.dcmread(path, stop_before_pixels=True,
-                         specific_tags=["Modality", "SeriesInstanceUID", "SeriesNumber", "SeriesDescription"])
-    uid = str(ds.get("SeriesInstanceUID", "") or "")
-    mod = str(ds.get("Modality", "")).upper()
-    if not uid or not pydicom.uid.UID(uid).is_valid:
-        raise ValueError("缺少序列标识。")
-    if mod not in {"CT", "MR", "PT", "US", "CR", "DX", "MG", "NM", "RTSTRUCT", "SEG"}:
-        mod = ""
-    number = str(ds.get("SeriesNumber", ""))
-    description = str(ds.get("SeriesDescription", "") or "")
-    return uid, mod, number if re.fullmatch(r'-?[0-9]{1,12}', number) else "", ''.join(
-        ch for ch in description[:96] if ch.isprintable()).strip()
-
-
 def _series_rows(root, paths, problems):
     """Read each nonempty header, bound pending I/O, and aggregate errors per case."""
     def read(rel):
@@ -124,7 +108,8 @@ def _series_rows(root, paths, problems):
         except Exception:
             return None
 
-    series = {}
+    series, stacks = {}, {}
+    frames = defaultdict(list)
     conflicts = set()
     with warnings.catch_warnings(), ThreadPoolExecutor(max_workers=6) as pool:
         warnings.simplefilter("ignore")
@@ -135,7 +120,8 @@ def _series_rows(root, paths, problems):
                 if result is None:
                     problems["invalidDicom"] += 1
                     continue
-                uid, mod, number, description = result
+                uid, mod, number, description, plane = result
+                frames[uid].append((rel, plane))
                 row = series.setdefault(uid, {"path": rel, "format": "DICOM", "modality": mod,
                                               "seriesNumber": number, "seriesDescription": description,
                                               "shape": [], "spacing": [], "fileCount": 0})
@@ -143,7 +129,22 @@ def _series_rows(root, paths, problems):
                 parent = series_scope(rel)
                 if (parent and parent.name != uid) or row["modality"] != mod:
                     conflicts.add(uid)
-    return list(series.values()), len(conflicts)
+    for uid, row in series.items():
+        row["previewable"] = False
+        try:
+            if uid in conflicts:
+                raise ViewError("目录或模态与序列信息冲突，请复核。")
+            if row["modality"] in ("SEG", "RTSTRUCT"):
+                raise ViewError("暂不支持 DICOM SEG 或 RTSTRUCT。")
+            stack = make_stack(root, uid, frames[uid])
+            stacks[row["path"]] = stack
+            row.update(previewable=True, stackKey=stack.key, shape=list(stack.shape),
+                       spacing=list(stack.spacing), previewIssue=stack.issue, unavailableCount=len(stack.unavailable))
+        except ViewError as exc:
+            row["previewIssue"] = str(exc)
+        except Exception:
+            row["previewIssue"] = "无法验证序列几何信息。"
+    return list(series.values()), {series[uid]["path"] for uid in conflicts}, stacks
 
 
 def _new_case(cid, absent=False):
@@ -210,14 +211,21 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra, *, des
                    f"{rel}：{'标注' if is_mask else '影像'}读取或校验失败。{exc}", rel)
     local_series = {}
     if dicom_paths:
-        series, conflicts = _series_rows(root, dicom_paths, problems)
+        series, conflicts, stacks = _series_rows(root, dicom_paths, problems)
         case["images"].extend(series)
         if conflicts:
-            _issue(case, "invalid_dicom", f"{conflicts} 套序列的 UID 与目录名或模态信息不一致，请复核。")
+            _issue(case, "invalid_dicom", f"{len(conflicts)} 套序列的 UID 与目录名或模态信息不一致，请复核。")
         if series:
-            _issue(case, "dicom_inventory", f"DICOM 已按序列头清点 {len(series)} 套，未检查像素，不能在此叠加标注。")
-        if not conflicts:
-            local_series = {s: item["path"] for item in series if (s := series_scope(item["path"]))}
+            _issue(case, "dicom_inventory", f"DICOM 已清点 {len(series)} 套，{len(stacks)} 套支持逐层预览。像素按需解码。")
+        # Multiple series in one directory cannot establish which one owns a mask.
+        by_folder = defaultdict(list)
+        for item in series:
+            by_folder[PurePosixPath(item["path"]).parent].append(item)
+        for folder, items in by_folder.items():
+            if len(items) == 1:
+                item = items[0]
+                if item["path"] not in conflicts:
+                    local_series[folder] = item
     if any(problems.values()):
         case["fileProblems"] = problems
         if problems["emptyDicom"] or problems["emptyNifti"]:
@@ -265,9 +273,22 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra, *, des
             target_present = True
         if len(candidates) != 1:
             is_ambiguous = len(candidates) > 1
-            # This documents co-location only. It never authorizes an overlay.
-            if not candidates and scopes[rel] in local_series:
-                mask["dicomFolderHint"] = local_series[scopes[rel]]
+            nearby = local_series.get(PurePosixPath(rel).parent)
+            if not candidates and nearby and cid != "未分组":
+                mask["dicomFolderHint"] = nearby["path"]
+                stack = stacks.get(nearby["path"])
+                if not stack:
+                    mask["dicomReason"] = nearby.get("previewIssue")
+                elif mod and mod != nearby["modality"]:
+                    mask["dicomReason"] = "标注与影像模态冲突。"
+                elif mask["state"] in ("invalid", "empty"):
+                    mask["dicomReason"] = "标注读取失败或无前景。"
+                else:
+                    bind_mask(root, stack, nearby["path"], mask)
+                    if mask.get("dicomImage"):
+                        if mask["state"] != "limit":
+                            mask["state"] = "dicom"
+                        continue
             if mask["state"] not in {"empty", "invalid", "limit"}:
                 mask["state"] = "ambiguous" if is_ambiguous else "unmatched"
             if is_ambiguous:
@@ -395,7 +416,7 @@ def scan(root: Path, required: list[str], mask_for: str, expected: list[str] | N
     if counts["ignored"]:
         notes.append(f"有 {counts['ignored']} 个其他格式文件未检查。")
     if counts["DICOM"]:
-        notes.append("DICOM 仅按序列头清点。课题模态匹配、配对与预览仅支持 NIfTI。")
+        notes.append("DICOM 按序列头清点，打开序列时读取像素。课题必需模态仍按 NIfTI 核对。")
     if not groups:
         notes.append("未发现支持的影像文件，请检查目录和文件格式。")
     return {"cases": cases, "fileCount": counts["NIfTI"] + counts["DICOM"], "warnings": notes}

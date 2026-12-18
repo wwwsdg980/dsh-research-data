@@ -78,6 +78,10 @@
 .rd-root .viewer{container-type:size}
 .rd-root .viewer .slice{position:relative;width:min(100cqw,calc(100cqh * var(--ratio)));aspect-ratio:var(--ratio)}
 .rd-root .viewer img{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;transform:scaleY(-1)}
+.rd-root .viewer.rd-dicom-view img{transform:none}
+.rd-root .viewer [role=alert]{padding:12px;overflow-wrap:anywhere}
+.rd-root .rd-marks{flex-wrap:wrap;justify-content:space-between;font-size:12px;color:var(--muted)}
+.rd-root .rd-marks button{font-size:12px;padding:0 7px;height:29px;gap:3px}
 .rd-root .viewer .overlay{opacity:.66}
 .rd-root .v1,.rd-root .v2,.rd-root .v3{position:absolute;top:9px;left:12px;font:11px/1.4 monospace;background:#0005;border-radius:4px}
 .rd-root .v2{left:auto;right:12px;color:#4ad7bd}

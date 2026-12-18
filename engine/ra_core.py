@@ -9,6 +9,7 @@ import math
 import os
 import re
 import stat
+from contextlib import contextmanager
 from dataclasses import dataclass
 from itertools import product
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -187,8 +188,9 @@ class VolumeLimitError(_VolumeError):
     """The local pixel budget was exceeded. File integrity remains unknown."""
 
 
-def load_volume(path: Path):
-    """Only scalar, single-file 3D NIfTI. Check the payload, not just the header."""
+@contextmanager
+def open_volume(path, max_voxels, max_bytes):
+    """Validate bounded single-file NIfTI metadata, then let the caller stream pixels."""
     if not path.name.lower().endswith(NIFTI_SUFFIX):
         raise ValueError("仅支持单文件 NIfTI。")
     try:
@@ -208,7 +210,7 @@ def load_volume(path: Path):
             size = math.prod(shape)
             if len(shape) != 3 or min(shape) <= 0 or dtype.kind not in "iuf":
                 raise _VolumeError("仅支持三维标量影像。")
-            if size > MAX_VOXELS or size * dtype.itemsize > MAX_DATA_BYTES:
+            if size > max_voxels or size * dtype.itemsize > max_bytes:
                 raise VolumeLimitError("超过单体积读取上限，未核验像素，请单独复核。")
             offset = float(header["vox_offset"])
             if not n + 4 <= offset <= 8 * 1024**2 or not offset.is_integer():
@@ -219,29 +221,37 @@ def load_volume(path: Path):
             affine = np.asarray(header.get_best_affine(), dtype=float)
             if not np.isfinite(affine).all() or abs(np.linalg.det(affine[:3, :3])) < 1e-12:
                 raise _VolumeError("空间变换矩阵无效。")
-            source.seek(int(offset))
-            raw = np.empty(size, dtype=dtype)
-            step = 4 * 1024**2
-            buffer = raw.view(np.uint8)
-            for start in range(0, raw.nbytes, step):
-                block = buffer[start:start + step]
-                if source.readinto(block) != len(block):
-                    raise _VolumeError("像素数据不完整。")
-            source.read(1)  # Also check the gzip trailer at the expected payload end.
-            slope, intercept = header.get_slope_inter()
-            data = raw.reshape(shape, order="F")
-            if slope is not None and (slope != 1 or intercept != 0):
-                data = data.astype(np.float64)
-                data *= slope
-                data += intercept
-            if dtype.kind == "f" or data.dtype.kind == "f":
-                if not np.isfinite(data).all():
-                    raise _VolumeError("像素含非有限值。")
-            return Volume(shape, spacing, header, affine), data
+            yield Volume(shape, spacing, header, affine), source, int(offset)
     except _VolumeError:
         raise
     except Exception:
         raise ValueError("NIfTI 文件损坏或无法读取。") from None
+
+
+def load_volume(path: Path):
+    """Only scalar, single-file 3D NIfTI. Check the payload, not just the header."""
+    with open_volume(path, MAX_VOXELS, MAX_DATA_BYTES) as (volume, source, offset):
+        shape, header = volume.shape, volume.header
+        size, dtype = math.prod(shape), header.get_data_dtype()
+        source.seek(offset)
+        raw = np.empty(size, dtype=dtype)
+        step = 4 * 1024**2
+        buffer = raw.view(np.uint8)
+        for start in range(0, raw.nbytes, step):
+            block = buffer[start:start + step]
+            if source.readinto(block) != len(block):
+                raise _VolumeError("像素数据不完整。")
+        source.read(1)  # Also check the gzip trailer at the expected payload end.
+        slope, intercept = header.get_slope_inter()
+        data = raw.reshape(shape, order="F")
+        if slope is not None and (slope != 1 or intercept != 0):
+            data = data.astype(np.float64)
+            data *= slope
+            data += intercept
+        if dtype.kind == "f" or data.dtype.kind == "f":
+            if not np.isfinite(data).all():
+                raise _VolumeError("像素含非有限值。")
+        return volume, data
 
 
 def labels_of(data):

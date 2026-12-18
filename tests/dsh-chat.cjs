@@ -38,14 +38,17 @@ const hashFiles=(base=target)=>Object.fromEntries(fs.readdirSync(base,{recursive
   return [entry,stat.isFile()?[stat.mtimeMs,createHash('sha256').update(fs.readFileSync(file)).digest('hex')]:stat.isDirectory()?'dir':'other']
 }))
 const ctCase='CaseSyntheticCT',emptyCase='CaseSyntheticEmpty'
-const seriesUid='1.2.840.3.4.5.6',seriesNumber='73184625',seriesDescription='LOCAL_SERIES_ONLY'
+const ctSeries=[
+  {uid:'1.2.840.3.4.5.6',number:'73184625',description:'LOCAL_SERIES_ONLY'},
+  {uid:'1.2.840.3.4.5.8',number:'96251374',description:'LOCAL_SHIFTED_ONLY'}
+]
 function prepareDicom(){
   const local=path.join(root,'.venv','Scripts','python.exe')
   const python=env.DSH_RESEARCH_PYTHON||(fs.existsSync(local)?local:'python.exe')
   const result=spawnSync(python,['-I','-B',path.join(__dirname,'dsh_dicom_fixture.py'),
-    path.join(target,ctCase,seriesUid),seriesNumber,seriesDescription],
+    path.join(target,ctCase),JSON.stringify(ctSeries)],
     {cwd:home,windowsHide:true,env,encoding:'utf8',timeout:30000})
-  if(result.status!==0)throw Error('Cannot create synthetic CT headers. '+clean(result.error||result.stderr))
+  if(result.status!==0)throw Error('Cannot create synthetic CT series. '+clean(result.error||result.stderr))
   const empty=path.join(target,emptyCase,'1.2.840.3.4.5.7')
   fs.mkdirSync(empty,{recursive:true})
   for(const name of ['empty.dcm','empty.nii.gz'])fs.writeFileSync(path.join(empty,name),'')
@@ -114,7 +117,7 @@ const nested=dicom?target:path.join(external?run:workspace,'资料（2) set √'
 const layout={
   name:'probe_imaging_layout',args:dicom?{}:{path:''},total:2,shown:2,
   prompt:'帮我整理一下 '+nested+' 这个文件夹的数据，在右侧展示。',
-  reply:dicom?'已整理两组资料，一组有 CT 序列，另一组有零字节文件。':'已按第三层病例编号整理两组影像，第二层目录作为病例标签。'
+  reply:dicom?'已整理两组资料，一组有两套 CT 序列，另一组有零字节文件。':'已按第三层病例编号整理两组影像，第二层目录作为病例标签。'
 }
 const ordinary={prompt:'给我一句简短的早安问候。',reply:'早安，祝你今天顺利。'}
 const turns=[...steps.map(([name,args,prompt,shown],i)=>({name,args,prompt,shown,reply:replies[i]})),{...describe,shown:1},layout,ordinary]
@@ -185,7 +188,7 @@ const mock=http.createServer(async(req,res)=>{
 })
 async function listen(server){
   return new Promise((resolve,reject)=>{
-    const timer=setTimeout(()=>reject(Error('No localhost URL received')),30000)
+    const timer=setTimeout(()=>reject(Error('No localhost URL received')),60000)
     const done=fn=>value=>{clearTimeout(timer);fn(value)}
     server.once('error',done(reject))
     server.once('exit',done(code=>reject(Error('Host exited with '+code))))
@@ -215,8 +218,8 @@ async function go(){
     await page.route('**/*',r=>r.request().url().startsWith(new URL(url).origin+'/')||r.request().url().startsWith('data:')?r.continue():r.abort())
     await page.goto(url,{waitUntil:'domcontentloaded'})
     const find=t=>page.getByText(t,{exact:true})
-    try{await find('继续').click({timeout:2200})}catch{}
-    try{await find('开始使用').waitFor({timeout:800});await page.keyboard.press('Escape');await find('开始使用').waitFor({state:'hidden',timeout:1200})}catch{}
+    try{await find('继续').click({timeout:12000})}catch{}
+    try{await find('开始使用').waitFor({timeout:2500});await page.keyboard.press('Escape');await find('开始使用').waitFor({state:'hidden',timeout:2000})}catch{}
     await find('Imaging Mock').first().waitFor()
     const entry=page.locator('textarea:visible,[contenteditable=true]:visible').last()
     async function send(prompt){
@@ -248,11 +251,11 @@ async function go(){
         assert.ok(probeResult,'Expected a layout profile before organization')
         assert.doesNotMatch(probeResult,/alpha|beta|siteA|T2(?:_mask)?\.nii\.gz|资料（2/i)
         const profile=JSON.parse(probeResult)
-        assert.equal(profile.files,4)
+        assert.equal(profile.files,dicom?11:4)
         if(dicom){
-          assert.deepEqual([profile.dicom,profile.nifti],[3,1])
+          assert.deepEqual([profile.dicom,profile.nifti],[7,4])
           assert.deepEqual([profile.emptyDicom,profile.emptyNifti],[1,1])
-          assert.equal(profile.levels.find(l=>l.level===2)?.uidHints,4)
+          assert.equal(profile.levels.find(l=>l.level===2)?.uidHints,11)
           assert.ok(profile.patterns.some(p=>p.pattern.includes('/UID/')&&p.pattern.endsWith('.dcm')),
             'Expected a redacted UID folder in the DICOM layout')
         }else assert.deepEqual(profile.levels.map(l=>[l.level,l.distinct]),[[1,1],[2,2],[3,2]])
@@ -376,15 +379,35 @@ async function go(){
     }
   }finally{await browser?.close();server?.kill();mock.closeAllConnections();mock.close()}
 }
+// Sample the decoded PNG at six fixed coordinates. Each synthetic physical
+// slice has exactly one bright marker, in a different row for each series.
+async function checkMarker(image,position,overlay=false){
+  const samples=await image.evaluate(async(img,alpha)=>{
+    await img.decode()
+    const canvas=document.createElement('canvas')
+    canvas.width=img.naturalWidth
+    canvas.height=img.naturalHeight
+    const ctx=canvas.getContext('2d')
+    ctx.drawImage(img,0,0)
+    return [14,34].flatMap(y=>[12,32,52].map(x=>ctx.getImageData(x,y,1,1).data[alpha?3:0]))
+  },overlay)
+  const peak=samples[position]
+  assert.ok(peak>Math.max(...samples.filter((_,i)=>i!==position))+50,
+    (overlay?'Mask':'CT')+' marker mismatch at '+position+' in '+samples.join(','))
+}
 async function checkDicom(page,ask){
   const summary=await ask(turns.indexOf(layout))
+  const privateValues=[ctCase,emptyCase,'1.2.840.','NeverSend','LOCAL_PATIENT_ONLY',
+    ...ctSeries.flatMap(({number,description})=>[number,description])]
   for(const output of [probeResult,results[turns.indexOf(layout)]]){
-    for(const value of [ctCase,emptyCase,seriesNumber,seriesDescription,'1.2.840.','NeverSend','LOCAL_PATIENT_ONLY']){
+    for(const value of privateValues){
       assert.ok(!output.toLowerCase().includes(value.toLowerCase()),'Private DICOM metadata reached the model')
     }
   }
   assert.deepEqual([summary.dicomSeries,summary.dicomFiles,summary.dicomCases,summary.dicomModalities],
-    [1,2,1,{CT:1}])
+    [2,6,1,{CT:2}])
+  assert.deepEqual([summary.masks,summary.maskCases],[3,1])
+  assert.deepEqual([summary.dicomPreviewableSeries,summary.dicomOverlayMasks,summary.dicomOverlayCases],[2,2,1])
   assert.deepEqual([summary.emptyDicom,summary.emptyNifti,summary.zeroByteCases,summary.invalidDicom],[1,1,1,0])
   assert.equal(summary.zeroOnlyCases,1)
   console.log('PASS anonymized DICOM probe and same-turn CT and zero-byte counts')
@@ -393,18 +416,80 @@ async function checkDicom(page,ask){
   await pane.getByText('当前 2 / 2 组',{exact:true}).waitFor()
   assert.deepEqual((await pane.locator('.rd-case strong').allTextContents()).sort(),[ctCase,emptyCase])
   await pane.getByText(/零字节 2 个（DICOM 1，NIfTI 1）/).waitFor()
+  const paired=pane.getByRole('button',{name:/DICOM 可叠加 Mask/})
+  await paired.click()
+  await pane.getByText('当前 1 / 2 组',{exact:true}).waitFor()
+  assert.deepEqual(await pane.locator('.rd-case strong').allTextContents(),[ctCase])
+  await paired.click()
+  await pane.getByText('当前 2 / 2 组',{exact:true}).waitFor()
   await pane.locator('.rd-case').filter({hasText:ctCase}).click()
   const detail=pane.locator('.inspector .rd-dicom')
-  await detail.getByText(seriesDescription,{exact:true}).waitFor()
-  assert.equal(await pane.locator('.rd-sequences .rd-series').count(),1)
-  assert.match(await detail.innerText(),new RegExp('CT.*'+seriesNumber))
-  assert.match(await detail.innerText(),/2 个读头成功/)
+  const series=pane.locator('.rd-sequences button.rd-series')
+  const viewer=pane.locator('.inspector .viewer')
+  const overlay=viewer.locator('img.overlay')
+  const slider=pane.locator('.inspector input[aria-label="切片"]')
+  const toggle=pane.locator('.inspector button[role=switch]')
+  async function selectSeries({number,description}){
+    const button=series.filter({hasText:number})
+    await button.click()
+    await detail.getByText(description,{exact:true}).waitFor()
+    assert.equal(await button.getAttribute('aria-pressed'),'true')
+    assert.match(await detail.innerText(),new RegExp('CT.*'+number))
+    assert.match(await detail.innerText(),/3 个读头成功/)
+  }
+  async function frame(z,shifted=false){
+    await viewer.locator('.v1').filter({hasText:new RegExp('CT.*Z\\s*'+z+'\\b')}).waitFor()
+    assert.equal(await slider.inputValue(),String(z))
+    assert.equal(await slider.getAttribute('max'),'3')
+    await checkMarker(viewer.locator('img:not(.overlay)'),(shifted?3:0)+z-1)
+    if(shifted)assert.equal(await overlay.count(),0,'A shifted Mask was overlaid on the CT')
+    else await checkMarker(overlay,z-1,true)
+  }
+  await selectSeries(ctSeries[0])
+  assert.equal(await series.count(),2)
+  await frame(2) // maximum Mask area
+  const choices=pane.locator('.rd-masks button')
+  assert.equal(await choices.count(),2)
+  await toggle.click()
+  await overlay.waitFor({state:'hidden'})
+  assert.equal(await toggle.getAttribute('aria-checked'),'false')
+  await checkMarker(viewer.locator('img:not(.overlay)'),1)
+  await toggle.click()
+  await frame(2)
+  assert.equal(await toggle.getAttribute('aria-checked'),'true')
   await page.screenshot({path:path.join(run,'ct-series.png')})
+  // Both filename order and InstanceNumber are reversed relative to IPP.
+  for(const [delta,z] of [[120,3],[-120,2],[-120,1]]){
+    await viewer.hover()
+    await page.mouse.wheel(0,delta)
+    await frame(z)
+  }
+  await pane.getByRole('button',{name:'下一标注层'}).click()
+  await frame(2)
+  await choices.filter({hasText:'sparse_mask'}).click()
+  await frame(3)
+  await slider.fill('1')
+  await viewer.getByText('本层无标注',{exact:true}).waitFor()
+  assert.equal(await overlay.count(),0)
+  await pane.getByRole('button',{name:'下一标注层'}).click()
+  await frame(3)
+  await choices.filter({hasText:'aligned_mask'}).click()
+  await frame(2)
+  await selectSeries(ctSeries[1])
+  await frame(2,true)
+  assert.equal(await pane.locator('.rd-masks button').count(),0)
+  const refused=pane.locator('.rd-unbound').filter({hasText:'shifted_mask.nii.gz'})
+  await refused.waitFor()
+  assert.match(await refused.innerText(),/物理|坐标|空间|原点|网格|位置|不一致|不匹配|无法叠加/)
+  await page.screenshot({path:path.join(run,'shifted-ct.png')})
+  await selectSeries(ctSeries[0])
+  await frame(2)
   await pane.locator('.rd-case-list button').filter({hasText:emptyCase}).click()
   await pane.locator('.inspector .empty').filter({hasText:'零字节 2 个'}).waitFor()
   assert.equal(await detail.count(),0)
+  assert.equal(await viewer.locator('img').count(),0)
   await page.screenshot({path:path.join(run,'empty-files.png')})
-  console.log('PASS local CT details and zero-byte case in the right pane')
+  console.log('PASS CT series switching, physical slice order, wheel, Mask controls, origin mismatch and zero-byte case')
 }
 async function checkLayoutChain(page,ask,send){
   const cases=[['HGG','alpha'],['LGG','beta']]

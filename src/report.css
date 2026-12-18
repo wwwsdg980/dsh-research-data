@@ -62,6 +62,7 @@
 .rd-report .rd-sequences button{flex-direction:column;align-items:flex-start;gap:2px;border-color:#e5eceb;margin-bottom:7px}
 .rd-report .rd-sequences button strong,.rd-report .rd-sequences button:disabled{max-width:100%;white-space:normal;overflow-wrap:anywhere}
 .rd-report .rd-sequences button.rd-series small{white-space:normal;overflow-wrap:anywhere}
+.rd-report .rd-sequences .rd-series-description{display:-webkit-box;max-width:100%;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;white-space:normal;overflow-wrap:anywhere;font-size:12px;line-height:1.4}
 .rd-report .rd-sequences button span{color:var(--teal);font-size:11px;font-weight:500}
 .rd-report .rd-explorer small{color:var(--muted);font-size:11px;font-weight:450}
 .rd-report .rd-readout{background:#f4f7f7;overscroll-behavior:contain}
@@ -71,6 +72,9 @@
 .rd-report .rd-readout .rd-current{flex:1 1 100px;font-size:12px}
 .rd-report .rd-readout .viewer{height:clamp(200px,min(49vh,60cqw),680px)}
 .rd-report .rd-masks{margin:10px;padding:12px}
+.rd-report .inspector .rd-masks{margin:0;padding:0;border:none;box-shadow:none;max-height:125px;overflow:auto}
+.rd-report .inspector .rd-masks h2{font-size:12px;margin:0 0 5px}
+.rd-report .inspector .rd-masks button{min-height:30px;padding:5px 8px}
 .rd-report .rd-unbound{font-size:12px;margin:10px;padding:12px;overflow-wrap:anywhere;color:var(--muted)}
 .rd-report .rd-unbound summary{cursor:pointer;color:var(--amber)}
 .rd-report .rd-unbound div{margin-top:10px}

@@ -9,7 +9,7 @@ const demo = fileURLToPath(new URL('./demo-data', import.meta.url))
 const issues = ['missing_modality', 'missing_mask', 'absent_case', 'extra_case', 'no_mask',
   'empty_mask', 'invalid_mask', 'invalid_image', 'invalid_dicom', 'zero_byte', 'zero_only', 'volume_limit', 'grid_mismatch',
   'unmatched_mask', 'ambiguous_mask', 'multiple_images', 'multiple_masks',
-  'unknown_modality', 'unclassified', 'dicom_inventory', 'missing_label', 'has_label', 'has_mask',
+  'unknown_modality', 'unclassified', 'dicom_inventory', 'dicom_overlay', 'missing_label', 'has_label', 'has_mask',
   'complete_modalities','mask_foreground','usable_mask','missing_observed','duplicate_source_id','crop_candidate',
   'has_directory_label','missing_directory_label']
 const folderGroups = ['HGG', 'LGG']
@@ -129,7 +129,7 @@ const filterParams = {
   paired:{type:'array',items:{type:'string',enum:modalities},description:'每个指定序列都要有唯一影像和唯一对应的非空、网格一致的 Mask。可传多个序列取交集。仅表示配对候选。'},
   status: {type:'string', enum:statuses, description:'全部、未见异常、有缺项、待复核对应 all、pass、miss、review。'},
   folderGroup: {type:'string', enum:folderGroups, description:'按上级目录来源筛选，可叠加其他条件。不能据此判定病理分级。'},
-  issue: {type:'string', enum:issues, description:'zero_byte 含零字节文件，empty_mask 标注无前景，invalid_dicom 序列头异常，dicom_inventory 有可清点的 DICOM 序列。has_mask 有标注，no_mask 有影像但无任何标注，missing_mask 缺指定标注，absent_case 名单中整例未收。has_label 和 missing_label 优先查病例表，未指定表格列时查目录标签。has_directory_label、missing_directory_label 专查目录标签。'},
+  issue: {type:'string', enum:issues, description:'zero_byte 含零字节文件，empty_mask 标注无前景，invalid_dicom 序列头异常，dicom_inventory 有可清点的 DICOM 序列，dicom_overlay 有几何匹配的 DICOM 和 Mask。has_mask 有标注，no_mask 有影像但无任何标注，missing_mask 缺指定标注，absent_case 名单中整例未收。has_label 和 missing_label 优先查病例表，未指定表格列时查目录标签。has_directory_label、missing_directory_label 专查目录标签。'},
   modality: {type:'string', enum:modalities, description:'筛选缺少该必需序列的病例，仅与 missing_modality 搭配。'},
   query: {type:'string', description:'用户已明确给出的研究编号或编号片段。'},
   refine: {type:'boolean', description:'仅在用户要求在当前筛选结果中进一步筛选时设为 true，默认为 false。'}
@@ -185,7 +185,7 @@ function filterRules(args) {
 const counts = ['total', 'shown', 'pass', 'miss', 'review']
 const optionalCounts = ['files', 'received', 'completeModalities', 'unclassified', 'images','directoryLabels','directoryClasses',
   'dicomSeries','dicomFiles','dicomCases','emptyDicom','emptyNifti','zeroByteCases','zeroOnlyCases','invalidDicom','invalidDicomCases',
-  'overLimitMasks','overLimitImages','overLimitCases',
+  'dicomPreviewableSeries','dicomOverlayMasks','dicomOverlayCases','overLimitMasks','overLimitImages','overLimitCases',
   'masks', 'maskCases', 'usableMaskCases', 'labelCases', 'inventoryGroups', 'imageErrors',
   'maskErrors', 'emptyMasks', 'gridMismatch', 'unmatchedMask', 'unknownSeries', 'completeObserved',
   'duplicateGroups', 'usableMasks', 'gridFailures', 'unmatchedFiles','shapeFailures','coordinateFailures','cropCandidates','cropGroups']
@@ -238,7 +238,7 @@ function summary(result) {
 }
 
 const meaning = 'total 和 files 是整批组数和文件数，shown 是当前匹配数。' +
-  '当前筛选中，dicomSeries、dicomFiles、dicomCases 分别是读头成功的 DICOM 序列套数、文件数、涉及组数。dicomModalities 按已识别模态统计套数。DICOM 仅清点序列头，不能据此判断像素或配对。' +
+  '当前筛选中，dicomSeries、dicomFiles、dicomCases 分别是读头成功的 DICOM 序列套数、文件数、涉及组数。dicomModalities 按已识别模态统计套数。dicomPreviewableSeries 是可逐层预览的套数，dicomOverlayMasks 和 dicomOverlayCases 是几何核对通过的 Mask 份数和涉及组数（筛选 dicom_overlay）。像素按需解码，不能据此断言完整性或标注正确。' +
   'emptyDicom、emptyNifti 是零字节文件数，zeroByteCases 是涉及组数，zeroOnlyCases 是支持的文件全部为零字节的组数（筛选 zero_only）。received 按目录计，包含这些组。invalidDicom 为非空 DICOM 读头失败数，invalidDicomCases 是序列头异常组数。' +
   'overLimitImages、overLimitMasks 和 overLimitCases 是超过单体积内存上限而未核验的影像数、标注数与涉及组数（筛选 volume_limit），不能视为损坏。' +
   'pairedCounts 按序列统计唯一且可叠加的候选组数，未确认标签语义和身份。shapeFailures 为尺寸不同、coordinateFailures 为同尺寸空间校验失败的 Mask 文件数。' +

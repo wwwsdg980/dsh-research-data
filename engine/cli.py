@@ -148,7 +148,8 @@ def run(arg, progress=None):
         return probe_layout(root)
     if arg['op'] == 'preview':
         return preview(root, arg['image'], arg.get('mask') or '', arg.get('index'),
-                       arg.get('reviewOffset'), layout=arg.get('layout'))
+                       arg.get('reviewOffset'), layout=arg.get('layout'),
+                       stack_key=arg.get('stackKey'), dicom_key=arg.get('dicomKey'))
     name, column = arg.get('manifest') or '', arg.get('labelColumn', '')
     notes = []
     if arg.get('discover') is True and not name:
