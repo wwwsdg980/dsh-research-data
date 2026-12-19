@@ -41,38 +41,59 @@
       </div>
     }
 
+    function exclusionFor(data,id){
+      for(const step of data.steps||[]){
+        const item=step.removed.find(v=>v.id===id)
+        if(item)return {...item,label:step.label}
+      }
+    }
     function Report({sessionId,revision,call,progress,isForeground}){
       const [data,save]=state(null),[err,fail]=state(''),[chosen,select]=state(null)
       const [busy,spin]=state(false),[reload,retry]=state(0),[limit,more]=state(80)
       const [notice,notify]=state(''),[focus,restore]=state(null)
+      const [outside,setOutside]=state(null),returnSpot=ref(null)
       const pane=ref(null), applied=ref(null),writing=ref(false),review=ref(null)
       const currentData=ref(null),writeError=ref('')
+      async function details(d,item){
+        const row=await call('sessionReviewDetails',{sessionId,token:d.token,revision:d.revision,id:item.id})
+        if(row?.id!==item.id)throw Error('复核分组已改变，请刷新清单。')
+        return {row,token:d.token,label:item.label,reason:item.reason}
+      }
       effect(()=>{
         // The host may echo a filter revision after its local refresh already
         // completed. Keep the selected case, sequence and scroll position.
         if(writing.current||revision&&data?.revision===revision&&applied.current===reload)return
         let current=true
         fail(writeError.current);spin(true)
-        call('sessionReport',{sessionId}).then(d=>{
+        call('sessionReport',{sessionId}).then(async d=>{
           if(!current||writing.current)return
-          applied.current=reload
-          currentData.current=d
-          writeError.current=''
           const result=review.current
           if(result&&d.token===result.token&&d.revision===result.revision){
             const index=d.cases.findIndex(c=>c.id===result.id)
-            const action=result.image?'已按指定关系复查':'已撤销指定并复查'
+            const excluded=index<0&&exclusionFor(d,result.id)
+            let next=null
+            if(result.outside&&excluded?.reviewable){
+              try{next=await details(d,excluded)}catch(e){if(current)fail(fmt(e))}
+              if(!current||writing.current)return
+            }
+            const action=(result.image?'已确认 ':'已撤销 ')+result.id+' 的标注对应关系'
+            const count=result.before===d.cases.length?'仍为 '+d.cases.length+' 组':
+              '由 '+result.before+' 组更新为 '+d.cases.length+' 组'
+            setOutside(next)
             select(index<0?null:index)
-            restore(index<0?null:{id:result.id,path:result.image,mask:result.mask})
-            notify(action+(index<0?'。'+result.id+' 已不符合当前筛选条件。':'，当前会话的清单已更新。'))
+            restore({id:result.id,path:result.image,mask:result.mask})
+            notify(action+'，当前候选'+count+'。'+(excluded?'未纳入候选，未通过「'+excluded.label+'」，原因是'+excluded.reason+'。':''))
             review.current=null
           }else if(d.revision!==data?.revision&&!d.loading&&!d.planning){
             if(!d.exportRequest||d.token!==data?.token){
-              select(null);restore(null);more(80)
+              select(null);restore(null);setOutside(null);returnSpot.current=null;more(80)
               if(d.token!==data?.token||chosen!==null)pane.current?.scrollTo(0,0)
             }
             review.current=null;notify('')
           }
+          applied.current=reload
+          currentData.current=d
+          writeError.current=''
           save(d)
         }).catch(e=>{if(current&&!writing.current){currentData.current=null;save(null);fail(fmt(e))}}).finally(()=>{if(current&&!writing.current)spin(false)})
         return ()=>{current=false}
@@ -120,16 +141,48 @@
       }
       const change=params=>update('sessionFilter',params)
       const cancel=()=>update('sessionCancelLayout',{})
-      const assign=(mask,image)=>update('sessionReview',{token:data.token,mask,image},{id:active.id,mask,image})
-      function pick(i){if(!busy){select(i);restore(null);notify('');pane.current?.scrollTo(0,0)}}
-      const active=data?.cases?.[chosen]
+      const excluded=data?.cases&&outside?.token===data.token?outside:null
+      const active=excluded?.row||data?.cases?.[chosen]
+      const assign=(mask,image)=>update('sessionReview',
+        {token:data.token,mask,image,...(excluded?{reviewId:active.id}:{})},
+        {id:active.id,mask,image,before:data.cases.length,outside:!!excluded})
+      function preview(_,p){
+        const context=excluded||p.trial?{reviewId:active.id,revision:data.revision}:{}
+        return call('sessionPreview',{sessionId,...p,...context})
+      }
+      async function inspectRemoved(item,button){
+        if(busy||writing.current)return
+        spin(true);fail('');notify('')
+        try{
+          const next=await details(data,item)
+          if(currentData.current!==data||writing.current)return
+          const list=button.closest('.rd-removed')
+          returnSpot.current={top:pane.current.scrollTop,button,list,listTop:list?.scrollTop}
+          restore(null);select(null);setOutside(next);pane.current.scrollTo(0,0)
+        }catch(e){
+          if(currentData.current===data){writeError.current=fmt(e);retry(n=>n+1)}
+        }finally{if(currentData.current===data)spin(false)}
+      }
+      function pick(i){
+        if(busy)return
+        if(!active&&i!==null)returnSpot.current={top:pane.current.scrollTop}
+        select(i);setOutside(null);restore(null);notify('');pane.current?.scrollTo(0,0)
+      }
+      effect(()=>{
+        const spot=returnSpot.current
+        if(active||!spot||!data?.cases)return
+        returnSpot.current=null
+        pane.current.scrollTop=spot.top
+        if(spot.list?.isConnected)spot.list.scrollTop=spot.listTop
+        if(spot.button?.isConnected)spot.button.focus({preventScroll:true})
+      },[active,data])
       return <div className="rd-root rd-report" ref={pane}>
         <style>{css}</style>
         {err&&<div className="error" role="alert">{err} <button onClick={()=>retry(n=>n+1)}>重试</button></div>}
         {!!notice&&<div className="rd-notice" role="status">{notice}<button aria-label="关闭提示" onClick={()=>notify('')}><Icon n="cross" size={13}/></button></div>}
         {!data&&!err&&<p className="empty">正在读取本次清单…</p>}
         {data&&active&&<CaseBrowser key={data.token} data={data} chosen={chosen} pick={pick} focus={focus} assign={assign} busy={busy}
-          preview={(_,p)=>call('sessionPreview',{sessionId,...p})}/>}
+          excluded={excluded} preview={preview}/>}
         {data?.planning&&<Structure data={data} cancel={cancel} busy={busy}/>}
         {data?.probing&&<div className="rd-inventory"><h1>正在读取目录结构</h1><progress aria-label="正在识别目录层级"/></div>}
         {data?.reviewing&&<div className="rd-inventory" aria-live="polite"><h1>正在复查标注对应关系</h1><progress aria-label="正在复查"/></div>}
@@ -137,12 +190,14 @@
           {progress?<><progress aria-label="正在只读盘点" value={progress.done} max={progress.total}/><p>已检查 {progress.done} / {progress.total} 组</p></>:<progress aria-label="正在只读盘点"/>}
           <p>按病例分组，逐份核对 DICOM 序列头与 NIfTI 数据。大批量影像可能需要几分钟，完成后会自动显示清单。</p>
           <div className="note">只读检查，原文件保持不变。</div></div>}
-        {data&&!data.loading&&!data.planning&&!active&&<Inventory data={data} change={change} pick={pick} busy={busy} limit={limit} more={more}/>}
+        {data?.cases&&<div className="rd-list-pane" hidden={!!active}>
+          <Inventory data={data} inspectRemoved={inspectRemoved} change={change} pick={pick} busy={busy} limit={limit} more={more}/>
+        </div>}
       </div>
     }
 
-    function CaseBrowser({data,chosen,pick,preview,focus,assign,busy}){
-      const r=data.cases[chosen]
+    function CaseBrowser({data,chosen,pick,preview,focus,assign,busy,excluded}){
+      const r=excluded?.row||data.cases[chosen]
       const [selected,setSeries]=state(focus), [query,search]=state('')
       const linked=defaultImage(r)
       const image=r.images.find(i=>selected?.id===r.id&&i.path===selected.path)
@@ -151,10 +206,16 @@
       const dicomIndex=dicom.indexOf(image)
       const bound=r.masks.filter(m=>image&&maskTarget(m)===image.path)
       const nearby=r.masks.filter(m=>!maskTarget(m)&&m.dicomFolderHint&&m.dicomFolderHint===image?.path)
-      const pending=r.masks.filter(m=>r.id!=='未分组'&&!maskTarget(m)&&m.eligible?.length&&['ambiguous','unmatched'].includes(m.state))
+      const pending=r.masks.filter(m=>r.id!=='未分组'&&!maskTarget(m)&&m.eligible?.length&&m.nonzero!==0&&!m.overLimit&&
+        ['ambiguous','unmatched'].includes(m.state))
       const unbound=r.masks.filter(m=>!maskTarget(m)&&!m.dicomFolderHint&&!pending.includes(m))
       const reviewing=(selected?.id===r.id&&pending.find(m=>m.path===selected.review))||pending[0]
       const choice=selected?.id===r.id&&selected.review===reviewing?.path&&selected.candidate||''
+      const trial=reviewing&&choice&&choice===image?.path?{
+        path:reviewing.path,
+        checked:ok=>setSeries(prev=>prev?.id===r.id&&prev.review===reviewing.path&&prev.candidate===choice&&prev.verified!==ok?
+          {...prev,verified:ok}:prev)
+      }:null
       const reviewPanel=reviewing&&<section className="rd-manual">
         <div className="between">
           <b>{pending.length} 份 Mask 待确认对应关系</b>
@@ -164,9 +225,10 @@
           onChange={e=>setSeries({id:r.id,path:image?.path,review:e.target.value})}>
           {pending.map(m=><option key={m.path} value={m.path}>{m.path}</option>)}
         </select>:<div className="note">{reviewing.path}</div>}
-        <AssignMask mask={reviewing} paths={reviewing.eligible} choice={choice} busy={busy} assign={assign}
+        <AssignMask mask={reviewing} paths={reviewing.eligible} choice={choice} busy={busy} assign={assign} ready={!!trial&&selected.verified===true}
           choose={path=>setSeries({id:r.id,path:path||image?.path,candidate:path,review:reviewing.path})}/>
-        <p>请先核对采集来源。确认后重新检查空间和标注，仅更新当前会话清单。</p>
+        <p>{!choice?'选择底图后可试叠加，确认前不会更改清单。':selected.verified===false?'暂不能确认这组对应关系，请查看底图和检查原因。':
+          selected.verified?'可试叠加查看位置。请核对采集来源，确认后会重查并更新会话清单。':'正在检查候选影像与标注的空间关系…'}</p>
       </section>
       const relevant=new Set([image?.path,...bound.map(m=>m.path)])
       const issues=r.issues.filter(i=>!i.file||relevant.has(i.file)||i.code==='zero_byte'||i.code==='invalid_dicom')
@@ -184,15 +246,15 @@
       const list=options.length<=500?options:options.slice(first,first+201)
       const nav=ref(null)
       effect(()=>{nav.current?.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest'})},[chosen,query])
-      return <div className="rd-explorer">
-        <div className="rd-case-list" ref={nav}>
+      return <div className={'rd-explorer'+(excluded?' rd-excluded':'')}>
+        {!excluded&&<div className="rd-case-list" ref={nav}>
           <h2>病例 <small>{data.cases.length}</small></h2>
           <input type="search" aria-label="搜索病例" placeholder="查编号" value={query} onChange={e=>search(e.target.value)}/>
           {list.map(({item,i})=><button key={item.id} title={item.id+' · '+label(item)} aria-pressed={chosen===i} onClick={()=>pick(i)}>
             <i className={'rd-dot '+group(item)}/><span>{item.id}</span></button>)}
           {!list.length&&<p className="note">未找到编号</p>}
           {list.length<options.length&&<p className="note">输入编号查找其他病例</p>}
-        </div>
+        </div>}
         <div className="rd-sequences">
           <h2>{dicom.length?'序列':'模态'} <small>{r.images.length}</small></h2>
           {r.images.filter(s=>!isDicom(s)).map(s=><button key={s.path} title={s.path} aria-pressed={s.path===image?.path} onClick={()=>setSeries({id:r.id,path:s.path})}>
@@ -211,11 +273,11 @@
         </div>
         <div className="rd-readout" key={r.id+':'+(image?.path||'')}>
           <Detail key={JSON.stringify([image?.path,selectedMask?.path])} seriesMode={true} labelLevel={data.config.layout?.labelLevel}
-            caseRow={r} reviewPanel={reviewPanel} assign={assign} busy={busy}
-            r={{...r,issues,images:image?[image]:[],masks:selectedMask?[selectedMask]:[]}} maskPicker={isDicom(image)&&maskPicker}
+            caseRow={r} reviewPanel={reviewPanel} assign={assign} busy={busy} trial={trial} excluded={excluded}
+            r={{...r,issues,images:image?[image]:[],masks:selectedMask&&!trial?[selectedMask]:[]}} maskPicker={isDicom(image)&&maskPicker}
             token={data.token} manual={data.manual||{}} labelFields={data.labelFields} total={data.cases.length} at={chosen} dicomIndex={dicomIndex}
             move={delta=>pick(chosen+delta)} focusTable={()=>pick(null)} call={preview}/>
-          {!isDicom(image)&&maskPicker}
+          {!isDicom(image)&&!trial&&maskPicker}
           {!!nearby.length&&<section className="box rd-unbound"><h2>本序列同目录的 Mask · {nearby.length} 份</h2>
             {nearby.map(m=><div key={m.path}><b>{short(m.path)}</b>
               <p>{m.dicomReason||'仅在相同目录下，未验证空间对应关系，不能叠加。'}</p>
@@ -231,21 +293,25 @@
       </div>
     }
 
-    function Step({step:s,index}){
+    function Step({step:s,index,busy,inspectRemoved}){
       const [show,expand]=state(false),[limit,more]=state(50)
       return <details className="rd-step" onToggle={e=>expand(e.currentTarget.open)}>
         <summary>{index+1}. {s.label} <b>{s.before} → {s.remaining} 组</b> · 排除 {s.excluded} 组</summary>
         {show&&<div className="rd-step-body">
           <p>{s.reasons.map(v=>v.reason+' '+v.count+' 组').join('　')||'这一步没有排除数据。'}</p>
           {!!s.removed.length&&<div className="rd-removed" aria-label="本步排除明细">
-            {s.removed.slice(0,limit).map(v=><div key={v.id}><b>{v.id}</b><span>{v.reason}</span></div>)}
+            {s.removed.slice(0,limit).map(v=><div key={v.id}>
+              <b>{v.id}</b><span>{v.reason}</span>
+              {v.reviewable===true&&<button className="rd-review" disabled={busy} title={'复核 '+v.id}
+                onClick={e=>inspectRemoved({...v,label:s.label},e.currentTarget)}>复核</button>}
+            </div>)}
             {s.removed.length>limit&&<button onClick={()=>more(n=>n+50)}>显示更多</button>}
           </div>}
         </div>}
       </details>
     }
 
-    function FilterSummary({data:d,busy,change}){
+    function FilterSummary({data:d,busy,change,inspectRemoved}){
       const {cases,filters,steps=[],filteredTotals:t}=d
       const active=!!filters.length
       return <section className={'rd-active-filters'+(active?' box':'')}>
@@ -266,19 +332,26 @@
           {!!steps.length&&<details className="rd-steps">
             <summary>筛选过程 · 共 {steps.length} 步</summary>
             <p>从整批 {d.total} 组开始，每一步只核对上一步保留的数据。展开可查看排除原因。</p>
-            {steps.map((s,i)=><Step key={i+':'+s.label} step={s} index={i}/>)}
+            {steps.map((s,i)=><Step key={i+':'+s.label} step={s} index={i} busy={busy} inspectRemoved={inspectRemoved}/>)}
           </details>}
           <span className="note">按研究编号统计候选组数，实际入组人数需另行确认。</span>
         </>}
       </section>
     }
 
-    function Conditions({modalities,fields,control}){
+    function Conditions({modalities,fields,control,config}){
       const rows=['images','annotated','nonempty','aligned']
       const names={images:'有影像',annotated:'有标注',nonempty:'标注非空',aligned:'空间一致',fields:'字段已填'}
       return <details className="rd-conditions">
         <summary>研究条件</summary>
         <p>按需组合，多选取交集。要 T1、T2 影像齐全且只有 T2 需要标注，可选两项影像和一项 T2 标注。</p>
+        {!!config.required.length&&<div className="rd-condition-row">
+          <b>课题检查</b><div className="rd-chips">
+            <button {...control('issue','missing_modality')}>缺必需序列</button>
+            <button {...control('issue','complete_modalities')}>必需序列齐全</button>
+            {!!config.maskFor&&<button {...control('issue','missing_mask')}>缺指定标注</button>}
+          </div>
+        </div>}
         {[...rows,'fields'].map(key=>{
           const options=key==='fields'?fields:modalities
           return !!options.length&&<div key={key} className="rd-condition-row">
@@ -290,7 +363,18 @@
       </details>
     }
 
-    function Inventory({data:d,change,pick,busy,limit,more}){
+    function Checks({checks,config:cfg}){
+      return <div className="rd-checks">
+        {['required','maskFor'].map(key=>{
+          const c=checks[key]
+          const label=key==='required'?(cfg.required.length?'必需影像 '+cfg.required.join('、'):'未指定必需序列'):(cfg.maskFor?cfg.maskFor+' 标注':'标注要求')
+          return <div key={key} data-check={key} className={c.state}>
+            <b>{label}</b><span>{c.state==='unset'?'尚未设置，无法判断':c.state==='complete'?'已检查，无缺失':'有缺失，涉及 '+c.missing+' 组'}</span>
+          </div>
+        })}
+      </div>
+    }
+    function Inventory({data:d,change,pick,busy,limit,more,inspectRemoved}){
       const {config:cfg,totals:t,cases,filters,labelFields}=d
       const modalities=Object.entries(t.modalityCounts)
       const dicom=Object.entries(t.dicomModalities||{})
@@ -353,23 +437,28 @@
           {!!t.cropCandidates&&<div className="rd-fact"><b>疑似裁剪</b><span>尺寸不同的标注中有 {t.cropCandidates} 份可定位预览，仍需复核</span></div>}
           {!!t.masks&&<div className="rd-fact"><b>Mask 值</b><span>{d.maskValues.length?d.maskValues.slice(0,12).join('、')+(d.maskValues.length>12?' 等 '+d.maskValues.length+' 种':'')+' · '+t.labelCases+' 组有前景':t.overLimitMasks?'超限部分未做整卷统计':'未检出'}</span></div>}
           <div className="rd-fact"><b>病例表</b><span>{cfg.manifest&&cfg.manifest+' · '}{labelFields.length?(d.labelCount?labelFields.map((f,j)=>f+' '+d.coverage[j]+'/'+d.labelCount).join('　')+' 已填':'未匹配到编号'):cfg.manifest?'未识别标签列，可指定列名':'未核对 · 可在对话中指定名单'}</span></div>
-          <div className="rd-rules"><Icon n="list" size={14}/>{rules}{!!cfg.required.length&&' · '+d.completeModalities+' 组必需序列齐全'}</div>
+          {d.requirementChecks?<Checks checks={d.requirementChecks} config={cfg}/>:
+            <div className="rd-rules"><Icon n="list" size={14}/>{rules}{!!cfg.required.length&&' · '+d.completeModalities+' 组必需序列齐全'}</div>}
         </section>
-        {(!!modalities.length||!!labelFields.length)&&<section className="box rd-research">
+        {(!!modalities.length||!!labelFields.length||!!cfg.required.length)&&<section className="box rd-research">
           {!!t.masks&&!!modalities.length&&<div className="rd-pairing">
             <h2>按{t.dicomSeries?' NIfTI ':''}序列筛选配对候选</h2>
             <div className="rd-chips">{modalities.map(([m])=><button key={m} {...control('paired',m,true)}>
               {m} <b>{t.pairedCounts[m]||0}</b></button>)}</div>
             <div className="note">按钮数字按整批统计。配对要求影像与标注对应明确，标注非空且空间一致。</div>
           </div>}
-          <Conditions modalities={modalities.map(([m])=>m)} fields={labelFields} control={control}/>
+          <Conditions modalities={modalities.map(([m])=>m)} fields={labelFields} control={control} config={cfg}/>
         </section>}
         {!!d.warnings.length&&<details open={!!d.reviewReset} className="hint"><summary>{d.reviewReset?'部分人工对应需要重新确认 · ':t.duplicateGroups?'发现跨目录重复编号，已分开保留 · ':''}查看 {d.warnings.length} 条盘点说明</summary>{d.warnings.map((w,i)=><div key={i}>{w}</div>)}</details>}
         {!!shortcuts.length&&<div className="rd-chips">{shortcuts.map(([key,name,n])=><button key={key} {...control(['HGG','LGG'].includes(key)?'folderGroup':'issue',key)}
           title={key==='missing_observed'?'整批覆盖至少 80% 的序列有 '+d.observed.join('、'):name}>{name} <b>{n}</b></button>)}</div>}
         <div className="tabs" aria-label="整批分组">{Object.entries(buckets).map(([k,name])=>
           <button key={k} className={k} {...control('status',k)}>{name} <b>{k==='all'?d.total:t[k]}</b></button>)}</div>
-        <FilterSummary data={d} busy={busy} change={change}/>
+        {!!d.invalidatedFilters?.length&&<section className="hint rd-invalidated">
+          <b>以下筛选条件已失效</b>
+          {d.invalidatedFilters.map((item,i)=><div key={i}>{item.label} · {item.reason}</div>)}
+        </section>}
+        <FilterSummary data={d} busy={busy} change={change} inspectRemoved={inspectRemoved}/>
         <div className="box rd-items">
           {cases.slice(0,limit).map((r,i)=>{
             const seq=[...new Set(r.images.filter(img=>!isDicom(img)).map(img=>img.modality||'未知'))]

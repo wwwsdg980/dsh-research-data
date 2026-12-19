@@ -143,8 +143,8 @@ window.__ModuleLoader__.load({
     }
     // Remount on series, mask or crop changes. Keep the requested slice
     // separate from the last response so a late frame can never be mislabelled.
-    function SliceViewer({base,id,token,call,mask,locating,heading}){
-      const [visible,show]=state(true),[transparency,setTransparency]=state(34)
+    function SliceViewer({base,id,token,call,mask,locating,heading,trial}){
+      const [visible,show]=state(!trial),[transparency,setTransparency]=state(34)
       const [frame,draw]=state(null),[ix,seek]=state(null),[err,fail]=state(''),[attempt,retry]=state(0)
       const viewer=ref(null)
       const depth=frame?.depth||base.shape?.[2]||1
@@ -152,16 +152,30 @@ window.__ModuleLoader__.load({
       const actual=frame?.index===sel?frame:null
       const dicom=isDicom(base)
       const canSeek=!!frame||!!(dicom&&err)
-      const canOverlay=!!mask&&!frame?.overlayIssue
+      const canOverlay=!!mask&&!frame?.overlayIssue&&(!trial||!!frame?.overlay)
       effect(()=>{
         fail('')
         if(actual)return
         let active=true
         const timeout=setTimeout(async()=>{
           try{
-            const next=await call('preview',{token,image:base.path,mask,index:ix,reviewCrop:locating})
+            const request={token,image:base.path,mask,index:ix,reviewCrop:locating}
+            let next
+            if(trial){
+              // Check this candidate before enabling confirmation. The first
+              // view shows only the base image until the user tries the mask.
+              try{
+                next=await call('preview',{...request,trial:true})
+              }catch(e){
+                if(!active)return
+                trial.checked(false)
+                next={...await call('preview',{...request,mask:''}),overlayIssue:fmt(e)}
+              }
+              if(!active)return
+              trial.checked(!!next.overlay&&!next.overlayIssue)
+            }else next=await call('preview',request)
             if(active)draw(prev=>({...next,markedIndices:next.markedIndices??prev?.markedIndices}))
-          }catch(e){if(active)fail(fmt(e))}
+          }catch(e){if(active){trial?.checked(false);fail(fmt(e))}}
         },ix===null?0:60)
         return ()=>{active=false;clearTimeout(timeout)}
       },[ix,attempt])
@@ -189,15 +203,16 @@ window.__ModuleLoader__.load({
       const foreground=actual?.foreground!==false
       return <>
         <div className="between subhead">{heading}
-          <button className="switch" disabled={!canOverlay} role="switch" aria-checked={canOverlay&&visible} onClick={()=>show(!visible)}><i/>标注叠加</button>
+          <button className={'switch'+(trial?' rd-trial-toggle':'')} disabled={!canOverlay} role="switch" aria-checked={canOverlay&&visible} onClick={()=>show(!visible)}><i/>{trial?'试叠加':'标注叠加'}</button>
         </div>
         <div className={'viewer'+(dicom?' rd-dicom-view':'')} ref={viewer} title={depth>1?'滚动鼠标滚轮切换切片':''}>
           {err?<div role="alert">{err} <button onClick={()=>retry(v=>v+1)}>重试</button></div>:actual?<><div key={actual.index} className="slice" style={{'--ratio':ratio}}>
             <img alt={id+' 切片'} src={'data:image/png;base64,'+actual.png}/>
-            {actual.overlay&&visible&&mask&&foreground&&<img alt="标注叠加层" className="overlay" style={{opacity:(100-transparency)/100}} src={'data:image/png;base64,'+actual.overlay}/>}
+            {actual.overlay&&visible&&canOverlay&&foreground&&<img alt={trial?'未确认的试叠加层':'标注叠加层'} className="overlay" style={{opacity:(100-transparency)/100}} src={'data:image/png;base64,'+actual.overlay}/>}
           </div>
           <span className="v1">{base.modality||base.format} · Z {actual.index+1}</span>
-          {mask&&visible&&!actual.overlayIssue&&<span className="v2">{!foreground?'本层无标注':locating?'● 裁剪位置待核':'● Mask'}</span>}
+          {canOverlay&&visible&&(trial?<span className="v2 rd-trial-label">试叠加 · 未确认</span>:
+            <span className="v2">{!foreground?'本层无标注':locating?'● 裁剪位置待核':'● Mask'}</span>)}
           </>:<span>{ix===null?'正在读取切片…':'正在读取第 '+(sel+1)+' 层…'}</span>}
         </div>
         {actual?.overlayIssue&&<div className="hint">{actual.overlayIssue}</div>}
@@ -212,7 +227,7 @@ window.__ModuleLoader__.load({
         </div>}
       </>
     }
-    function AssignMask({mask,paths,choice,choose,assign,busy}){
+    function AssignMask({mask,paths,choice,choose,assign,busy,ready=true}){
       return <div className="assign">
         <label htmlFor="rd-choose">指定标注对应的影像</label>
         <div className="row">
@@ -220,11 +235,11 @@ window.__ModuleLoader__.load({
             <option value="">请选择候选影像预览</option>
             {paths.map(path=><option key={path} value={path}>{path}</option>)}
           </select>
-          <button disabled={!choice||busy} className="accent" onClick={()=>assign(mask.path,choice)}>确认并复查</button>
+          <button disabled={!choice||busy||!ready} className="accent" onClick={()=>assign(mask.path,choice)}>确认并复查</button>
         </div>
       </div>
     }
-    function Detail({r,token,call,manual,assign,busy,move,total,at,focusTable,labelFields=[],seriesMode=false,labelLevel,dicomIndex,maskPicker,caseRow=r,reviewPanel}) {
+    function Detail({r,token,call,manual,assign,busy,move,total,at,focusTable,labelFields=[],seriesMode=false,labelLevel,dicomIndex,maskPicker,caseRow=r,reviewPanel,trial,excluded}) {
       const dicom=r.images.filter(isDicom)
       const [which,pick]=state(()=>defaultImage(r))
       function maskIndex(path){
@@ -239,7 +254,7 @@ window.__ModuleLoader__.load({
       const [reviewCrop,locate]=state(false)
       const canLocate=seriesMode&&m?.cropOffset&&m.image===which
       const locating=!!canLocate&&reviewCrop
-      const mask=m&&(dcm?m.dicomImage===which:(m.state==='ok'||locating)&&m.image===which)?m.path:''
+      const mask=trial?.path||(m&&(dcm?m.dicomImage===which:(m.state==='ok'||locating)&&m.image===which)?m.path:'')
       const eligible=r.images.filter(i=>!isDicom(i)&&m?.eligible?.includes(i.path))
       const canAssign=!seriesMode&&assign&&m&&['unmatched','ambiguous'].includes(m.state)&&eligible.length>0&&r.id!=='未分组'
       const [choice,choose]=state('')
@@ -258,16 +273,17 @@ window.__ModuleLoader__.load({
       const alerts=r.issues.length>0&&<div className={'alerts '+group(caseRow)}>{r.issues.map((item,k)=><div key={k}>{item.message}</div>)}</div>
       const imageState=dcm?(blocked?'仅序列头':'可逐层预览'):blocked?'整卷未检查':base?.shape?.length?'影像可读取':'影像读取异常'
       return <section className="box inspector">
-        <div className="between"><div className="row"><button className="mobile" onClick={focusTable}><Icon n="back"/>返回</button><h2 title={r.id}>{r.id}</h2>
+        <div className="between"><div className="row"><button className={excluded?'rd-cancel':'mobile'} disabled={busy} onClick={focusTable}><Icon n="back"/>{excluded?'返回筛选过程':'返回'}</button><h2 title={r.id}>{r.id}</h2>
           <span className={'rd-group-status tag '+group(caseRow)}>{seriesMode?'整组 · ':''}{label(caseRow)}</span></div>
-          <div className="row"><button aria-label="上一例" disabled={at<1} onClick={()=>move(-1)}><Icon n="back"/></button><button aria-label="下一例" disabled={at+1>=total} onClick={()=>move(1)}><Icon n="next"/></button></div></div>
+          {!excluded&&<div className="row"><button aria-label="上一例" disabled={busy||at<1} onClick={()=>move(-1)}><Icon n="back"/></button><button aria-label="下一例" disabled={busy||at+1>=total} onClick={()=>move(1)}><Icon n="next"/></button></div>}</div>
         <div className="detailBody">
+        {excluded&&<div className="rd-origin"><b>已排除 · {excluded.label}</b><span>{excluded.reason}</span></div>}
         {r.directoryLabel!==undefined?<div className="note">病例标签　<strong className="rd-class">{r.directoryLabel||'未识别'}</strong> · 来自{directoryTitle(labelLevel)}</div>:
           r.folderGroup&&<div className="note">目录分组　{r.folderGroup}</div>}
         {!!labelFields.length&&<div className="note">病例表　{r.tableLabels?labelFields.map((f,j)=>f+' '+(r.tableLabels[j]?'已填':'缺失')).join('　'):'编号不在名单中'}</div>}
         {seriesMode&&base&&<div className="rd-series-state">
           <span>当前序列 · {base.modality||base.format} {imageState}</span>
-          <span>{m?'当前标注 · '+maskStatus(m):'本序列暂无对应标注'}</span>
+          <span>{trial?'候选标注 · 未确认':m?'当前标注 · '+maskStatus(m):'本序列暂无对应标注'}</span>
         </div>}
         {!dcm&&alerts}
         {reviewPanel}
@@ -282,7 +298,7 @@ window.__ModuleLoader__.load({
             <button aria-pressed={locating} onClick={()=>locate(!locating)}>{locating?'关闭定位预览':'预览裁剪位置'}</button>
           </div>}
         {base?<>{blocked?<>{heading}<div className="hint">{dcm?base.previewIssue||'当前 DICOM 序列仅支持查看序列头。':'超过单体积读取上限，未做整卷检查。'}</div></>:
-          <SliceViewer key={JSON.stringify([token,which,mask,locating])} base={base} id={r.id} token={token} call={call} mask={mask} locating={locating} heading={heading}/>}
+          <SliceViewer key={JSON.stringify([token,which,mask,locating,!!trial])} base={base} id={r.id} token={token} call={call} mask={mask} locating={locating} heading={heading} trial={trial}/>}
           <div className={'meta'+(dcm?' rd-dicom':'')}>
             {dcm?<><div>DICOM</div><b>{dicomName(base,dicomIndex??dicom.indexOf(base))}</b>
               <div>序列描述</div><b>{base.seriesDescription||'未提供'}</b>
@@ -290,7 +306,7 @@ window.__ModuleLoader__.load({
               <div>代表文件</div><b>{which}</b></>:<><div>影像</div><b>{which}</b></>}
             {!!base.shape?.length&&<><div>体素矩阵</div><b>{base.shape.join(' × ')}</b></>}
             {!!base.spacing?.length&&<><div>间距</div><b>{base.spacing.map(n=>Number(n.toFixed(3))).join(' × ')} {dcm?'mm':base.unit==='unknown'?'单位未注明':base.unit}</b></>}
-            <div>标注</div><b>{m?.path||(seriesMode?'当前序列无已配对标注':'未检测到对应标注')}</b>
+            <div>标注</div><b>{trial?trial.path+'（候选，未确认）':m?.path||(seriesMode?'当前序列无已配对标注':'未检测到对应标注')}</b>
             {m&&<>{!dcm&&<><div>对应关系</div><b>{m.image||'待确认'} {manual[m.path]?'（人工指定）':m.image?'（候选）':''}</b></>}
               <div>标注检查</div><b>{dcm&&!mask?m.dicomReason||'仅在相同目录下，未验证空间对应关系':maskStatus(m)}{m.labels?.length?' · 标签 '+m.labels.slice(0,8).join('、'):''}{m.nonzero!=null?' · '+m.nonzero+' 个非零体素':''}</b></>}
           </div>

@@ -4,6 +4,7 @@ import {FilterError,sanitizeSteps} from './filter-workflow.mjs'
 const presets = {
   '未见异常':{status:'pass'}, '缺项':{status:'miss'}, '有缺项':{status:'miss'}, '复核':{status:'review'}, '待复核':{status:'review'},
   '缺标注':{issue:'no_mask'}, '空标注':{issue:'empty_mask'}, '缺标签':{issue:'missing_label'}, '有标签':{issue:'has_label'},
+  '缺指定标注':{issue:'missing_mask'}, '缺必需序列':{issue:'missing_modality'}, '必需序列齐全':{issue:'complete_modalities'},
   '整例未收':{issue:'absent_case'}, '网格不符':{issue:'grid_mismatch'},
   '缺常见序列':{issue:'missing_observed'}, '编号重复':{issue:'duplicate_source_id'},
   '疑似裁剪':{issue:'crop_candidate'},

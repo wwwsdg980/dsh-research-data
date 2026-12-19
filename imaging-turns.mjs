@@ -54,7 +54,7 @@ export function imagingIntent(message,stage) {
   // A reference to the built-in example in a question about current filters
   // must not re-run inspect, which would discard the current review decisions.
   const demo=/内置.*示例/.test(text)&&(domain||organize.test(text))
-  const query=/只(?:查询|读|查看|问)|保持(?:现有|当前)(?:清单|筛选)|(?:当前|现在|用了|有哪些|哪些).{0,16}筛选条件|筛选条件.{0,8}(?:哪些|是什么|有哪些)|排除.{0,12}(?:原因|哪些|数据|多少)|为什么.{0,12}排除/.test(text)
+  const query=/只(?:查询|读|查看|问)|保持(?:现有|当前)(?:清单|筛选)|(?:当前|现在|用了|有哪些|哪些).{0,16}筛选条件|筛选条件.{0,8}(?:哪些|是什么|有哪些)|排除.{0,12}(?:原因|哪些|数据|多少)|为什么.{0,12}排除|符合.{0,8}(?:研究|筛选)条件.{0,10}(?:多少|几组)|(?:人工|刚才).{0,12}(?:确认|指定|复核).{0,16}(?:纳入|入选|进了|入围)/.test(text)
   const change=/追加|增加|删除|去掉|移除|恢复全部|清除|清空|取消|导出|下载|替换|改为|改成|再筛|筛出|只看|只显示|再要求|重新|重置|加载|切换到|打开|整理|盘点/.test(text)
   const refer=stage==='report' && !/重新|重置|加载|切换到|打开|整理|盘点/.test(text) &&
     (query||cohort.test(text)||follow.test(text)||/当前|刚才|现有|保持|已确认/.test(text))
@@ -62,7 +62,7 @@ export function imagingIntent(message,stage) {
   const explicit=/imaging-curation|影像整理技能|影像插件/i.test(text) && (organize.test(text)||follow.test(text)||/结构|清单/.test(text))
   const draft=stage==='draft' && (domain||/整理|梳理|第.{1,3}层|标签|结构|右栏|K\d+/i.test(text))
   const report=stage==='report' && (
-    demo || cohort.test(text) || /(?:确认|复核|筛选|这些|清单|候选).{0,12}(?:导出|下载)/.test(text) ||
+    demo || cohort.test(text) || /课题检查|缺指定标注|必需序列|标注目标|(?:确认|复核|筛选|这些|清单|候选).{0,12}(?:导出|下载)/.test(text) ||
     domain && /汇总|解释|查看|列出|分析|整理|筛|核对|多少|怎么|情况|信息|有没有|哪些|是否|没有/.test(text) ||
     /零字节|0\s*(?:字节|KB)|空文件|空目录/i.test(text) ||
     follow.test(text) && (domain||/待复核|缺项|缺标签|有标签|配对|网格|这批|清单|标签|之中|其中|缺[少失]|多少组|^(?:恢复)?全部[。！]?$/i.test(text)))
@@ -75,7 +75,7 @@ function instructions(content,kind) {
     open:'本轮用户的目录已由插件绑定。现在调用 probe_imaging_layout({})，无需重复路径。根据结果在本轮调用 organize_imaging_data，除非用户只问结构或有关键歧义。',
     default:'用户要求内置示例或默认规则。直接调用 inspect_imaging_data。',
     draft:'本会话已有待整理的目录结构。先调用 probe_imaging_layout({})，再依据返回的结构调用 organize_imaging_data。',
-    current:'本会话已有清单，界面可能已修改。必须调用工具获取最新数字。仅查询数量、条件、排除原因用 describe_imaging_data。修改条件用 filter_imaging_data，增减条件保留其余要求。仅在用户明确要求重新解释当前目录时调用 probe_imaging_layout({})。不得用旧消息推算结果。',
+    current:'本会话已有清单，界面可能已修改。必须调用工具获取最新数字。仅查询数量、条件、排除原因用 describe_imaging_data。修改临时条件用 filter_imaging_data，增减条件保留其余要求。仅在用户明确要求重新解释当前目录或更改课题检查要求时调用 probe_imaging_layout({}) 并整理。不得用旧消息推算结果。',
     clarify:'多个目录或引号不完整。请用户指定一个明确的本机目录，本轮不调用工具。'
   }[kind]
   const text='<skill_content name="imaging-curation">\n<skill_instructions>\n'+content+

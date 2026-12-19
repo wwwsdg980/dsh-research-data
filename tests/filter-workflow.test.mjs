@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {applyFilters, replayFilters, publicSteps, sanitizeSteps, FilterError} from '../filter-workflow.mjs'
+import {applyFilters, replayFilters, reconcileFilters, publicSteps, sanitizeSteps,
+  publicInvalidations, sanitizeInvalidations, FilterError} from '../filter-workflow.mjs'
 
 // In-memory equivalent of the nine groups. The scanner and catalog have
 // separate integration tests. No patient records or test files are required.
@@ -27,7 +28,7 @@ function batch() {
     cases.push({id,absent,issues,images,masks,sequences,tableLabels:[true,n!==7]})
   }
   return {data:{cases,labelFields:['group','outcome'],isRoster:true},rows:cases,filters:[],steps:[],
-    observed:['T2'],config:{required:['T1','T2']},totals:{folderCounts:{}},byCase:new Map(),directories:new Map()}
+    observed:['T2'],config:{required:['T1','T2'],maskFor:'T2'},totals:{folderCounts:{}},byCase:new Map(),directories:new Map()}
 }
 
 const ids=b=>b.rows.map(c=>c.id)
@@ -91,6 +92,150 @@ test('replay uses revised sequence decisions and restores the same exclusions af
   assert.equal(after.steps[0].excluded,4)
   assert.deepEqual(replayFilters(batch(),after.filters).steps,before.steps)
   assert.equal(before.steps[0].excluded,5)
+})
+
+function withoutRequirements() {
+  const b=batch()
+  b.config.required=[]
+  b.config.maskFor=''
+  for (const c of b.data.cases)
+    c.issues=c.issues.filter(i=>!['missing_modality','missing_mask'].includes(i.code))
+  return b
+}
+
+test('missing checks distinguish findings, zero findings and unavailable checks',()=>{
+  const unchecked=withoutRequirements(), unchanged=structuredClone(unchecked)
+  const complete=batch()
+  complete.data.cases=complete.data.cases.slice(0,2)
+  for (const [issue,id,pattern] of [['missing_modality','P003',/必需序列/],['missing_mask','P007',/标注目标/]]) {
+    const found=update(batch(),{issue})
+    assert.deepEqual(ids(found),[id])
+    const zero=reconcileFilters(complete,found.filters)
+    assert.deepEqual([zero.rows.length,zero.steps[0].excluded,zero.invalidatedFilters],[0,2,[]])
+    assert.equal(update(complete,{issue}).rows.length,0)
+    assert.throws(()=>update(unchecked,{issue}),pattern)
+    const cleared=reconcileFilters(unchecked,found.filters)
+    assert.deepEqual([cleared.rows.length,cleared.steps,cleared.filters],[9,[],[]])
+    assert.equal(cleared.invalidatedFilters[0].label,found.steps[0].label)
+    assert.match(cleared.invalidatedFilters[0].reason,pattern)
+  }
+  assert.deepEqual(unchecked,unchanged)
+  const noTarget=batch()
+  noTarget.config.maskFor=''
+  assert.equal(update(noTarget,{issue:'complete_modalities'}).rows.length,7)
+  assert.throws(()=>update(noTarget,{issue:'missing_mask'}),/标注目标/)
+})
+
+test('clearing requirements preserves T2 pairing, even when no prior matches survived',()=>{
+  const b=batch(), clear=withoutRequirements()
+  const complete={issue:'complete_modalities'}
+  for(const [first,second] of [[complete,pair],[pair,complete]]) {
+    const previous=update(update(b,first),second)
+    assert.equal(previous.rows.length,3)
+    const actual=reconcileFilters(clear,previous.filters)
+    assert.deepEqual(ids(actual),['P001','P002','P003','P008'])
+    assert.deepEqual(actual.filters,[pair])
+    assert.deepEqual(actual.steps,update(clear,pair).steps)
+    assert.deepEqual(actual.invalidatedFilters.map(i=>i.label),['必需序列齐全'])
+    assert.deepEqual(publicInvalidations(actual),actual.invalidatedFilters)
+  }
+  const empty=update(update(b,{issue:'missing_mask'}),pair)
+  assert.equal(empty.rows.length,0)
+  assert.equal(reconcileFilters(clear,empty.filters).rows.length,4)
+  const masked=update(update(b,{issue:'missing_mask'}),{issue:'missing_modality'})
+  assert.deepEqual(reconcileFilters(clear,masked.filters).invalidatedFilters.map(i=>i.label),
+    ['缺指定标注','缺必需序列'])
+  assert.throws(()=>update(clear,complete),/必需序列/)
+})
+
+test('reconciliation checks each item independently in order, recalculating exclusions from the new batch',()=>{
+  const filters=[{issue:'absent_case'},{images:['T1']},{fields:['group']},{fields:['outcome']},
+    {issue:'missing_mask'},pair,{issue:'missing_observed'}]
+  const b=withoutRequirements()
+  b.data.isRoster=false
+  b.data.labelFields=['outcome']
+  b.data.cases.forEach(c=>{c.tableLabels=c.tableLabels.slice(1)})
+  b.observed=[]
+  const restored=reconcileFilters(b,filters)
+  assert.deepEqual(restored.filters,[{images:['T1']},{fields:['outcome']},pair])
+  assert.deepEqual(restored.steps.map(s=>[s.before,s.remaining,s.excluded]),[[9,7,2],[7,6,1],[6,3,3]])
+  assert.deepEqual(restored.steps.at(-1).removed.map(r=>r.id),['P004','P005','P006'])
+  assert.deepEqual(restored.invalidatedFilters.map(i=>i.label),['整组未收','分组已填写','缺指定标注','缺常见序列'])
+  assert.equal(publicSteps({...b,...restored}).length,3)
+  assert.deepEqual(reconcileFilters(b,restored.filters).invalidatedFilters,[])
+  for (const issue of ['absent_case','extra_case']) {
+    assert.throws(()=>update(b,{issue}),/名单/)
+    assert.match(reconcileFilters(b,[{issue}]).invalidatedFilters[0].reason,/名单/)
+  }
+  assert.equal(update(b,{issue:'missing_label'}).rows.length,1)
+  assert.throws(()=>reconcileFilters(b,[{unknown:'invalid'}]),FilterError)
+})
+
+test('replaying labels never switches from a table to folders or silently rebinds a different field',()=>{
+  const b=batch()
+  b.config.useDirectoryLabels=true
+  b.directories.set('HGG',1)
+  b.byCase.set('P001','HGG')
+  const before=structuredClone(b)
+  b.data.labelFields=[]
+  for (const [table,folder] of [['missing_label','missing_directory_label'],['has_label','has_directory_label']]) {
+    const prior=update(before,{issue:table})
+    const cleared=reconcileFilters(b,prior.filters)
+    assert.equal(cleared.filters.length,0)
+    assert.match(cleared.invalidatedFilters[0].reason,/病例表标签/)
+    assert.throws(()=>replayFilters(b,prior.filters),/病例表标签/)
+    const fresh=update(b,{issue:table})
+    assert.deepEqual(fresh.filters,[{issue:folder}])
+    assert.deepEqual(reconcileFilters(before,fresh.filters).filters,[{issue:folder}])
+    const missing=reconcileFilters(batch(),fresh.filters)
+    assert.match(missing.invalidatedFilters[0].reason,/目录标签/)
+  }
+  b.data.labelFields=['group','结局']
+  const previous=update(before,{fields:['结局']})
+  assert.deepEqual(previous.filters,[{fields:['outcome']}])
+  assert.equal(reconcileFilters(b,previous.filters).filters.length,0)
+  assert.deepEqual(update(b,{fields:['outcome']}).filters,[{fields:['结局']}])
+  const changed=reconcileFilters(b,[{folderGroup:'HGG'},{directoryLabel:'LGG'},pair])
+  assert.deepEqual(changed.invalidatedFilters.map(f=>f.label),['来源 HGG','目录标签 LGG'])
+  assert.deepEqual(changed.filters,[pair])
+})
+
+test('named series filters work without requirements and fail only when NIfTI cannot be checked',()=>{
+  const b=withoutRequirements()
+  assert.deepEqual(ids(update(b,{issue:'missing_modality',modality:'T1'})),['P003'])
+  const criteria=[{modality:'T1'},...['images','paired','annotated','nonempty','aligned'].map(key=>({[key]:['ADC']}))]
+  const dicom=batch()
+  dicom.data.cases=[{id:'demo',issues:[],images:[{format:'DICOM',modality:'CT'}],sequences:{},
+    masks:[{dicomImage:'ct/series'}]}]
+  for (const criterion of criteria) {
+    const selected=update(b,criterion)
+    if (!criterion.modality) assert.equal(selected.rows.length,0)
+    assert.deepEqual(reconcileFilters(b,selected.filters).filters,[criterion])
+    assert.throws(()=>update(dicom,criterion),/NIfTI/)
+  }
+  const valid={status:'pass'}
+  const result=reconcileFilters(dicom,[...criteria,valid])
+  assert.deepEqual(result.filters,[valid])
+  assert.equal(result.invalidatedFilters.length,criteria.length)
+  assert.ok(result.invalidatedFilters.every(i=>/NIfTI/.test(i.reason)))
+})
+
+test('invalidation labels are local, model output redacts arbitrary names and rejects unexpected reasons',()=>{
+  const b=batch()
+  b.data.labelFields=[]
+  const stale=[{fields:['sensitive field']},{directoryLabel:'private folder'},{issue:'has_label'}]
+  const result=reconcileFilters(b,stale)
+  assert.match(result.invalidatedFilters[0].label,/sensitive field/)
+  assert.match(result.invalidatedFilters[1].label,/private folder/)
+  const visible=publicInvalidations(result)
+  assert.deepEqual(visible.map(i=>i.label),['指定字段已填写','指定目录标签','病例表标签已填'])
+  assert.doesNotMatch(JSON.stringify(visible),/sensitive|private|P00/)
+  assert.deepEqual(publicInvalidations({}),[])
+  assert.deepEqual(sanitizeInvalidations(visible.map(i=>({...i,raw:'private'}))),visible)
+  for (const invalid of [null,{},[null],result.invalidatedFilters,[{...visible[0],reason:'private file'}],
+    [{...visible[1],label:'P001'}],Array(25).fill(visible[0])]) {
+    assert.throws(()=>sanitizeInvalidations(invalid),FilterError)
+  }
 })
 
 test('opposite conditions replace each other while independent requirements accumulate',()=>{

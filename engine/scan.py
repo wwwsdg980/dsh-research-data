@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import os
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from functools import partial
 from pathlib import Path, PurePosixPath
 from collections import Counter, defaultdict
@@ -178,25 +179,44 @@ def _case_digest(root, entries):
 
 
 def _validate_digest(root, entries, expected):
-    if _case_digest(root, entries) != expected:
+    try:
+        current = _case_digest(root, entries)
+    except (OSError, ValueError):
+        raise ValueError("该组文件或目录不可用，请重新盘点。") from None
+    if current != expected:
         raise ValueError("该组文件或目录已变化，请重新盘点后再确认。")
+
+
+@contextmanager
+def checked_review(root, arg, choices):
+    """Both temporary overlays and saved decisions use the host's original grants."""
+    snapshot = arg.get('snapshot')
+    if not isinstance(snapshot, dict) or not snapshot.get('candidates'):
+        raise ValueError("没有可复核的候选，请重新盘点。")
+    entries = snapshot['entries']
+    nifti = {p for p, fmt in entries if fmt == 'NIfTI'}
+    for mask, image in choices.items():
+        if (mask not in nifti or not isinstance(image, str) or image not in nifti
+                or image not in snapshot['candidates'].get(mask, ())):
+            raise ValueError("人工对应项无效，请选择当前分组内的待复核候选。")
+    _validate_digest(root, entries, snapshot['digest'])
+    yield set(arg['required']) | ({arg['maskFor']} if arg['maskFor'] else set())
+    _validate_digest(root, entries, snapshot['digest'])
 
 
 def review_group(root, arg):
     """Recheck just the original group, using the host's private scan snapshot."""
-    snapshot = arg['snapshot']
-    entries, cid = snapshot['entries'], snapshot['id']
-    required, mask_for = arg['required'], arg['maskFor']
     choices, used = arg['choices'], set()
-    extra = set(required) | ({mask_for} if mask_for else set())
-    rules = Layout(arg['layout']) if arg.get('layout') is not None else None
-    descriptors = {p: rules.describe(p, extra)[0] for p, fmt in entries if fmt == 'NIfTI'} if rules else {}
-    _validate_digest(root, entries, snapshot['digest'])
-    case = _review(root, cid, entries, required, mask_for, choices, used, extra,
-                   descriptors=descriptors, empty=set(snapshot['empty']), rules=rules)
-    _validate_digest(root, entries, snapshot['digest'])
-    if choices.keys() != used:
-        raise ValueError("人工配对的标注已变化，请重新盘点。")
+    with checked_review(root, arg, choices) as extra:
+        snapshot = arg['snapshot']
+        entries, cid = snapshot['entries'], snapshot['id']
+        rules = Layout(arg['layout']) if arg.get('layout') is not None else None
+        descriptors = {p: rules.describe(p, extra)[0] for p, fmt in entries if fmt == 'NIfTI'} if rules else {}
+        case = _review(root, cid, entries, arg['required'], arg['maskFor'], choices, used, extra,
+                       descriptors=descriptors, empty=set(snapshot['empty']), rules=rules)
+    if choices.keys() != used or any(m.get("manual") and m["image"] not in m["eligible"]
+                                     for m in case["masks"]):
+        raise ValueError("人工配对的标注或影像不可用，请重新盘点。")
     return case
 
 
@@ -289,7 +309,7 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra, *, des
         mod, key = names[rel]
         eligible = [im for im in images if cid != "未分组" and scopes[im["path"]] == scopes[rel] and
                     (not mod or not im["modality"] or im["modality"] == mod)]
-        mask["eligible"] = [i["path"] for i in eligible if i["path"] in volumes]
+        mask["eligible"] = [i["path"] for i in eligible if i["path"] in volumes] if mask.get("nonzero") else []
         # A manual selection is authoritative only for the relation, never for QC.
         if rel in choices:
             chosen = choices[rel]
@@ -332,7 +352,8 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra, *, des
                 mask["state"] = "ambiguous" if is_ambiguous else "unmatched"
             if is_ambiguous:
                 ambiguous_mod.update(names[p][0] for p in candidates)
-                _issue(case, "ambiguous_mask", f"{rel}：存在 {len(candidates)} 套候选影像，需人工选择。", rel)
+                action = "需人工选择" if mask["eligible"] else "请先核实影像与标注文件"
+                _issue(case, "ambiguous_mask", f"{rel}：存在 {len(candidates)} 套候选影像，{action}。", rel)
             else:
                 _issue(case, "unmatched_mask", f"{rel}：没有可对应的 NIfTI 影像，需复核。", rel)
             continue
@@ -346,6 +367,8 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra, *, des
             check_grid(volumes[image], volumes[rel])
         except ValueError as exc:
             mask["state"] = "grid"
+            if not mask.get("manual"):
+                mask["eligible"] = []
             mask["gridReason"] = "shape" if volumes[image].shape != volumes[rel].shape else "coordinates"
             offset = crop_offset(volumes[image], volumes[rel]) if mask["labels"] else None
             if offset is not None:
@@ -448,11 +471,13 @@ def scan(root: Path, required: list[str], mask_for: str, expected: list[str] | N
         cid = item["id"]
         if item["absent"] or cid == "未分组":
             continue
-        if reviewable and any(m.get("eligible") and m["state"] in ("ambiguous", "unmatched")
-                              for m in item["masks"]):
+        candidates = {m["path"]: list(m["eligible"]) for m in item["masks"]
+                      if reviewable and m.get("eligible") and m["state"] in ("ambiguous", "unmatched")}
+        if candidates:
             entries = groups[cid]
             _validate_digest(root, entries, before[cid])
             item["reviewSource"] = {"id": cid, "entries": entries, "digest": before[cid],
+                                    "candidates": candidates,
                                     "empty": [p for p, _ in entries if p in empty]}
         group = PurePosixPath(cid).parent.name.upper()
         if group in ("HGG", "LGG"):

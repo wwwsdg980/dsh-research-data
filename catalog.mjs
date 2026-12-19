@@ -3,7 +3,7 @@ import path from 'node:path'
 import {randomUUID} from 'node:crypto'
 import {createDraft,compileLayout,LayoutError,sequences} from './layout-plan.mjs'
 
-import {applyFilters, replayFilters, publicSteps, FilterError,
+import {applyFilters, replayFilters, reconcileFilters, publicSteps, publicInvalidations,
   has, onlyZero, status, labeled, covered, inventoryCase} from './filter-workflow.mjs'
 
 const known = new Set(sequences)
@@ -198,12 +198,24 @@ function count(cases) {
   return r
 }
 
+function requirementChecks(b) {
+  function checkFor(enabled,code) {
+    if(!enabled)return {state:'unset',missing:null}
+    const missing=b.data.cases.filter(c=>has(c,code)).length
+    return {state:missing?'missing':'complete',missing}
+  }
+  return {required:checkFor(b.config.required.length,'missing_modality'),
+    maskFor:checkFor(b.config.maskFor,'missing_mask')}
+}
+
 function summarize(b) {
   const r = count(b.rows)
   const classes = b.config.useDirectoryLabels ? directoryCounts(b.rows,b.byCase) : null
   const {pass,miss,review,pairedCounts}=b.totals
   return {...r, total:b.data.cases.length, shown:b.rows.length, files:b.data.fileCount,
     batch:{pass,miss,review,pairedCounts:{...pairedCounts}},
+    requirementChecks:requirementChecks(b),invalidatedFilters:publicInvalidations(b),
+    ...(b.lastReview?{lastReview:{action:b.lastReview.action,included:b.rows.some(c=>c.id===b.lastReview.id)}}:{}),
     steps:publicSteps(b), manualCount:Object.keys(b.manual).length, ...(b.reviewReset?{reviewReset:true}:{}),
     hasDirectoryLabels:!!classes,
     ...(classes ? {directoryLabels:[...classes.values()].reduce((n,k)=>n+k,0),directoryClasses:classes.size}:{}),
@@ -254,7 +266,7 @@ export function createCatalog(engine, safeRoot, demo) {
   function activeRoot(sessionId) {
     if (!draftFor(sessionId) && !busy.has(sessionId)) return batches.get(sessionId)?.root
   }
-  function organize({sessionId,plan,required,maskFor,manifest,labelColumn,clearRequirements=false,signal}) {
+  function organize({sessionId,plan,required,maskFor,manifest,labelColumn,clearRequirements=false,clearMaskFor=false,signal}) {
     signal?.throwIfAborted()
     check(!busy.has(sessionId),'正在更新清单，请稍后再试。')
     const draft=draftFor(sessionId)
@@ -265,7 +277,7 @@ export function createCatalog(engine, safeRoot, demo) {
     // Reinterpreting names is independent of the protocol and the temporary cohort.
     // Retain the original manifest *argument*, not an auto-discovered label-only table.
     required=clearRequirements ? [] : required?.length ? required : saved?.required||[]
-    maskFor=clearRequirements ? '' : maskFor || saved?.maskFor || ''
+    maskFor=clearRequirements||clearMaskFor ? '' : maskFor || saved?.maskFor || ''
     manifest=manifest || saved?.manifest || ''
     labelColumn=labelColumn || saved?.labelColumn || ''
     check(!maskFor || required.includes(maskFor),'原标注目标不在必需序列中，请明确新目标或先取消检查要求。')
@@ -303,7 +315,7 @@ export function createCatalog(engine, safeRoot, demo) {
       const coverage = count(inventory).modalityCounts
       const observed = inventory.length<5 ? [] : Object.keys(coverage).filter(m=>coverage[m]>=inventory.length*.8).sort()
       const b = {root, config, data, previews, reviews, byCase, directories, rows:data.cases, filters:[],
-        steps:[], manual:{}, rules:{required,maskFor,manifest,labelColumn},
+        steps:[], invalidatedFilters:[], manual:{}, rules:{required,maskFor,manifest,labelColumn},
         revision:randomUUID(), token:randomUUID(), totals, observed,
         missingObserved:observed.length ? inventory.filter(c=>!covered(c,observed)).length : 0}
       if(previous) await restore(b,previous,signal)
@@ -348,20 +360,42 @@ export function createCatalog(engine, safeRoot, demo) {
       b.data.warnings.push('病例分组、文件或候选关系已变化，无法沿用的人工对应已撤下，请重新确认。')
     }
     b.totals=count(b.data.cases)
-    try { Object.assign(b,replayFilters(b,previous.filters)) }
-    catch(e) {
-      if(!(e instanceof FilterError)) throw e
-      b.data.warnings.push('新规则下部分筛选条件不再适用，已恢复全部，请重新筛选。')
-    }
+    Object.assign(b,reconcileFilters(b,previous.filters))
+    const last=previous.lastReview
+    if(last?.action==='confirm' && b.manual[last.mask]===previous.manual[last.mask] &&
+        b.manual[last.mask] && b.reviews.has(last.id)) b.lastReview=last
+  }
+  // Only an excluded item in the current ordered trace can open this path.
+  // Its source snapshot is private, and no preview ever changes b.rows.
+  function excludedCase(b,id) {
+    check(typeof id==='string' && b.reviews.has(id) &&
+      b.steps.some(step=>step.removed.some(r=>r.id===id)), '该组不在当前可复核的排除明细中。')
+    const row=b.data.cases.find(c=>c.id===id)
+    check(row,'清单已更新，请重新选择。')
+    return row
+  }
+  function reviewScope(sessionId,b,p) {
+    check(!busy.has(sessionId) && !draftFor(sessionId) && p.token===b.token && p.revision===b.revision,
+      '清单已更新，请重新选择。')
+  }
+  function trialRequest(b,row,p) {
+    const {image,mask,index=null}=p
+    const snapshot=b.reviews.get(row.id)
+    const item=row.masks.find(m=>m.path===mask)
+    check(!p.reviewCrop && typeof image==='string' && typeof mask==='string' &&
+      snapshot?.candidates?.[mask]?.includes(image) && item?.eligible?.includes(image) &&
+      ['ambiguous','unmatched'].includes(item.state),'请在当前组选择待复核的标注和候选影像。')
+    check(index===null || (Number.isSafeInteger(index)&&index>=0&&index<100000),'切片位置无效。')
+    return {op:'reviewPreview',root:b.root,image,mask,index,snapshot,
+      required:b.rules.required,maskFor:b.rules.maskFor,layout:b.config.layout}
   }
   async function review(sessionId,b,p,signal) {
-    const {token,revision,mask,image}=p
-    check(!busy.has(sessionId) && !draftFor(sessionId) && token===b.token && revision===b.revision,
-      '清单已更新，请重新选择。')
-    const row=b.rows.find(c=>c.masks.some(m=>m.path===mask))
+    const {mask,image,reviewId}=p
+    reviewScope(sessionId,b,p)
+    const row=reviewId===undefined?b.rows.find(c=>c.masks.some(m=>m.path===mask)):excludedCase(b,reviewId)
     const match=row?.masks.find(m=>m.path===mask)
     const decided=Object.hasOwn(b.manual,mask)
-    check(match && typeof image==='string' && (image ?
+    check(match && typeof mask==='string' && typeof image==='string' && (image ?
       (decided || ['ambiguous','unmatched'].includes(match.state)) && match.eligible?.includes(image) :
       decided),'请指定当前分组中可复核的候选影像，或撤销已有对应。')
     const manual={...b.manual}
@@ -373,7 +407,10 @@ export function createCatalog(engine, safeRoot, demo) {
     try {
       await recheck(next,row,manual,signal)
       check(batches.get(sessionId)===b,'清单已更新，请重试。')
+      if(image) check(next.data.cases.find(c=>c.id===row.id)?.masks.some(m=>
+        m.path===mask && m.image===image && m.state==='ok'),'所选对应未通过标注或空间检查，请核对底图。')
       next.totals=count(next.data.cases)
+      next.lastReview={id:row.id,mask,action:image?'confirm':'undo'}
       Object.assign(next,replayFilters(next,b.filters))
       commit(sessionId,next)
       return {revision:next.revision,token:next.token}
@@ -423,6 +460,11 @@ export function createCatalog(engine, safeRoot, demo) {
       return b ? {revision:b.revision, total:b.data.cases.length, shown:b.rows.length} : null
     }
     const b = current(sessionId)
+    if (method==='sessionReviewDetails') {
+      reviewScope(sessionId,b,p)
+      const row=excludedCase(b,p.id)
+      return b.config.useDirectoryLabels ? {...row,directoryLabel:b.byCase.get(row.id)||''} : row
+    }
     if (method==='sessionReview') return review(sessionId,b,p,signal)
     if (method==='sessionExportAck') {
       if (!p.exportRequest || p.exportRequest!==b.exportRequest || b.revision!==p.revision ||
@@ -433,7 +475,9 @@ export function createCatalog(engine, safeRoot, demo) {
     if (method==='sessionReport') {
       return {revision:b.revision, config:b.config, filters:b.filters, token:b.token,
         totals:b.totals, filteredTotals:count(b.rows), total:b.data.cases.length, fileCount:b.data.fileCount,
-        steps:b.steps, manual:{...b.manual}, reviewReset:!!b.reviewReset,
+        requirementChecks:requirementChecks(b),invalidatedFilters:b.invalidatedFilters,
+        steps:b.steps.map(step=>({...step,removed:step.removed.map(r=>b.reviews.has(r.id)?{...r,reviewable:true}:r)})),
+        manual:{...b.manual}, reviewReset:!!b.reviewReset,
         exportRequest:Date.now()<b.exportUntil?b.exportRequest:undefined,
         directoryOptions:b.config.useDirectoryLabels ? [...b.directories].map(([value,count])=>({value,count})) : [],
         directoryCoverage:b.config.useDirectoryLabels ? b.byCase.size : 0,
@@ -468,10 +512,17 @@ export function createCatalog(engine, safeRoot, demo) {
     }
     if (method==='sessionPreview') {
       check(b.token===p.token,'影像不在当前清单，请重新选择。')
-      const request=previewRequest(b,p)
+      let request
+      if(p.reviewId!==undefined||p.trial) {
+        reviewScope(sessionId,b,p)
+        const row=(p.trial && b.rows.find(c=>c.id===p.reviewId)) || excludedCase(b,p.reviewId)
+        request=p.trial===true ? trialRequest(b,row,p) : previewRequest({...b,rows:[row]},p)
+      } else request=previewRequest(b,p)
       check(await safeRoot(b.root)===b.root,'目录已改变，请重新检查。')
       check(batches.get(sessionId)===b && !busy.has(sessionId) && !draftFor(sessionId),'清单已更新，请重试。')
-      return engine.run(request,signal)
+      const result=await engine.run(request,signal)
+      check(batches.get(sessionId)===b && !busy.has(sessionId) && !draftFor(sessionId),'清单已更新，请重试。')
+      return result
     }
     throw new Error('请求不受支持。')
   }

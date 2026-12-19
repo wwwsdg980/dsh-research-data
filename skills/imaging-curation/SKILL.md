@@ -16,7 +16,11 @@ description: 在 DSH 中理解科研影像目录和命名，按病例、分类�
 3. 证据清楚时，在同一轮用返回的 `layoutId` 调用 `organize_imaging_data`，传入病例层、标签层和序列层。无需再次传目录。没有明确标签用 `labelLevel=0`。仅在用户要求核查指定序列、表格或标注时才传额外要求。不要自行增加纳入标准。
 4. 如果有两种会改变归组的解释，简短询问关键区别。例子是某一层表示采集中心还是病例类别。临时词码 K1 等仅限本批，用户可在右栏本机核对原词。不要凭出现次数猜测序列或标注语义。确认后用 `aliases` 映射非标准序列词，或用 `maskCodes` 指定额外标注词。遇到拒绝授权时停止。目录已变化或编号过期则重新探查。
 
-同一目录只修改归组方式时，省略 `required`、`maskFor`、`manifest`、`labelColumn`，保留原课题要求和名单。只有用户明确取消必需序列和标注目标才传 `clearRequirements=true`。恢复全部仅清除临时筛选。新目录不带入之前的要求和人工指定。若返回 `reviewReset=true`，说明分组变化后原对应关系无法可靠沿用，提醒用户在右栏重新确认。
+K1、K2 等是本次探查自动生成的临时代号，原词只在本机右栏「词码对照」出现。对用户说明代号来源和出现位置，不把代号当作真实文件夹名、模态或标签。无法确认的期相不要强行映射为同一种模态。
+
+同一目录只修改归组方式时，省略 `required`、`maskFor`、`manifest`、`labelColumn`，保留原课题要求和名单。取消整套课题要求传 `clearRequirements=true`，仅取消指定标注要求传 `clearMaskFor=true`。恢复全部仅清除临时筛选。新目录不带入之前的要求和人工指定。若返回 `reviewReset=true`，提醒用户在右栏重新确认。
+
+检查要求变更后，按 `invalidatedFilters` 逐项说明移除的条件和原因，保留其他条件并按最新 `steps` 报告。整批 `requirementChecks.required` 和 `requirementChecks.maskFor` 分别核对必需序列和指定标注。unset 表示未设置，无法判断，不能答为 0 组缺失。complete 表示已检查且未发现该项缺失。missing 表示有缺失。查缺必需序列用 missing_modality，查必需序列齐全用 complete_modalities，查缺指定标注用 missing_mask。依据不足时引导用户设置，不自行更换筛选条件。
 
 ## 如何判断
 
@@ -50,6 +54,8 @@ description: 在 DSH 中理解科研影像目录和命名，按病例、分类�
 - `total` 是整批组数，`shown` 是当前候选组数。按 `steps` 返回的顺序报告每步的 `label`、`before`、`remaining`、`excluded` 和 `reasons`，每步以上一步剩余组数为起点。仅引用本机计算结果，不自行估算或重复扣减。请用户在右栏展开筛选过程核对被排除的组。候选组数不能直接当作患者人数。
 
 ## 人工复核和导出
+
+「筛选过程」里可以直接复核有候选底图的排除组。试叠加和取消都不影响候选清单。问刚才确认的数据是否纳入时，调用 `describe_imaging_data({})`，以 `lastReview.action` 区分 confirm（确认）和 undo（撤销），以 `lastReview.included` 判断该组目前是否在候选中。没有此记录时说明无法判断。不要猜测编号，提示在右栏或本机 CSV 核对。
 
 人工指定由用户在当前会话右栏完成，只确定对应关系，仍需核验标注和空间一致性。用户复核后问「现在还有多少组需要复核」时重新调用 `describe_imaging_data({})`。整批使用 `batch.review` 和 `batch.pairedCounts`，当前筛选使用外层 `review` 和 `pairedCounts`。有筛选且范围不明确时分别说明两者，不要清空筛选。整批的 `manualCount` 是人工指定数，不等于通过数。左侧独立页面的操作不代表当前会话已确认。
 

@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from scan import probe_layout, review_group, scan
-from preview import preview
+from preview import preview, review_preview
 from ra_core import check_root, ensure_unlinked
 
 ID_COLUMNS = ('case_id', '研究编号', '病例编号', 'id')
@@ -148,6 +148,8 @@ def run(arg, progress=None):
         return probe_layout(root)
     if arg['op'] == 'review':
         return review_group(root, arg)
+    if arg['op'] == 'reviewPreview':
+        return review_preview(root, arg)
     if arg['op'] == 'preview':
         return preview(root, arg['image'], arg.get('mask') or '', arg.get('index'),
                        arg.get('reviewOffset'), layout=arg.get('layout'),

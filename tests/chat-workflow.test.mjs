@@ -109,3 +109,57 @@ test('same-directory reorganization preserves requirements and roster unless exp
   assert.equal(after.config.manifest,previous.manifest)
   assert.deepEqual(after.labelFields,['outcome'])
 })
+
+test('P007 and P003 issue filters expire individually, with explicit guidance even through chat',async t=>{
+  const {call,report,filter,slash,describe}=fixture(t)
+  const reset=async options=>{
+    const {layoutId}=await call('probe_imaging_layout')
+    return call('organize_imaging_data',{layoutId,caseLevel:1,labelLevel:0,...options})
+  }
+  for(const [label,issue,id,key] of [['缺指定标注','missing_mask','P007','maskFor'],
+    ['缺必需序列','missing_modality','P003','required']]){
+    await slash('示例')
+    assert.deepEqual((await describe()).requirementChecks[key],{state:'missing',missing:1})
+    await slash(label)
+    assert.deepEqual((await report()).cases.map(r=>r.id),[id])
+    const cleared=await reset({clearRequirements:true})
+    assert.equal(cleared.shown,9)
+    assert.deepEqual(cleared.requirementChecks[key],{state:'unset',missing:null})
+    assert.deepEqual(cleared.steps,[])
+    const local=await report()
+    assert.deepEqual(cleared.invalidatedFilters,[{label,reason:local.invalidatedFilters[0].reason}])
+    assert.match(cleared.invalidatedFilters[0].reason,/尚未设置.*无法判断/)
+    assert.match(await slash(label,'error'),/无法判断/)
+    await assert.rejects(filter({issue}),/无法判断/)
+    assert.equal((await report()).revision,local.revision)
+  }
+  await slash('示例')
+  await slash('缺指定标注')
+  const noMask=await reset({clearMaskFor:true})
+  assert.equal(noMask.requirementChecks.required.state,'missing')
+  assert.equal(noMask.requirementChecks.maskFor.state,'unset')
+  assert.deepEqual(noMask.invalidatedFilters.map(f=>f.label),['缺指定标注'])
+  const complete=await reset({required:['T2']})
+  assert.deepEqual(complete.requirementChecks.required,{state:'complete',missing:0})
+  assert.equal((await filter({issue:'missing_modality'})).shown,0)
+  assert.deepEqual((await report()).filters,[{issue:'missing_modality'}])
+})
+
+test('reorganizing preserves the order of remaining study filters and the current manual decision',async t=>{
+  const {call,report,catalog,slash,describe}=fixture(t)
+  await slash('示例')
+  const {revision,token}=await report()
+  await catalog.rpc('sessionReview',{sessionId:'synthetic-session',revision,token,
+    mask:'P006/T2_mask.nii.gz',image:'P006/T2_b.nii.gz'})
+  for(const s of ['影像 T1','必需序列齐全','字段 结局','配对 T2'])await slash(s)
+  const {layoutId}=await call('probe_imaging_layout')
+  const result=await call('organize_imaging_data',{layoutId,caseLevel:1,labelLevel:0,clearRequirements:true})
+  assert.deepEqual(result.steps.map(s=>s.label),['有 T1 影像','结局已填写','T2 配对'])
+  assert.deepEqual(result.steps.map(s=>s.remaining),[7,6,4])
+  assert.deepEqual(result.invalidatedFilters.map(f=>f.label),['必需序列齐全'])
+  assert.deepEqual(result.lastReview,{action:'confirm',included:true})
+  assert.equal(result.manualCount,1)
+  assert.deepEqual(result,await describe())
+  await slash('全部')
+  assert.equal((await describe()).manualCount,1)
+})

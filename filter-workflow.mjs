@@ -40,30 +40,77 @@ const validText = (s,max) => typeof s==='string' && s.trim().length>0 && s.lengt
   !/[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/.test(s)
 const plain = value => value && typeof value==='object' && [null,Object.prototype].includes(Object.getPrototypeOf(value))
 
+// A missing prerequisite is different from an available check matching zero
+// groups. Only these fixed reasons can cross the local / model boundary.
+const unavailable={
+  required:'尚未设置必需序列，无法判断。请先指定必需序列。',
+  maskFor:'尚未设置标注目标，无法判断。请先指定需要标注的序列。',
+  roster:'未提供应收名单，无法判断。请先指定应收名单。',
+  fields:'尚未核对病例表字段，请先指定名单和所需列。',
+  field:'未找到唯一匹配的病例表字段，请核对已检查的列名。',
+  labels:'尚未核对病例表标签，请先指定名单及标签列。',
+  directory:'未识别到独立的目录标签，请先核对标签层。',
+  directoryValue:'未找到该目录标签，请核对标签层和类别。',
+  folder:'本批没有该目录分组，请核对分组来源。',
+  observed:'本批未识别出常见序列，请明确指定需要检查的序列。',
+  nifti:'本批没有可核对的 NIfTI 资料，无法按指定序列筛选。'
+}
+
+function unavailableReason(b,f) {
+  const {issue}=f
+  const fields=b.data.labelFields??[]
+  if (['missing_modality','complete_modalities'].includes(issue) && !b.config.required?.length)
+    return unavailable.required
+  if (issue==='missing_mask' && !b.config.maskFor) return unavailable.maskFor
+  if (['absent_case','extra_case'].includes(issue) && !b.data.isRoster) return unavailable.roster
+  if (['missing_label','has_label'].includes(issue) && !fields.length) return unavailable.labels
+  if (f.fields) {
+    if (!fields.length) return unavailable.fields
+    if (fields.filter(name=>name===f.fields[0]).length!==1) return unavailable.field
+  }
+  if (f.directoryLabel || ['missing_directory_label','has_directory_label'].includes(issue)) {
+    if (!b.config.useDirectoryLabels || !b.directories?.size) return unavailable.directory
+    if (f.directoryLabel && !b.directories.has(f.directoryLabel)) return unavailable.directoryValue
+  }
+  if (f.folderGroup && !b.totals.folderCounts?.[f.folderGroup]) return unavailable.folder
+  if (issue==='missing_observed' && !b.observed?.length) return unavailable.observed
+  // A supported, explicitly named NIfTI series can be absent from every
+  // group. Such a query is still meaningful without project requirements.
+  if (f.modality || Object.hasOwn(sequenceLabels,Object.keys(f)[0])) {
+    const nifti=b.data.cases.some(c=>inventoryCase(c) && (c.images.some(i=>i.format==='NIfTI') ||
+      c.masks.some(m=>!m.dicomImage && !m.dicomFolderHint)))
+    if (!nifti) return unavailable.nifti
+  }
+}
+
+function validateDependencies(b,items) {
+  for (const f of items) {
+    const reason=unavailableReason(b,f)
+    check(!reason,reason)
+  }
+  return items
+}
+
 function fieldFor(b,input) {
-  check(validText(input,128),'请指定有效的病例表字段。')
-  const fields=b.data.labelFields
-  check(fields.length,'尚未核对病例表字段，请先指定名单和所需列。')
+  const fields=b.data.labelFields??[]
+  check(fields.length,unavailable.fields)
   const name=input.trim().toLowerCase()
   const exact=fields.filter(f=>f.toLowerCase()===name)
   // Prefer an actual header. An alias must resolve to exactly one checked column.
   const alias=knownField(name)
   const matches=exact.length || !alias ? exact : fields.filter(f=>knownField(f)===alias)
-  check(matches.length===1,'未找到唯一匹配的病例表字段，请核对已检查的列名。')
+  check(matches.length===1,unavailable.field)
   return matches[0]
 }
 
-function issueFor(b,code) {
+function issueFor(b,code,replaying) {
   check(typeof code==='string' && Object.hasOwn(issues,code),'请选择支持的筛选问题。')
-  if (['missing_label','has_label'].includes(code) && !b.data.labelFields.length) {
+  // Resolve a generic label request once. An existing table-label filter
+  // must never silently become a directory-label filter after a rescan.
+  if (!replaying && ['missing_label','has_label'].includes(code) && !b.data.labelFields?.length) {
     check(b.config.useDirectoryLabels,'未识别目录标签，也未核对病例表标签。请指定名单及标签列后重新检查。')
     return code==='has_label'?'has_directory_label':'missing_directory_label'
   }
-  if (['missing_directory_label','has_directory_label'].includes(code))
-    check(b.config.useDirectoryLabels,'未识别到独立的目录标签。')
-  if (code==='absent_case') check(b.data.isRoster,'未提供应收名单，无法判断整例未收。')
-  if (code==='complete_modalities') check(b.config.required.length,'请先指定必需序列。')
-  if (code==='missing_observed') check(b.observed.length,'本批未识别出常见序列，请明确指定需要检查的序列。')
   return code
 }
 
@@ -75,21 +122,27 @@ function sequence(value) {
 
 // Split multi-select requests into independently removable chips. The legacy
 // missing_modality + modality pair is a single missing-sequence condition.
-function conditions(b,filter) {
+function conditions(b,filter,replaying=false) {
   check(plain(filter))
   const result=[]
   for(const [key,value] of Object.entries(filter)) {
     if (Object.hasOwn(sequenceLabels,key) || key==='fields') {
       check(Array.isArray(value) && value.length>0 && value.length<=maxConditions,
         key==='fields'?'请选择病例表字段。':'请选择已识别序列。')
-      for (const v of value) result.push({[key]:[key==='fields'?fieldFor(b,v):sequence(v)]})
+      for (const v of value) {
+        if (key==='fields') {
+          check(validText(v,128),'请指定有效的病例表字段。')
+          // Stored columns are exact headers, never aliases for a new column.
+          result.push({fields:[replaying?v:fieldFor(b,v)]})
+        } else result.push({[key]:[sequence(v)]})
+      }
     } else if (key==='status') {
       if (value==='all') continue
       check(typeof value==='string' && Object.hasOwn(statuses,value),'请选择有效的整组状态。')
       result.push({status:value})
     } else if (key==='issue') {
       if (value==='missing_modality' && Object.hasOwn(filter,'modality')) continue
-      result.push({issue:issueFor(b,value)})
+      result.push({issue:issueFor(b,value,replaying)})
     } else if (key==='modality') {
       check(!Object.hasOwn(filter,'issue') || filter.issue==='missing_modality','序列筛选仅用于查找缺少该序列的病例。')
       result.push({modality:sequence(value)})
@@ -97,14 +150,13 @@ function conditions(b,filter) {
       check(validText(value,128),'请提供有效的研究编号。')
       result.push({query:value.trim()})
     } else if (key==='directoryLabel') {
-      check(b.config.useDirectoryLabels,'未识别到独立的目录标签。')
-      check(validText(value,255) && !/[\\/]/.test(value) && b.directories.has(value),'未找到该目录标签。')
+      check(validText(value,255) && !/[\\/]/.test(value),'请提供有效的目录标签。')
       result.push({directoryLabel:value})
     } else if (key==='folderGroup') {
-      check(['HGG','LGG'].includes(value) && b.totals.folderCounts[value]>0,'本批没有该目录分组。')
+      check(['HGG','LGG'].includes(value),'请选择支持的来源分组。')
       // A legacy HGG/LGG shortcut and a directory-label chip can refer to
       // different levels. Merge only when they identify the very same rows.
-      const sameLabel=b.config.useDirectoryLabels && b.directories.has(value) &&
+      const sameLabel=!replaying && b.config.useDirectoryLabels && b.directories.has(value) &&
         b.data.cases.every(c=>(c.folderGroup===value)===(b.byCase.get(c.id)===value))
       result.push(sameLabel ? {directoryLabel:value} : {folderGroup:value})
     } else throw new FilterError('包含不支持的筛选条件。')
@@ -256,13 +308,31 @@ function evaluate(b,filters) {
   return {rows,filters,steps}
 }
 
-function restore(b,filters) {
+function restoredConditions(b,filters) {
   check(Array.isArray(filters) && filters.length<=maxConditions)
-  return combine([],filters.flatMap(f=>conditions(b,f)))
+  const items=filters.flatMap(f=>conditions(b,f,true))
+  check(items.length<=maxConditions,'筛选条件过多，请先显示全部。')
+  return items
+}
+
+function restore(b,filters) {
+  return combine([],validateDependencies(b,restoredConditions(b,filters)))
 }
 
 export function replayFilters(b,filters) {
   return evaluate(b,restore(b,filters))
+}
+
+// Use only when checks or layout have changed. A normal, explicit request
+// must instead report a missing prerequisite and leave the old view intact.
+export function reconcileFilters(b,filters) {
+  const kept=[],invalidatedFilters=[]
+  for (const f of restoredConditions(b,filters)) {
+    const reason=unavailableReason(b,f)
+    if (reason) invalidatedFilters.push({label:labelFor(f,false,f.fields),reason})
+    else kept.push(f)
+  }
+  return {...evaluate(b,combine([],kept)),invalidatedFilters}
 }
 
 export function applyFilters(b,request={}) {
@@ -272,7 +342,7 @@ export function applyFilters(b,request={}) {
   check(typeof refine==='boolean')
   const operation=action===undefined ? (refine?'add':'replace') : action
   check(['add','replace','clear','remove'].includes(operation),'不支持该筛选操作。')
-  const items=conditions(b,filter)
+  const items=validateDependencies(b,conditions(b,filter))
   if (index!==undefined) {
     check(operation==='remove' && !Object.keys(filter).length && Number.isSafeInteger(index) &&
       index>=0 && index<b.filters.length,'请选择要移除的一项现有条件。')
@@ -299,7 +369,29 @@ const publicLabels=new Set([
   ...sequences.flatMap(m=>['缺 '+m+' 影像',...Object.values(sequenceLabels).map(label=>label(m))])
 ])
 const publicReasons=new Set([...Object.values(statuses),...Object.values(reasons)])
+const invalidationReasons=new Set(Object.values(unavailable))
 const count=value=>Number.isSafeInteger(value) && value>=0
+
+export function sanitizeInvalidations(items) {
+  const valid=ok=>check(ok,'筛选条件变更记录不可用，请在右栏核对。')
+  valid(Array.isArray(items) && items.length<=maxConditions)
+  const result=[]
+  for (const item of items) {
+    valid(plain(item))
+    const {label,reason}=item
+    valid(publicLabels.has(label) && invalidationReasons.has(reason))
+    result.push({label,reason})
+  }
+  return result
+}
+
+export function publicInvalidations(b) {
+  return sanitizeInvalidations((b.invalidatedFilters??[]).map(({label,reason})=>{
+    if (label.startsWith('目录标签 ') && !publicLabels.has(label)) label='指定目录标签'
+    if (label.startsWith('「') && label.endsWith('」已填写')) label='指定字段已填写'
+    return {label,reason}
+  }))
+}
 
 // Validate again at the agent boundary, including programmatic tool callers.
 // No pass-through spread of local rows, labels, column names or filters.

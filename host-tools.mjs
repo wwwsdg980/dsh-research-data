@@ -2,7 +2,7 @@ import {lstat, realpath} from 'node:fs/promises'
 import path from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {dicomModalities} from './catalog.mjs'
-import {FilterError,sanitizeSteps} from './filter-workflow.mjs'
+import {FilterError,sanitizeSteps,sanitizeInvalidations} from './filter-workflow.mjs'
 import {LayoutError,publicProfile,profileSchema,sequences as modalities} from './layout-plan.mjs'
 
 export const toolInject = ['tools', 'workingDirectory', 'workspaceRegistry']
@@ -193,7 +193,9 @@ function scanRules(args, inherit=false) {
   if (args.clearRequirements) {
     check(!required.length && !maskFor,'清除课题要求时请不要同时设置必需序列或标注目标。')
   }
+  check(!args.clearMaskFor || !maskFor,'取消标注目标时请不要同时指定标注目标。')
   return {...Object.fromEntries(Object.entries(rules).filter(([,v])=>v.length)),
+    ...(args.clearMaskFor ? {clearMaskFor:true} : {}),
     ...(args.clearRequirements ? {clearRequirements:true} : {})}
 }
 // Both the native tool and local shortcuts use the same action semantics.
@@ -239,6 +241,8 @@ const optionalCounts = ['files', 'received', 'completeModalities', 'unclassified
 const countFields = keys => Object.fromEntries(keys.map(k => [k, {type:'integer'}]))
 const countMapSchema = keys => ({type:'object', additionalProperties:false, properties:countFields(keys)})
 const records = properties => ({type:'array',items:{type:'object',additionalProperties:false,required:Object.keys(properties),properties}})
+const checkSchema={type:'object',additionalProperties:false,required:['state','missing'],properties:{
+  state:{type:'string',enum:['unset','complete','missing']},missing:{oneOf:[{type:'integer'},{type:'null'}]}}}
 const schema = {
   type:'object', additionalProperties:false, required:counts,
   properties:{
@@ -254,6 +258,11 @@ const schema = {
       Object.fromEntries(folderGroups.map(group => [group, countMapSchema(modalities)]))},
     steps:records({label:{type:'string'},...countFields(['before','remaining','excluded']),
       reasons:records({reason:{type:'string'},count:{type:'integer'}})}),
+    invalidatedFilters:records({label:{type:'string'},reason:{type:'string'}}),
+    requirementChecks:{type:'object',additionalProperties:false,required:['required','maskFor'],
+      properties:{required:checkSchema,maskFor:checkSchema}},
+    lastReview:{type:'object',additionalProperties:false,required:['action','included'],
+      properties:{action:{type:'string',enum:['confirm','undo']},included:{type:'boolean'}}},
     hasManifest:{type:'boolean'}, hasRequirements:{type:'boolean'}, hasDirectoryLabels:{type:'boolean'},
     exportRequested:{type:'boolean'},reviewReset:{type:'boolean'}
   }
@@ -297,11 +306,29 @@ function summary(result) {
     try {output.steps=sanitizeSteps(result.steps,output)}
     catch {throw new RequestError('筛选统计不可用，请在右侧核对清单。')}
   }
+  if (Object.hasOwn(result,'invalidatedFilters')) output.invalidatedFilters=sanitizeInvalidations(result.invalidatedFilters)
+  if (Object.hasOwn(result,'requirementChecks')) {
+    output.requirementChecks={}
+    for(const key of ['required','maskFor']) {
+      const {state,missing}=result.requirementChecks?.[key]??{}
+      check(state==='unset' && missing===null || state==='complete' && missing===0 ||
+        state==='missing' && Number.isSafeInteger(missing) && missing>0 && missing<=output.total,
+        '课题检查统计不可用，请在右栏核对。')
+      output.requirementChecks[key]={state,missing}
+    }
+  }
+  if (Object.hasOwn(result,'lastReview')) {
+    const {action,included}=result.lastReview??{}
+    check(['confirm','undo'].includes(action) && typeof included==='boolean','最近复核状态不可用，请在右栏核对。')
+    output.lastReview={action,included}
+  }
   return output
 }
 
 const meaning = 'total 和 files 是整批组数和文件数，shown 是当前匹配数。' +
   'batch 中的 pass、miss、review、pairedCounts 始终按整批统计，外层同名字段按当前筛选统计。查询整批无需清空筛选。' +
+  'requirementChecks 的 required 和 maskFor 是整批必需序列与指定标注检查。unset 未设置无法判断，complete 已检查无缺失，missing 有缺失。若 invalidatedFilters 非空，说明因规则变化移除的条件及原因。' +
+  'lastReview.action 为最近一次人工确认 confirm 或撤销 undo，included 是那组当前是否在候选清单中。编号仅在右栏和本机 CSV 核对。' +
   'steps 为当前生效的条件，按步报告 before、remaining、excluded、reasons。只用工具计算的组数，不推算入组人数。' +
   'manualCount 是整批人工指定的对应关系数，仍需通过非空和空间检查。reviewReset=true 表示原人工指定无法可靠沿用，提醒用户在右栏重新确认。' +
   '当前筛选中，dicomSeries、dicomFiles、dicomCases 分别是读头成功的 DICOM 序列套数、文件数、涉及组数。dicomModalities 按已识别模态统计套数。dicomPreviewableSeries 是可逐层预览的套数，dicomOverlayMasks 和 dicomOverlayCases 是几何核对通过的 Mask 份数和涉及组数（筛选 dicom_overlay）。像素按需解码，不能据此断言完整性或标注正确。' +
@@ -438,6 +465,7 @@ export function registerTools(ctx, manager, turns) {
         required:['code','modality'],properties:{code,modality:{type:'string',enum:modalities}}}},
       maskCodes:{type:'array',items:code,maxItems:24,description:'补充表示 Mask 的词码。'},
       clearRequirements:{type:'boolean',description:'取消必需序列和标注目标，保留原名单及标签列。与清空临时筛选无关。'},
+      clearMaskFor:{type:'boolean',description:'仅取消指定标注要求，保留必需序列、名单和标签列。'},
       required,manifest,
       maskFor:{...maskFor,enum:[...modalities,''],description:'要核对标注的序列，须包含在本次或沿用的必需序列中。'},
       labelColumn:{...labelColumn,description:'要检查的标签列，须有本次或沿用的名单。'}},

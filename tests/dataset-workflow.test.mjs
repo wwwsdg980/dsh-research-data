@@ -185,3 +185,114 @@ test('changed case invalidates old decisions, failed review keeps snapshot; expo
   assert.deepEqual(await Promise.all([download(),download()]),[true,false])
   assert.deepEqual(a.ops,['scan','review','review','layout','scan'])
 })
+
+test('excluded review is scoped, read-only until confirmation, and recomputes the original research conditions',async t=>{
+  const before=await hashes()
+  const session=start(t),a=session('A'),b=session('B')
+  await Promise.all([a.scan(),b.scan()])
+  const study={images:['T1','T2'],fields:['结局'],paired:['T2']}
+  a.edit(study)
+  b.edit(study)
+  const initial=await a.report()
+  const {token,revision}=initial
+  const auth={token,revision}, candidate={...auth,reviewId:'P006',image,mask}
+  const details=id=>a.rpc('sessionReviewDetails',{...auth,id})
+  const denied=['P001','P004','P005','P007','P009','other']
+  assert.deepEqual(initial.steps.flatMap(s=>s.removed.filter(v=>v.reviewable).map(v=>v.id)),['P006'])
+  for(const id of denied)await assert.rejects(details(id))
+  for(const op of ['sessionReviewDetails','sessionPreview','sessionReview']){
+    const args={...candidate,id:'P006',trial:op==='sessionPreview'}
+    await assert.rejects(b.rpc(op,args))
+    await assert.rejects(a.rpc(op,{...args,revision:'stale'}))
+    await assert.rejects(a.rpc(op,{...args,token:'stale'}))
+  }
+  const detail=await details('P006')
+  assert.equal(detail.id,'P006')
+  assert.doesNotMatch(JSON.stringify(detail),/reviewSource|digest|snapshot/)
+  await assert.rejects(a.review())
+  await assert.rejects(a.rpc('sessionPreview',{...candidate,mask:'',reviewId:undefined}))
+  await assert.rejects(a.rpc('sessionPreview',{...candidate,image:'P001/T2.nii.gz',mask:''}))
+  await assert.rejects(a.rpc('sessionPreview',candidate))
+  await assert.rejects(a.rpc('sessionPreview',{...candidate,trial:true,mask:'P005/T2_mask.nii.gz'}))
+  await assert.rejects(a.rpc('sessionReview',{...candidate,mask:'P004/T2_mask.nii.gz',image:'P004/T2.nii.gz'}))
+  for(const base of ['P006/T2_a.nii.gz',image]){
+    assert.ok((await a.rpc('sessionPreview',{...candidate,mask:'',image:base})).png)
+    const trial=await a.rpc('sessionPreview',{...candidate,trial:true,image:base})
+    assert.ok(trial.png && trial.overlay)
+  }
+  // Leaving the detail view sends no mutation request.
+  assert.deepEqual(await a.report(),initial)
+  assert.deepEqual(ids(initial),['P001','P002','P008'])
+  assert.equal(a.describe().manualCount,0)
+  assert.equal(a.askExport().shown,3)
+  await assert.rejects(a.rpc('sessionReview',candidate))
+  await a.review({reviewId:'P006'})
+  const reviewed=await a.report()
+  assert.deepEqual(ids(reviewed),['P001','P002','P006','P008'])
+  assert.deepEqual(reviewed.filters,initial.filters)
+  assert.deepEqual(reviewed.steps.map(s=>s.remaining),[7,7,6,4])
+  assert.deepEqual(reviewed.steps.at(-1).removed.map(v=>v.id),['P004','P005'])
+  assert.deepEqual(a.describe().lastReview,{action:'confirm',included:true})
+  assert.deepEqual(totals(a.describe().batch),[4,3,2,5])
+  assert.equal(a.askExport().shown,4)
+  await assert.rejects(details('P006'))
+  assert.deepEqual(ids(await b.report()),ids(initial))
+  assert.equal(b.describe().lastReview,undefined)
+  await a.review({image:''})
+  assert.deepEqual(a.describe().lastReview,{action:'undo',included:false})
+  const reverted=await a.report()
+  assert.deepEqual(reverted.filters,initial.filters)
+  assert.deepEqual(reverted.steps,initial.steps)
+  assert.deepEqual(ids(reverted),ids(initial))
+  assert.equal(a.askExport().shown,3)
+  assert.equal(a.ops.filter(op=>op==='scan').length,2)
+  assert.deepEqual(await hashes(),before)
+})
+
+test('a resolved pair cannot override another exclusion and can be undone from that step',async t=>{
+  const a=start(t)('still-excluded')
+  await a.scan()
+  a.edit({paired:['T2'],status:'miss'})
+  const initial=await a.report()
+  assert.deepEqual(ids(initial),['P003'])
+  assert.ok(initial.steps[0].removed.some(v=>v.id==='P006' && v.reviewable))
+  await a.review({reviewId:'P006'})
+  const r=await a.report()
+  assert.deepEqual(r.filters,initial.filters)
+  assert.deepEqual(ids(r),['P003'])
+  assert.deepEqual(r.steps.map(s=>s.remaining),[5,1])
+  assert.ok(r.steps[1].removed.some(v=>v.id==='P006' && v.reviewable && v.reason==='未见异常'))
+  assert.deepEqual(a.describe().lastReview,{action:'confirm',included:false})
+  await a.review({reviewId:'P006',image:''})
+  assert.deepEqual((await a.report()).steps,initial.steps)
+})
+
+test('an excluded candidate changed on disk cannot be trialled or confirmed',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'review-candidate-'))
+  t.after(()=>rm(dir,{recursive:true,force:true}))
+  await cp(root,dir,{recursive:true})
+  const a=start(t)('changed')
+  await a.scan({root:dir})
+  a.edit({paired:['T2']})
+  const original=await a.report()
+  const {revision,token}=original
+  await utimes(join(dir,mask),1000,1000)
+  const args={revision,token,reviewId:'P006',image,mask}
+  await assert.rejects(a.rpc('sessionPreview',{...args,trial:true}),/变化/)
+  await assert.rejects(a.rpc('sessionReview',args),/变化/)
+  assert.deepEqual(await a.report(),original)
+})
+
+test('an in-flight base preview cannot outlive a filter change',async t=>{
+  const engine=worker()
+  const sessionId='concurrent'
+  const app=createService({},{close:()=>engine.close(),async run(req,...args){
+    const result=await engine.run(req,...args)
+    if(req.op==='preview')app.catalog.filter({sessionId,filter:{status:'miss'}})
+    return result
+  }})
+  t.after(()=>app.close())
+  await app.catalog.scan({...rules,sessionId})
+  const {token}=await app.call('sessionReport',{sessionId})
+  await assert.rejects(app.call('sessionPreview',{sessionId,token,image:'P001/T2.nii.gz'}),/更新/)
+})
