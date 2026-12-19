@@ -10,31 +10,55 @@
     function layoutText(l){
       const c=l.caseLevel===-1?'文件名首词':l.caseLevel===0?'自动识别':'第 '+l.caseLevel+' 层'
       return ['病例取'+c,l.labelLevel?'标签取第 '+l.labelLevel+' 层':'不取目录标签',
+        ...(l.splitLevel?['数据划分取第 '+l.splitLevel+' 层']:[]),
         l.sequenceLevel?'序列取第 '+l.sequenceLevel+' 层':'序列自动识别',
         ...Object.entries(l.aliases).map(([key,v])=>key+' → '+v),...l.maskTokens.map(k=>k+' → Mask')].join(' · ')
     }
 
+    function Sidecars({counts:s}){
+      const n=(s?.nifti||0)+(s?.dicom||0)
+      if(!n)return null
+      return <div className="hint"><b>疑似辅助文件 {n} 个</b> · NIfTI {s.nifti||0}，DICOM {s.dicom||0}
+        {!!s.folders&&'，涉及 '+s.folders+' 个一级目录'}。检测到 AppleDouble 文件头，未计入可读数据。原件保留在原处。</div>
+    }
     function Structure({data:d,cancel,busy}){
       const p=d.profile
+      // Unknown words are highlighted locally. Never ask users to decode
+      // transport aliases, even in a naming pattern or in the explanatory copy.
+      const templates=p.patterns.filter(v=>!/(^|[_/])K\d+([._/]|$)/.test(v.pattern)).slice(0,8)
+      const levels=(d.groups||[]).filter(g=>{
+        const level=p.levels.find(l=>l.level===g.level)
+        return level&&!level.caseHints&&!level.uidHints&&!level.siteHints
+      })
+      const names=(d.words||[]).filter(w=>!levels.some(g=>g.names.includes(w.value)))
       return <div className="rd-inventory">
         <header><div><h1 title={d.title}>{d.title}</h1><p>目录结构已读取 · 等待对话整理</p></div></header>
         <section className="box rd-plan">
           <h2>目录结构</h2>
-          <div>{p.nifti} 份 NIfTI · {p.dicom} 个 DICOM 文件</div>
-          <div className="note">仅清点路径和大小。整理时读取 DICOM 序列头。</div>
+          <div>按文件名发现 NIfTI {p.nifti} 份 · DICOM {p.dicom} 个</div>
+          <div className="note">目录和文件名仅提供分组线索。病例数、检查次数与标注关系待核对。</div>
+          <Sidecars counts={p.sidecars}/>
           {!!(p.emptyDicom||p.emptyNifti)&&<div className="hint">零字节文件 · DICOM {p.emptyDicom} 份，NIfTI {p.emptyNifti} 份。会保留病例分组并单独统计异常。</div>}
           {!!p.blocked&&<div className="hint">{p.blocked} 个链接或无法读取的项目已跳过。</div>}
-          {p.levels.map(l=><div className="rd-level" key={l.level}><b>第 {l.level} 层</b><span>{l.groups} 个目录</span><span>{l.directFiles} 份直接存放</span></div>)}
+          {p.levels.map(l=><div key={l.level}>
+            <div className="rd-level"><b>第 {l.level} 层</b><span>{l.groups} 个目录</span><span>{l.directFiles} 份直接存放</span></div>
+            {!!l.mixedGroups&&<p className="note">混合格式 {l.mixedGroups} · 仅 NIfTI {l.niftiOnlyGroups} · 仅 DICOM {l.dicomOnlyGroups}</p>}
+            {!!l.dualPhaseGroups&&<p className="note">{l.dualPhaseGroups} 个目录下同时出现动脉期和静脉期，待核对是否同次检查。</p>}
+          </div>)}
           {!p.levels.length&&<div>文件直接位于所选目录下</div>}
+          {!!p.candidateMasks&&<div className="hint">发现 {p.candidateMasks} 个疑似标注文件名{!!p.candidateMaskSidecars&&'，其中 '+p.candidateMaskSidecars+' 个为疑似辅助文件'}。尚未确认用途或对应关系。</div>}
         </section>
-        <section className="box rd-plan">
+        {!!(levels.length||names.length)&&<section className="box rd-plan">
+          <h2>命名线索 · 仅本机</h2>
+          {levels.map(g=><div className="rd-level" key={g.level}>
+            <b>第 {g.level} 层</b><span>{g.names.join('、')}</span></div>)}
+          {!!names.length&&<div className="rd-words">{names.map(t=><span key={t.code}>{t.value}</span>)}</div>}
+          <p className="note">可在对话里说明这些名称的用途，例如「第一层是数据划分」。无需发送个人信息。</p>
+        </section>}
+        {!!templates.length&&<section className="box rd-plan">
           <h2>模型可见的命名模板</h2>
-          {p.patterns.slice(0,8).map(v=><div className="rd-level" key={v.pattern}><code>{v.pattern}</code><b>{v.count}</b></div>)}
+          {templates.map(v=><div className="rd-level" key={v.pattern}><code>{v.pattern}</code><b>{v.count}</b></div>)}
           <p className="note">CASE 表示可能的病例编号，UID 表示序列标识样式，UNK 表示隐藏的词。只展示最常见的模板。</p>
-        </section>
-        {!!d.words.length&&<section className="box rd-plan"><h2>词码对照 · 仅本机</h2>
-          {d.words.map(t=><div className="rd-level" key={t.code}><b>{t.code}</b><span>{t.value}</span></div>)}
-          <p className="note">在对话里只说代号和含义就够了，例如「K1 是 T2」。</p>
         </section>}
         <div className="hint">整理过程中无需再发消息。如果只读取了结构，可以继续说「把这批数据按病例整理到右侧」，也可以补充每一层的用途。</div>
         {d.hasPrevious&&<button disabled={busy} onClick={cancel}>返回上次清单</button>}
@@ -196,6 +220,50 @@
       </div>
     }
 
+    function SeriesList({row:r,image,dicom,select,missing}){
+      const studies=studiesOf(r)
+      const sections=new Map()
+      for(const item of r.images){
+        const key=item.studyKey||''
+        if(!sections.has(key))sections.set(key,new Map())
+        const group=sections.get(key)
+        const phase=phaseTitle(item)
+        if(!group.has(phase))group.set(phase,[])
+        group.get(phase).push(item)
+      }
+      const hasPhase=r.images.some(phaseTitle)
+      const nav=ref(null)
+      effect(()=>{nav.current?.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest',inline:'nearest'})},[image])
+      function button(s){
+        const selected=s===image
+        const name=short(s.path).replace(/\.nii(\.gz)?$/i,'')
+        return isDicom(s)?<button key={s.path} className="rd-series" title={[s.seriesDescription,s.path].filter(Boolean).join(' · ')} aria-pressed={selected} onClick={()=>select(s)}>
+          <strong>{s.modality||'DICOM'} · 第 {dicom.indexOf(s)+1} 套</strong>
+          {!!s.seriesDescription&&<span className="rd-series-description">{s.seriesDescription}</span>}
+          <small>{s.seriesNumber?'序列 '+s.seriesNumber:'DICOM'} · {s.fileCount} 个文件</small>
+          <small>{r.masks.some(m=>m.dicomImage===s.path)?'可叠加 Mask':s.previewable?'可预览':'仅序列头'}</small>
+        </button>:<button key={s.path} className={s.maskCandidate?'rd-candidate':''} title={s.path} aria-pressed={selected} onClick={()=>select(s)}>
+          <strong>{seriesTitle(s)}</strong>
+          <small>{name===s.modality?'NIfTI':name}</small>
+          {r.masks.some(m=>m.image===s.path)&&<span>Mask</span>}
+        </button>
+      }
+      return <div className="rd-sequences" ref={nav}>
+        <h2>{hasPhase?'期相与序列':dicom.length?'序列':'模态'} <small>{r.images.length}</small></h2>
+        {[...sections].map(([study,group])=><React.Fragment key={study}>
+          {sections.size>1&&<div className="rd-study">{studyTitle(studies,{studyKey:study})}</div>}
+          {[...group].map(([phase,items])=><React.Fragment key={phase}>
+            {hasPhase&&<div className="rd-phase">{phase||'期相待核'}</div>}
+            {items.filter(isDicom).map(button)}
+            {items.filter(s=>!isDicom(s)&&!s.maskCandidate).map(button)}
+            {items.filter(s=>s.maskCandidate).map(button)}
+          </React.Fragment>)}
+        </React.Fragment>)}
+        {!r.absent&&missing.map(m=><button disabled key={m}>{dicom.length?'NIfTI ':''}{m} 缺失</button>)}
+        {!r.images.length&&<p className="note">{fileProblemText(r.fileProblems)||r.sidecarCount?'无可读影像':'未收到影像'}</p>}
+      </div>
+    }
+
     function CaseBrowser({data,chosen,pick,preview,focus,assign,busy,excluded}){
       const r=excluded?.row||data.cases[chosen]
       const [selected,setSeries]=state(focus), [query,search]=state('')
@@ -209,7 +277,9 @@
       const pending=r.masks.filter(m=>r.id!=='未分组'&&!maskTarget(m)&&m.eligible?.length&&m.nonzero!==0&&!m.overLimit&&
         ['ambiguous','unmatched'].includes(m.state))
       const unbound=r.masks.filter(m=>!maskTarget(m)&&!m.dicomFolderHint&&!pending.includes(m))
-      const reviewing=(selected?.id===r.id&&pending.find(m=>m.path===selected.review))||pending[0]
+      const applicable=pending.filter(m=>!image?.maskCandidate&&(!m.studyKey||m.studyKey===image?.studyKey)&&
+        (!m.phase||m.phase===image?.phase))
+      const reviewing=(selected?.id===r.id&&applicable.find(m=>m.path===selected.review))||applicable[0]
       const choice=selected?.id===r.id&&selected.review===reviewing?.path&&selected.candidate||''
       const trial=reviewing&&choice&&choice===image?.path?{
         path:reviewing.path,
@@ -218,12 +288,12 @@
       }:null
       const reviewPanel=reviewing&&<section className="rd-manual">
         <div className="between">
-          <b>{pending.length} 份 Mask 待确认对应关系</b>
+          <b>{applicable.length} 份 Mask 待确认对应关系</b>
           <small>{reviewing.eligible.length} 套候选</small>
         </div>
-        {pending.length>1?<select aria-label="待复核标注" value={reviewing.path} disabled={busy}
+        {applicable.length>1?<select aria-label="待复核标注" value={reviewing.path} disabled={busy}
           onChange={e=>setSeries({id:r.id,path:image?.path,review:e.target.value})}>
-          {pending.map(m=><option key={m.path} value={m.path}>{m.path}</option>)}
+          {applicable.map(m=><option key={m.path} value={m.path}>{m.path}</option>)}
         </select>:<div className="note">{reviewing.path}</div>}
         <AssignMask mask={reviewing} paths={reviewing.eligible} choice={choice} busy={busy} assign={assign} ready={!!trial&&selected.verified===true}
           choose={path=>setSeries({id:r.id,path:path||image?.path,candidate:path,review:reviewing.path})}/>
@@ -240,8 +310,8 @@
           <span>{short(m.path)}</span><small>{m.cropOffset?'疑似裁剪':maskStatus(m)}{m.labels?.length?' · 非零值 '+m.labels.slice(0,12).join('、')+(m.labels.length>12?' 等 '+m.labels.length+' 种':''):''}</small>
         </button>)}
       </section>
-      const missing=data.config.required.filter(m=>!r.images.some(i=>i.format==='NIfTI'&&i.modality===m))
-      const options=data.cases.map((item,i)=>({item,i})).filter(({item})=>item.id.toLowerCase().includes(query.trim().toLowerCase()))
+      const missing=data.config.required.filter(m=>!r.images.some(i=>!i.maskCandidate&&i.format==='NIfTI'&&i.modality===m))
+      const options=data.cases.map((item,i)=>({item,i})).filter(({item})=>matchesId(item,query))
       const first=Math.max(0,options.findIndex(o=>o.i===chosen)-100)
       const list=options.length<=500?options:options.slice(first,first+201)
       const nav=ref(null)
@@ -251,33 +321,18 @@
           <h2>病例 <small>{data.cases.length}</small></h2>
           <input type="search" aria-label="搜索病例" placeholder="查编号" value={query} onChange={e=>search(e.target.value)}/>
           {list.map(({item,i})=><button key={item.id} title={item.id+' · '+label(item)} aria-pressed={chosen===i} onClick={()=>pick(i)}>
-            <i className={'rd-dot '+group(item)}/><span>{item.id}</span></button>)}
+            <i className={'rd-dot '+group(item)}/><span>{item.id}{patientId(item)&&<small>{patientId(item)}</small>}</span></button>)}
           {!list.length&&<p className="note">未找到编号</p>}
           {list.length<options.length&&<p className="note">输入编号查找其他病例</p>}
         </div>}
-        <div className="rd-sequences">
-          <h2>{dicom.length?'序列':'模态'} <small>{r.images.length}</small></h2>
-          {r.images.filter(s=>!isDicom(s)).map(s=><button key={s.path} title={s.path} aria-pressed={s.path===image?.path} onClick={()=>setSeries({id:r.id,path:s.path})}>
-            <strong>{s.modality||'未知'}</strong>
-            <small>{short(s.path).replace(/\.nii(\.gz)?$/i,'')===s.modality?'NIfTI':short(s.path).replace(/\.nii(\.gz)?$/i,'')}</small>
-            {r.masks.some(m=>m.image===s.path)&&<span>Mask</span>}
-          </button>)}
-          {dicom.map((s,k)=><button key={s.path} className="rd-series" title={[s.seriesDescription,s.path].filter(Boolean).join(' · ')} aria-pressed={s===image} onClick={()=>setSeries({id:r.id,path:s.path})}>
-            <strong>{s.modality||'DICOM'} · 第 {k+1} 套</strong>
-            {!!s.seriesDescription&&<span className="rd-series-description">{s.seriesDescription}</span>}
-            <small>{s.seriesNumber?'序列 '+s.seriesNumber:'DICOM'} · {s.fileCount} 个文件</small>
-            <small>{r.masks.some(m=>m.dicomImage===s.path)?'可叠加 Mask':s.previewable?'可预览':'仅序列头'}</small>
-          </button>)}
-          {!r.absent&&missing.map(m=><button disabled key={m}>{dicom.length?'NIfTI ':''}{m} 缺失</button>)}
-          {!r.images.length&&<p className="note">{fileProblemText(r.fileProblems)?'无可读影像':'未收到影像'}</p>}
-        </div>
+        <SeriesList row={r} image={image} dicom={dicom} missing={missing} select={s=>setSeries({id:r.id,path:s.path})}/>
         <div className="rd-readout" key={r.id+':'+(image?.path||'')}>
           <Detail key={JSON.stringify([image?.path,selectedMask?.path])} seriesMode={true} labelLevel={data.config.layout?.labelLevel}
             caseRow={r} reviewPanel={reviewPanel} assign={assign} busy={busy} trial={trial} excluded={excluded}
             r={{...r,issues,images:image?[image]:[],masks:selectedMask&&!trial?[selectedMask]:[]}} maskPicker={isDicom(image)&&maskPicker}
             token={data.token} manual={data.manual||{}} labelFields={data.labelFields} total={data.cases.length} at={chosen} dicomIndex={dicomIndex}
             move={delta=>pick(chosen+delta)} focusTable={()=>pick(null)} call={preview}/>
-          {!isDicom(image)&&!trial&&maskPicker}
+          {!isDicom(image)&&!image?.maskCandidate&&!trial&&maskPicker}
           {!!nearby.length&&<section className="box rd-unbound"><h2>本序列同目录的 Mask · {nearby.length} 份</h2>
             {nearby.map(m=><div key={m.path}><b>{short(m.path)}</b>
               <p>{m.dicomReason||'仅在相同目录下，未验证空间对应关系，不能叠加。'}</p>
@@ -339,12 +394,45 @@
       </section>
     }
 
-    function Conditions({modalities,fields,control,config}){
+    // These counts always describe the current rows. Keep them separate from
+    // the dataset-wide shortcut counts, including when no candidate remains.
+    function Readiness({data:d}){
+      const t=d.filteredTotals
+      if(t?.usableImageGroups==null)return null
+      const split=d.totals.splitTrain||d.totals.splitValidation||d.totals.splitTest
+      return <details className="rd-ready">
+        <summary>实验前核对 <span>当前 {d.cases.length} 组 · 有底图 {t.usableImageGroups} · 有配对 {t.confirmedPairGroups}</span></summary>
+        <div className="rd-fact"><b>影像组学</b><span>{t.confirmedPairGroups} 组至少有一套底图通过配对检查。核对 ROI 的部位、期相和含义后再决定纳入。</span></div>
+        {!!d.totals.phaseGroups&&<div className="rd-fact"><b>同次双期</b><span>{t.dualPhaseStudies} 次检查有动静脉双期影像，涉及 {t.dualPhaseGroups} 组。{t.pairedPhaseGroups} 组两期均通过配对。
+          {!!t.pendingStudyGroups&&' '+t.pendingStudyGroups+' 组检查归属待核。'}{!!t.separateStudyGroups&&' '+t.separateStudyGroups+' 组两期来自不同检查。'}</span></div>}
+        <div className="rd-fact"><b>深度学习</b><span>{t.usableImageGroups} 组有可读底图。{!!t.distinctShapes&&'矩阵 '+t.distinctShapes+' 种，间距 '+t.distinctSpacings+' 种。'}
+          {split?'训练 '+t.splitTrain+' · 验证 '+t.splitValidation+' · 测试 '+t.splitTest+' · 未划分 '+t.splitUnknown:'未指定数据划分。'}</span></div>
+        <div className="rd-fact"><b>编号复查</b><span>编号冲突 {t.identityConflicts} 组 · 患者编号重复 {t.repeatedPatientGroups} 组
+          {!!split&&' · 跨集合重叠 '+t.splitOverlapGroups+' 组'}。划分前需核实同一患者的多次检查。</span></div>
+        {!!t.phaseConflicts&&<p className="hint">{t.phaseConflicts} 组期相线索冲突。请核对目录和序列描述。</p>}
+        <p className="note">只计可读的 NIfTI 底图和支持预览、未发现缺层的 DICOM 序列。单层 DICOM 像素按需解码。用途待确认的文件不计入配对。</p>
+      </details>
+    }
+    function Conditions({modalities,fields,control,config,totals:t}){
       const rows=['images','annotated','nonempty','aligned']
       const names={images:'有影像',annotated:'有标注',nonempty:'标注非空',aligned:'空间一致',fields:'字段已填'}
       return <details className="rd-conditions">
         <summary>研究条件</summary>
-        <p>按需组合，多选取交集。要 T1、T2 影像齐全且只有 T2 需要标注，可选两项影像和一项 T2 标注。</p>
+        <p>不同条件取交集。数字按整批组数统计。{!!t.phaseGroups&&'期相条件单选，双期需核实来自同次检查。'}</p>
+        <div className="rd-condition-row">
+          <b>基础检查</b><div className="rd-chips">
+            <button {...control('issue','usable_image')}>有可读底图 {t.usableImageGroups}</button>
+            <button {...control('issue','verified_pair')}>有通过检查的配对 {t.confirmedPairGroups}</button>
+          </div>
+        </div>
+        {!!t.phaseGroups&&<div className="rd-condition-row">
+          <b>期相</b><div className="rd-chips">
+            {[['arterial','动脉期',t.arterialGroups],['venous','静脉期',t.venousGroups],['dual','同次双期',t.dualPhaseGroups],
+              ['arterial_paired','动脉期配对',t.arterialPairGroups],['venous_paired','静脉期配对',t.venousPairGroups],
+              ['dual_paired','同次双期配对',t.pairedPhaseGroups]].map(([key,label,n])=>
+              <button key={key} {...control('phase',key)}>{label} <b>{n}</b></button>)}
+          </div>
+        </div>}
         {!!config.required.length&&<div className="rd-condition-row">
           <b>课题检查</b><div className="rd-chips">
             <button {...control('issue','missing_modality')}>缺必需序列</button>
@@ -381,9 +469,9 @@
       const unknownDicom=t.dicomSeries-dicom.reduce((sum,[,n])=>sum+n,0)
       if(unknownDicom>0)dicom.push(['未知模态',unknownDicom])
       const problems=fileProblemText(t)
-      const onlyProblems=problems&&!t.images&&!t.masks&&!t.dicomSeries
-      const metrics=onlyProblems?[[d.received,'发现分组'],[d.fileCount,'扫描文件'],[zeroFiles(t),'零字节文件'],[t.invalidDicom||0,'DICOM 头异常']]:
-        [[d.received,t.zeroOnlyCases?'发现分组':'实收组'],t.dicomSeries?[t.dicomSeries,'DICOM 序列（套）']:[d.fileCount,'影像及标注文件'],[t.images,'NIfTI 影像'],[t.masks,'Mask 文件']]
+      const onlyProblems=problems&&!t.images&&!t.masks&&!t.dicomSeries&&!t.maskCandidates
+      const metrics=[[d.received,'发现分组'],[cases.length,'当前候选组'],[t.review,'整批待复核组'],[t.masks,'Mask 文件']]
+      const splits=[['train',t.splitTrain],['validation',t.splitValidation],['test',t.splitTest]].filter(([,n])=>n)
       // The host owns intersections and replacement of exclusive conditions.
       // Mirror its ordered, atomic filters even if they came from chat.
       function control(key,value,array=false){
@@ -395,6 +483,9 @@
       }
       const shortcuts=[...(cfg.useDirectoryLabels?[]:Object.entries(t.folderCounts).map(([name,n])=>[name,name,n])),
         ...(cfg.useDirectoryLabels?[['missing_directory_label','缺目录标签',d.total-d.directoryCoverage]]:[]),
+        ['mask_candidate','用途待确认',t.maskCandidateGroups],['sidecar','疑似辅助文件',t.sidecarGroups],
+        ['identity_conflict','编号冲突',t.identityConflicts],['repeated_patient','患者编号重复',t.repeatedPatientGroups],
+        ['split_overlap','跨集合重复',t.splitOverlapGroups],['pending_study','双期检查待核',t.pendingStudyGroups],
         ['zero_byte','零字节文件',t.zeroByteCases],['zero_only','仅零字节',t.zeroOnlyCases],['invalid_dicom','序列头异常',t.invalidDicomCases],['dicom_inventory','有 DICOM 序列',t.dicomCases],
         ['dicom_overlay','DICOM 可叠加 Mask',t.dicomOverlayCases],['volume_limit','整卷未检查',t.overLimitCases],
         ['crop_candidate','疑似裁剪',t.cropGroups],
@@ -404,16 +495,34 @@
       return <div className="rd-inventory" aria-busy={busy}>
         <header>
           <div><h1 title={cfg.title}>{cfg.title}</h1>
-          <p>{cfg.source==='demo'?'合成示例':'本机只读'} · {d.expectedCount==null?'无应收名单':'应收 '+d.expectedCount+' 组'}{!!t.dicomSeries&&' · 整批 '+d.fileCount+' 个文件'}</p></div>
+          <p>{cfg.source==='demo'?'合成示例':'本机只读'} · {d.expectedCount==null?'无应收名单':'应收 '+d.expectedCount+' 组'} · {d.fileCount} 个文件</p></div>
           <button title="仅导出当前筛选结果，含编号和相对路径" disabled={!cases.length||busy} onClick={()=>exportList(d,cfg,d.manual)}><Icon n="upload" size={14}/>导出当前</button>
         </header>
-        {cfg.layout&&<div className="rd-plan-summary"><b>本次整理规则</b><span>{layoutText(cfg.layout)}</span></div>}
         <section className="box rd-overview" aria-label="整批盘点">
           <h2>整批盘点 <small>{d.total} 组</small></h2>
           <div className="rd-totals">
             {metrics.map(([v,n])=>
               <div key={n}><b>{v}</b><span>{n}</span></div>)}
           </div>
+          {!!(t.mixedGroups||t.dicomOnlyGroups||t.sidecarGroups)&&<div className="rd-fact"><b>格式分布</b><span>
+            {t.sidecarGroups>0&&t.mixedCandidateGroups!=null&&<>按文件名 · 混合 {t.mixedCandidateGroups} 组，纯 DICOM {t.dicomOnlyCandidateGroups} 组，纯 NIfTI {t.niftiOnlyCandidateGroups} 组<br/>排除辅助文件后 · </>}
+            混合 {t.mixedGroups} 组，纯 DICOM {t.dicomOnlyGroups} 组，纯 NIfTI {t.niftiOnlyGroups} 组
+            {!!t.sidecarOnlyGroups&&'，仅辅助文件 '+t.sidecarOnlyGroups+' 组'}</span></div>}
+          {!!t.dicomSeries&&<div className="rd-fact"><b>DICOM</b><span>
+            {t.dicomPatients} 个患者编号 · {t.dicomStudies} 次检查 · {t.dicomSeries} 套序列
+            <br/>{t.dicomFiles} 个文件读头成功 · {dicom.map(([k,v])=>k+' '+v+' 套').join('　')}
+            <br/>{t.dicomPreviewableSeries||0} 套支持逐层预览 · {t.dicomOverlayMasks||0} 份 Mask 可叠加
+          </span></div>}
+          {!!(t.images||t.masks||t.maskCandidates)&&<div className="rd-fact"><b>NIfTI</b><span>
+            读头成功 {t.niftiHeaders} 份 · 整卷可读 {t.readableNifti} 份 · 底图文件 {t.images} 份
+            {!!modalities.length&&<><br/>{modalities.map(([k,v])=>k+' '+v+' 组').join('　')}</>}
+          </span></div>}
+          {!!t.maskCandidates&&<div className="hint">
+            <b>用途待确认 · {t.maskCandidates} 份 NIfTI</b><br/>
+            文件名疑似标注 {t.candidateNamed} 份，二值数据 {t.candidateBinary} 份，两者可重叠。
+            {!!t.candidateOnlyGroups&&'其中 '+t.candidateOnlyGroups+' 组缺少已核实的底图。'}请核对原图与标注的来源。
+          </div>}
+          <Sidecars counts={d.sidecars}/>
           {!!problems&&<div className="hint">
             {onlyProblems&&<strong>未检出可用的影像或标注。 </strong>}
             {!!zeroFiles(t)&&<div>零字节 {zeroFiles(t)} 个（DICOM {t.emptyDicom||0}，NIfTI {t.emptyNifti||0}），涉及 {t.zeroByteCases} 组，已排除。</div>}
@@ -421,34 +530,41 @@
             {!!t.invalidDicom&&<div>{t.invalidDicom} 个非空 DICOM 文件读头失败，未计入序列。</div>}
           </div>}
           {!!t.overLimitCases&&<div className="hint">超过单体积读取上限 · {t.overLimitImages} 份 NIfTI 影像和 {t.overLimitMasks} 份 Mask 未做整卷检查。文件完整性和整卷标签统计待核实。</div>}
-          {!!t.dicomSeries&&<div className="rd-fact"><b>DICOM</b><span>
-            {dicom.map(([k,v])=>k+' '+v+' 套').join('　')} · {t.dicomCases} 组 · {t.dicomFiles} 个文件
-            <br/>{t.dicomPreviewableSeries||0} 套支持逐层预览 · {t.dicomOverlayMasks||0} 份 Mask 可叠加
-            <br/>清点时核对序列头和空间几何，预览时按需读取像素。
-          </span></div>}
-          {!!t.images&&<div className="rd-fact"><b>{t.dicomSeries||!modalities.length?'NIfTI':modalities.length+' 种序列'}</b><span>{modalities.map(([k,v])=>k+' '+v+' 组').join('　')||'无已识别的 NIfTI 序列'}</span></div>}
+          {!!splits.length&&<div className="rd-labels">
+            <div className="rd-fact"><b>数据划分</b><span>{t.splitUnknown?'未识别 '+t.splitUnknown+' 组':'整批已划分'}</span></div>
+            <div className="rd-chips">{splits.map(([key,n])=>
+              <button key={key} {...control('split',key)}>{splitNames[key]} {n} 组</button>)}</div>
+          </div>}
           {cfg.useDirectoryLabels?<div className="rd-labels">
             <div className="rd-fact"><b>病例标签</b><span>来自{directoryTitle(cfg.layout?.labelLevel)} · {d.directoryCoverage} / {d.total} 组</span></div>
             <div className="rd-chips">{d.directoryOptions.map(({value,count})=>
               <button key={value} {...control('directoryLabel',value)}>{value} {count} 组</button>)}</div>
           </div>:!!t.inventoryGroups&&<div className="rd-fact"><b>目录分组</b><span>{Object.entries(t.folderCounts).map(([g,n])=>g+' '+n+' 组').join('　')}</span></div>}
-          {!onlyProblems&&<div className="rd-fact"><b>Mask</b><span>{t.maskCases} 组有标注{t.images?' · '+t.usableMaskCases+' 组可叠加到 NIfTI':''} · {d.emptyMasks} 组空标注</span></div>}
+          {!!t.masks&&<div className="rd-fact"><b>Mask</b><span>{t.maskCases} 组有标注{t.images?' · '+t.usableMaskCases+' 组可叠加到 NIfTI':''} · {d.emptyMasks} 组空标注</span></div>}
           {!!t.masks&&!!t.images&&<div className="rd-fact"><b>逐份检查</b><span>{t.usableMasks} 可叠加到 NIfTI · {t.shapeFailures} 尺寸不同 · {t.coordinateFailures} 空间校验失败 · {t.unmatchedFiles} 未配对</span></div>}
           {!!t.cropCandidates&&<div className="rd-fact"><b>疑似裁剪</b><span>尺寸不同的标注中有 {t.cropCandidates} 份可定位预览，仍需复核</span></div>}
           {!!t.masks&&<div className="rd-fact"><b>Mask 值</b><span>{d.maskValues.length?d.maskValues.slice(0,12).join('、')+(d.maskValues.length>12?' 等 '+d.maskValues.length+' 种':'')+' · '+t.labelCases+' 组有前景':t.overLimitMasks?'超限部分未做整卷统计':'未检出'}</span></div>}
           <div className="rd-fact"><b>病例表</b><span>{cfg.manifest&&cfg.manifest+' · '}{labelFields.length?(d.labelCount?labelFields.map((f,j)=>f+' '+d.coverage[j]+'/'+d.labelCount).join('　')+' 已填':'未匹配到编号'):cfg.manifest?'未识别标签列，可指定列名':'未核对 · 可在对话中指定名单'}</span></div>
+          <details className="rd-basis">
+            <summary>归组依据</summary>
+            <p>{cfg.layout?layoutText(cfg.layout):'依据目录和文件名分组'}。{d.expectedCount!=null&&'已对照应收名单。'}</p>
+            {!!cfg.layout?.splitOrder?.length&&<p>按已确认的目录顺序划分为 {cfg.layout.splitOrder.map(key=>splitNames[key]).join('、')}。</p>}
+            {!!t.dicomSeries&&<p>PatientID 用于核对编号，检查按 DICOM 检查标识区分。不同来源的重号需复核。患者编号仅在本机显示。</p>}
+            <p>目录与命名提供线索，影像与标注需核对内容、空间和来源。已人工指定 {Object.keys(d.manual||{}).length} 份。</p>
+          </details>
           {d.requirementChecks?<Checks checks={d.requirementChecks} config={cfg}/>:
             <div className="rd-rules"><Icon n="list" size={14}/>{rules}{!!cfg.required.length&&' · '+d.completeModalities+' 组必需序列齐全'}</div>}
         </section>
-        {(!!modalities.length||!!labelFields.length||!!cfg.required.length)&&<section className="box rd-research">
+        <section className="box rd-research">
+          <Readiness data={d}/>
           {!!t.masks&&!!modalities.length&&<div className="rd-pairing">
             <h2>按{t.dicomSeries?' NIfTI ':''}序列筛选配对候选</h2>
             <div className="rd-chips">{modalities.map(([m])=><button key={m} {...control('paired',m,true)}>
               {m} <b>{t.pairedCounts[m]||0}</b></button>)}</div>
             <div className="note">按钮数字按整批统计。配对要求影像与标注对应明确，标注非空且空间一致。</div>
           </div>}
-          <Conditions modalities={modalities.map(([m])=>m)} fields={labelFields} control={control} config={cfg}/>
-        </section>}
+          <Conditions modalities={modalities.map(([m])=>m)} fields={labelFields} control={control} config={cfg} totals={t}/>
+        </section>
         {!!d.warnings.length&&<details open={!!d.reviewReset} className="hint"><summary>{d.reviewReset?'部分人工对应需要重新确认 · ':t.duplicateGroups?'发现跨目录重复编号，已分开保留 · ':''}查看 {d.warnings.length} 条盘点说明</summary>{d.warnings.map((w,i)=><div key={i}>{w}</div>)}</details>}
         {!!shortcuts.length&&<div className="rd-chips">{shortcuts.map(([key,name,n])=><button key={key} {...control(['HGG','LGG'].includes(key)?'folderGroup':'issue',key)}
           title={key==='missing_observed'?'整批覆盖至少 80% 的序列有 '+d.observed.join('、'):name}>{name} <b>{n}</b></button>)}</div>}
@@ -461,19 +577,21 @@
         <FilterSummary data={d} busy={busy} change={change} inspectRemoved={inspectRemoved}/>
         <div className="box rd-items">
           {cases.slice(0,limit).map((r,i)=>{
-            const seq=[...new Set(r.images.filter(img=>!isDicom(img)).map(img=>img.modality||'未知'))]
+            const seq=[...new Set(r.images.filter(img=>!isDicom(img)&&!img.maskCandidate).map(img=>img.modality||'NIfTI'))]
             const series=r.images.filter(isDicom)
+            const candidates=r.images.filter(i=>i.maskCandidate)
             if(series.length)seq.push('DICOM '+series.length+' 套 '+[...new Set(series.map(img=>img.modality||'未知'))].join('、'))
             const errors=fileProblemText(r.fileProblems)
             const overlays=r.masks.filter(m=>m.dicomImage).length
-            const mask=!r.masks.length?'无 Mask':overlays?overlays+' 份 Mask 可叠加到 DICOM':
+            const mask=!r.masks.length?(candidates.length?'':'无 Mask'):overlays?overlays+' 份 Mask 可叠加到 DICOM':
               r.masks.find(m=>m.state!=='ok')?maskStatus(r.masks.find(m=>m.state!=='ok')):'Mask 可叠加'
             const table=r.tableLabels? r.tableLabels.every(Boolean)?'病例标签已填':'缺 '+labelFields.filter((_,j)=>!r.tableLabels[j]).join('、'):labelFields.length?'未匹配到表行':''
             const good=Object.entries(r.sequences).filter(([,v])=>v.paired).map(([m])=>m)
-            const line=[r.absent?'未收到文件':seq.join(' / ')||(errors?'无可读影像':'无影像'),errors,
+            const line=[splitTitle(r),studyRisks(r),r.absent?'未收到文件':seq.join(' / ')||'无可读底图',errors,
+              phaseCheck(r),r.sidecarCount&&'疑似辅助文件 '+r.sidecarCount+' 个',candidates.length&&'用途待确认 '+candidates.length+' 份',
               !r.absent&&(r.images.length||r.masks.length)&&(good.length?'配对 '+good.join(' / '):mask),table].filter(Boolean).join(' · ')
             return <button className="rd-case" key={r.id} onClick={()=>pick(i)} disabled={busy}>
-              <span><strong title={r.id}>{r.id}</strong><small title={line}>{line}</small></span>
+              <span><strong title={r.id}>{r.id}</strong>{patientId(r)&&<small>PatientID {patientId(r)}</small>}<small title={line}>{line}</small></span>
               {r.directoryLabel&&<span className="rd-class" title={'病例标签 · '+r.directoryLabel}>{r.directoryLabel}</span>}
               <span className={'tag '+group(r)}>{label(r)}</span><Icon n="next" size={14}/>
             </button>

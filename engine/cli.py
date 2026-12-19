@@ -164,7 +164,7 @@ def run(arg, progress=None):
     data = scan(root, arg.get('required', []), arg.get('maskFor', ''), ids if is_roster else None,
                 choices=arg.get('choices') or {}, manifest=name, layout=arg.get('layout'),
                 expected_layout_hash=arg.get('expectedLayoutHash'), progress=progress,
-                reviewable=arg.get('reviewable') is True)
+                reviewable=arg.get('reviewable') is True, local_identity=arg.get('localIdentity') is True)
     data['manifestName'] = name
     data['isRoster'] = is_roster
     data['expectedCount'] = len(ids) if is_roster else None

@@ -5,7 +5,7 @@ const blocked='本轮只允许影像插件处理数据。禁止使用终端、�
 // Gate access to the plugin, never translate prose to filter parameters here.
 // In an active session terse references and corrections have the same tools
 // as a full request. Unrelated conversations keep DSH's normal tool view.
-const domain=/影像|病例|模态|标注|患者|序列|分割|影像插件|imaging-curation|dicom|dcm|nifti|mask|\.nii\b|\b(?:MRI|CT|T1C?|T2F?|FLAIR|HGG|LGG|ROI|ADC|DWI|T1CE|cases?)\b/i
+const domain=/影像|病例|模态|标注|患者|序列|分割|底图|病灶|期相|双期|动脉期|静脉期|瘤体|瘤周|二值|组学|深度学习|训练集|验证集|测试集|同次检查|随访|数据划分|辅助文件|间距|imaging-curation|dicom|dcm|nifti|mask|\.nii\b|\b(?:MRI|CT|T1C?|T2F?|FLAIR|HGG|LGG|ROI|ADC|DWI|T1CE|cases?)\b/i
 const context=/这批|这组|这份|数据集|清单|当前目录|课题|右栏|右侧|配对|标签|条件|字段|结局|分组|筛选|缺项|零字节|0\s*(?:字节|KB)|空文件|空目录|复核|底图|网格|叠加|候选|试算|排除|入组|导出|下载|导成|[一二三四五六七八九十\d]层|K\d+|CSV|outcome|第几组|几组|多少组|几例|多少例|还剩|剩下|刚才|上次|上一条|按这|照这|沿用|恢复全部|^全部[。！]?$/i
 const requestToInspect=/整理|梳理|盘点|清点|归组|归档|核对|检查|清查|汇总|统计|看看|看下|看一下|分析|展示|导入|打开|加载|列出|读取|查查|过一遍|有什么|有哪些|有多少|什么情况|inventory|organize/i
 const unrelated=/照片|发票|账单|财务|邮件|天气|笑话|问候|聊天记录|文档|源码|代码|脚本|音乐|视频|PDF|Word/i
@@ -78,7 +78,7 @@ export function imagingIntent(message,stage) {
 
 function instructions(content,kind) {
   const next={
-    open:'本轮用户的目录已由插件绑定。现在调用 probe_imaging_layout({})，无需重复路径。根据结果在本轮调用 organize_imaging_data，除非用户只问结构或有关键歧义。',
+    open:'本轮用户的目录已由插件绑定。现在调用 probe_imaging_layout({})，无需重复路径。用户要求整理且病例归组明确时，本轮继续调用 organize_imaging_data，未确认的文件用途保留为候选，依据核对结果主动追问。无法确定病例归属时先询问。不要向用户显示内部代号。',
     default:'用户要求内置示例或默认规则。直接调用 inspect_imaging_data。',
     draft:'本会话已有待整理的目录结构。先调用 probe_imaging_layout({})，结合刚才的回答继续；仅在关键歧义已解决后调用 organize_imaging_data。',
     current:'已有会话清单，右栏可能刚修改过。按用户语义选择查询、试算、实际筛选或导出。用户纠正目录、命名或课题要求时，从 probe_imaging_layout({}) 重新解释当前目录。只依据最新工具结果。',

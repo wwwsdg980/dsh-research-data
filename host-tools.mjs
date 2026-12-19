@@ -4,6 +4,7 @@ import {fileURLToPath} from 'node:url'
 import {dicomModalities,maskCategories} from './catalog.mjs'
 import {FilterError,fieldLabels,sanitizeSteps,sanitizeInvalidations} from './filter-workflow.mjs'
 import {LayoutError,publicProfile,profileSchema,sequences as modalities} from './layout-plan.mjs'
+import {phaseNames,splitNames,researchFields,sidecarFields} from './research-checks.mjs'
 
 export const toolInject = ['tools', 'workingDirectory', 'workspaceRegistry']
 const demo = fileURLToPath(new URL('./demo-data', import.meta.url))
@@ -12,7 +13,8 @@ const issues = ['missing_modality', 'missing_mask', 'absent_case', 'extra_case',
   'unmatched_mask', 'ambiguous_mask', 'multiple_images', 'multiple_masks',
   'unknown_modality', 'unclassified', 'dicom_inventory', 'dicom_overlay', 'missing_label', 'has_label', 'has_mask',
   'complete_modalities','mask_foreground','usable_mask','missing_observed','duplicate_source_id','crop_candidate',
-  'has_directory_label','missing_directory_label']
+  'has_directory_label','missing_directory_label','mask_candidate','identity_conflict','sidecar','split_overlap',
+  'usable_image','verified_pair','repeated_patient','pending_study']
 const folderGroups = ['HGG', 'LGG']
 const statuses = ['all', 'pass', 'miss', 'review']
 const unsafeText = /[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/
@@ -132,6 +134,8 @@ const scanParams = {
 }
 const sequences = description => ({type:'array',minItems:1,uniqueItems:true,items:{type:'string',enum:modalities},description})
 const filterParams = {
+  phase:{type:'string',enum:Object.keys(phaseNames),description:'采集期相。dual 要求同次检查动静脉期均有底图，dual_paired 还需各自有效配对。arterial 或 venous 单期，可加 _paired。新值替换上个期相条件，保留其他条件。'},
+  split:{type:'string',enum:Object.keys(splitNames),description:'选择训练集 train、验证集 validation 或测试集 test。与目录分组 directoryLabel 分开。'},
   action:{type:'string',enum:['add','replace','remove','clear'],description:'默认 add 保留已有条件并追加，互斥项自动替换。replace 从整批重新筛选。remove 指定要移除的条件或 index。clear 恢复全部。'},
   index:{type:'integer',minimum:0,maximum:23,description:'仅用于 remove。按最新 steps 的数组下标删除，第一项为 0。不能同时传条件。'},
   directoryLabel:{type:'string',description:'按本批的病例目录标签精确筛选，可与 paired 组合。仅传用户提到的标签，例如 HGG，不猜测编码。'},
@@ -157,6 +161,11 @@ function validateArgs(args, params) {
   for (const [key, value] of Object.entries(args)) {
     check(Object.hasOwn(params, key), '包含不支持的参数。')
     const spec = params[key]
+    if (key==='splitOrder') {
+      check(Array.isArray(value) && value.length>=2 && value.length<=3 && new Set(value).size===value.length &&
+        value.every(v=>typeof v==='string' && Object.hasOwn(splitNames,v)),'请按右栏顺序分别指定数据划分。')
+      continue
+    }
     if (key==='aliases'||key==='maskCodes') {
       check(Array.isArray(value)&&value.length<=24,'词码列表无效。')
       continue
@@ -238,7 +247,7 @@ export function filterRules(args,params=filterParams) {
 }
 
 const counts = ['total', 'shown', 'pass', 'miss', 'review']
-const optionalCounts = ['files', 'received', 'completeModalities', 'unclassified', 'images','directoryLabels','directoryClasses','manualCount',
+const optionalCounts = [...researchFields,...sidecarFields,'files', 'received', 'completeModalities', 'unclassified', 'images','directoryLabels','directoryClasses','manualCount',
   'dicomSeries','dicomFiles','dicomCases','emptyDicom','emptyNifti','zeroByteCases','zeroOnlyCases','invalidDicom','invalidDicomCases',
   'dicomPreviewableSeries','dicomOverlayMasks','dicomOverlayCases','overLimitMasks','overLimitImages','overLimitCases',
   'masks', 'maskCases', 'usableMaskCases', 'labelCases', 'inventoryGroups', 'imageErrors',
@@ -357,6 +366,11 @@ function summary(result,{simulation=false,includeSimulation=false}={}) {
 }
 
 const meaning = 'total 和 files 是整批组数和文件数，shown 是当前匹配数。' +
+  'files 已剔除辅助文件，sidecarNifti、sidecarDicom 是影像扩展名下另行排除的疑似辅助文件，sidecarFolders 按一级目录计。' +
+  'dicomPatients 是可区分的患者编号数，dicomStudies 是已核实的检查数，均非目录数。mixedCandidateGroups、niftiOnlyCandidateGroups、dicomOnlyCandidateGroups 按扩展名，mixedGroups、niftiOnlyGroups、dicomOnlyGroups 剔除辅助文件后统计。sidecarOnlyGroups 是只有辅助文件的组数，phaseConflicts 是期相线索冲突组数。' +
+  'niftiHeaders 为头可读份数，readableNifti 为读取通过份数，均含标注和疑似标注。maskCandidates 是尚未确认用途的文件，不计入 images 和 masks，candidateNamed 和 candidateBinary 是其中按名称和二值内容提示的重叠计数。' +
+  'usableImageGroups 有可读影像或可预览 DICOM，confirmedPairGroups 至少一份非空且空间核对通过。dualPhaseStudies 是同次检查动静脉期均有底图的检查数，dualPhaseGroups 是涉及组数，pairedPhaseGroups 还需同次分别配对。pendingStudyGroups 不能确认同次，separateStudyGroups 分属不同检查。' +
+  'splitOverlapGroups 是训练验证测试间编号重叠风险组数，splitUnknown 表示未定划分，repeatedPatientGroups 是同一患者编号跨组的组数。distinctShapes、distinctSpacings 按可用底图统计不同尺寸、间距数量。不能宣称已能训练或提取组学。' +
   'batch 中的 pass、miss、review、pairedCounts 始终按整批统计，外层同名字段按当前筛选统计。查询整批无需清空筛选。' +
   'requirementChecks 的 required 和 maskFor 是整批必需序列与指定标注检查。unset 未设置无法判断，complete 已检查无缺失，missing 有缺失。若 invalidatedFilters 非空，说明因规则变化移除的条件及原因。' +
   'lastReview.action 为最近一次人工确认 confirm 或撤销 undo，included 是那组当前是否在候选清单中。编号仅在右栏和本机 CSV 核对。' +
@@ -490,12 +504,12 @@ export function registerTools(ctx, manager, turns) {
     filterParams, (args,exec,sessionId)=>manager.simulate({sessionId,...args,signal:exec.signal}),
     {output:simulationSchema})
   register('probe_imaging_layout',
-    '首次整理新的科研影像目录、理解分类数据、重新解释目录结构时先使用。只读获取脱敏层级、模板和词码，不读像素。' +
+    '首次整理新的科研影像目录、理解分类数据、重新解释目录结构时先使用。只读获取脱敏层级和语义模板，不读像素。' +
     'DICOM 的切片、序列和 UID 目录都不能当作病例。混合目录仅按 NIfTI 结构判断命名规则。' +
     '本轮已绑定目录、已读取结构或明确要重新解释当前清单时传空对象 {}。未绑定的新目录只传用户指定的本机 path。' +
     '请结合 imaging-curation 技能，按层级从 1 计数，比较各层 distinct、groups 和 *Hints（覆盖文件数），不要把中心和访视当成标签。' +
     'UID 表示序列编号样式的目录，uidHints 是涉及文件数。CASE/UID 布局使用 caseLevel=1、sequenceLevel=0。模态需整理时读取 DICOM 头才能统计。零字节不计入有效数据，仍须整理非空部分。' +
-    '证据明确就用返回的 layoutId 调用 organize_imaging_data 显示右栏。未知词码可请用户对照右栏说明，禁止通过终端读取真实文件名。',
+    '按实际语义解释模板。期相、访视与数据划分和疾病标签分别识别。病例层清楚时先用 layoutId 调用 organize_imaging_data 核实并展示，未明确用途的文件留作候选再提问，禁止将内部代号显示给用户。',
     {path:scanParams.path},async (args,exec,sessionId)=>{
       // Some models emit an empty string for an optional path. Only retrieve
       // a pending draft then, never resolve it to cwd or rescan an older batch.
@@ -516,11 +530,14 @@ export function registerTools(ctx, manager, turns) {
     '仅使用本次词码处理用户确认的非标准命名。此工具不接受路径、代码或正则。规则变化请重新探查。',
     {layoutId:{type:'string',description:'本会话探查返回的一次性编号，15 分钟内有效。'},
       caseLevel:level('病例目录序号，从根目录下的 1 开始。0 沿用引擎自动分组，-1 取 NIfTI 文件名首词。',-1),
+      splitLevel:level('训练、验证、测试数据划分所在层级，与病例分组标签分开。0 清除划分。'),
+      splitOrder:{type:'array',items:{type:'string',enum:Object.keys(splitNames)},minItems:2,maxItems:3,uniqueItems:true,
+        description:'仅用户明确确认非标准划分目录顺序时，按右栏目录顺序填写。标准命名省略。'},
       labelLevel:level('分组标签所在目录序号。没有可靠分组时填 0。'),
-      sequenceLevel:level('模态所在的病例下级目录序号。0 从文件名等线索识别。'),
+      sequenceLevel:level('明确标准模态所在的病例下级目录序号。其余用 0。采集期相自动分开，不能作为模态。'),
       aliases:{type:'array',maxItems:24,description:'补充序列词码映射。',items:{type:'object',additionalProperties:false,
         required:['code','modality'],properties:{code,modality:{type:'string',enum:modalities}}}},
-      maskCodes:{type:'array',items:code,maxItems:24,description:'补充表示 Mask 的词码。'},
+      maskCodes:{type:'array',items:code,maxItems:24,description:'仅在用户已确认额外标注词后传入对应内部标识。初次未知时省略，整理后查看实际用途候选。'},
       clearRequirements:{type:'boolean',description:'取消必需序列和标注目标，保留原名单及标签列。与清空临时筛选无关。'},
       clearMaskFor:{type:'boolean',description:'仅取消指定标注要求，保留必需序列、名单和标签列。'},
       required,manifest,

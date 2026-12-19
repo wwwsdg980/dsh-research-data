@@ -1,5 +1,6 @@
 // All actions replay against the session inventory. No filesystem or model calls.
 import {sequences} from './layout-plan.mjs'
+import {phaseNames,splitNames} from './research-checks.mjs'
 
 export class FilterError extends Error {}
 function check(ok,message='筛选条件无效，请核对后重试。') {
@@ -12,13 +13,16 @@ export const onlyZero = c => has(c,'zero_byte') && !c.images.length && !c.masks.
 export const status = c => !c.issues.length ? 'pass' : c.issues.some(i=>missing.has(i.code)) ? 'miss' : 'review'
 export const labeled = c => !!c.tableLabels?.length && c.tableLabels.every(Boolean)
 export const covered = (c,required) => required.length>0 && !c.absent && !has(c,'unclassified') &&
-  required.every(m=>c.images.some(i=>i.format==='NIfTI' && i.modality===m))
+  required.every(m=>c.images.some(i=>i.format==='NIfTI' && !i.maskCandidate && i.modality===m))
 export const inventoryCase = c => !c.absent && !has(c,'unclassified') &&
   (c.images.some(i=>i.format==='NIfTI') || c.masks.length>0)
 
 const maxConditions=24
 const statuses={pass:'未见异常',miss:'有缺项',review:'待复核'}
 const issues={
+  mask_candidate:'标注用途待确认',identity_conflict:'患者编号冲突',sidecar:'疑似辅助文件',
+  split_overlap:'数据划分编号重叠',usable_image:'有可读底图',verified_pair:'有通过检查的配对',
+  repeated_patient:'患者编号跨组重复',pending_study:'双期检查归属待核对',
   missing_modality:'缺必需序列',missing_mask:'缺指定标注',absent_case:'整组未收',extra_case:'名单外资料',
   no_mask:'无标注',empty_mask:'空标注',invalid_mask:'标注异常',invalid_image:'影像异常',
   invalid_dicom:'DICOM 序列头异常',zero_byte:'零字节文件',zero_only:'仅零字节',volume_limit:'超出读取上限',
@@ -44,6 +48,8 @@ const plain = value => value && typeof value==='object' && [null,Object.prototyp
 // A missing prerequisite is different from an available check matching zero
 // groups. Only these fixed reasons can cross the local / model boundary.
 const unavailable={
+  split:'尚未识别训练、验证或测试划分，请先核对目录用途。',
+  phase:'尚未识别采集期相，请先确认期相来源。',
   required:'尚未设置必需序列，无法判断。请先指定必需序列。',
   maskFor:'尚未设置标注目标，无法判断。请先指定需要标注的序列。',
   roster:'未提供应收名单，无法判断。请先指定应收名单。',
@@ -59,6 +65,9 @@ const unavailable={
 
 function unavailableReason(b,f) {
   const {issue}=f
+  if ((f.split||issue==='split_overlap') && !b.data.cases.some(c=>c.split)) return unavailable.split
+  if ((f.phase||issue==='pending_study') && !b.data.cases.some(c=>
+      [...c.images,...c.masks].some(i=>['arterial','venous'].includes(i.phase)))) return unavailable.phase
   const fields=b.data.labelFields??[]
   if (['missing_modality','complete_modalities'].includes(issue) && !b.config.required?.length)
     return unavailable.required
@@ -137,6 +146,10 @@ function conditions(b,filter,replaying=false) {
           result.push({fields:[replaying?v:fieldFor(b,v)]})
         } else result.push({[key]:[sequence(v)]})
       }
+    } else if (key==='phase'||key==='split') {
+      check(typeof value==='string' && Object.hasOwn(key==='phase'?phaseNames:splitNames,value),
+        '请选择支持的期相条件或数据划分。')
+      result.push({[key]:value})
     } else if (key==='status') {
       if (value==='all') continue
       check(typeof value==='string' && Object.hasOwn(statuses,value),'请选择有效的整组状态。')
@@ -177,7 +190,8 @@ const opposite=[
   ['missing_modality','complete_modalities'],['absent_case','extra_case'],['has_mask','no_mask']
 ]
 function conflicts(a,b) {
-  if (a.status && b.status || a.query && b.query || a.folderGroup && b.folderGroup ||
+  if (a.phase && b.phase || a.split && b.split ||
+      a.status && b.status || a.query && b.query || a.folderGroup && b.folderGroup ||
       a.directoryLabel && b.directoryLabel) return true
   if (a.issue && b.issue && opposite.some(pair=>pair.includes(a.issue) && pair.includes(b.issue))) return true
   if (a.issue==='missing_directory_label' && b.directoryLabel || b.issue==='missing_directory_label' && a.directoryLabel) return true
@@ -201,6 +215,8 @@ function combine(current,added) {
 }
 
 function labelFor(f,redact=false,headers=[]) {
+  if (f.phase) return phaseNames[f.phase]
+  if (f.split) return splitNames[f.split]
   if (f.status) return statuses[f.status]
   if (f.issue) return issues[f.issue]
   if (f.modality) return '缺 '+f.modality+' 影像'
@@ -221,7 +237,15 @@ function labelFor(f,redact=false,headers=[]) {
 
 function issueMatches(c,code,b) {
   switch (code) {
-    case 'no_mask': return c.images.some(i=>i.format==='NIfTI') && !c.masks.length
+    case 'no_mask': return c.images.some(i=>i.format==='NIfTI' && !i.maskCandidate) && !c.masks.length && !c.images.some(i=>i.maskCandidate)
+    case 'mask_candidate': return c.images.some(i=>i.maskCandidate)
+    case 'sidecar': return !!c.sidecarCount
+    case 'identity_conflict': return !!c.identityConflict
+    case 'split_overlap': return !!c.splitOverlap
+    case 'repeated_patient': return !!c.repeatedPatient
+    case 'usable_image': return !!c.usableImage
+    case 'verified_pair': return !!c.verifiedPair
+    case 'pending_study': return !!c.phaseChecks?.pendingStudy
     case 'has_mask': return c.masks.length>0
     case 'zero_only': return onlyZero(c)
     case 'has_directory_label': return !!b.byCase.get(c.id)
@@ -240,6 +264,8 @@ function issueMatches(c,code,b) {
 // Reasons are fixed strings, including for local exports. A failed row gets
 // precisely one reason on the first step that excludes it.
 const reasons={
+  split:'数据划分不符',study:'不能确定属于同次检查',separate:'动静脉期分别来自不同检查',
+  phase:'缺少可用的指定期相影像',role:'疑似标注，文件用途待确认',conflict:'患者编号冲突',
   issue:'不符合指定检查条件',source:'来源分组不符',directory:'目录标签不符',query:'编号不匹配',
   missing:'整组未收',unknown:'未能确定病例归属',noTable:'未匹配病例表记录',noField:'指定字段未填写',
   noNifti:'没有可核对的 NIfTI 资料',hasImage:'已检出该序列影像',image:'未检出该序列影像',
@@ -270,12 +296,24 @@ function seriesExclusion(c,key,m) {
 }
 
 function exclusion(c,f,b) {
+  if (f.split) return c.split===f.split ? null : reasons.split
+  if (f.phase) {
+    if (c.phaseChecks?.[f.phase]) return null
+    if (c.absent) return reasons.missing
+    if (c.identityConflict) return reasons.conflict
+    const name=f.phase.split('_')[0]
+    if (name==='dual' && c.phaseChecks?.pendingStudy) return reasons.study
+    if (name==='dual' && c.phaseChecks?.separateStudies) return reasons.separate
+    if (!c.phaseChecks?.[name]) return reasons.phase
+    if (c.images.some(i=>i.maskCandidate && (name==='dual'||i.phase===name))) return reasons.role
+    return reasons.pair
+  }
   if (f.status) {
     const s=status(c)
     return s===f.status ? null : statuses[s]
   }
   if (f.issue) return issueMatches(c,f.issue,b) ? null : reasons.issue
-  if (f.query) return c.id.toLowerCase().includes(f.query.toLowerCase()) ? null : reasons.query
+  if (f.query) return [c.id,c.patientId].some(id=>id?.toLowerCase().includes(f.query.toLowerCase())) ? null : reasons.query
   if (f.folderGroup) return c.folderGroup===f.folderGroup ? null : reasons.source
   if (f.directoryLabel) return b.byCase.get(c.id)===f.directoryLabel ? null : reasons.directory
   if (f.fields) {
@@ -284,7 +322,7 @@ function exclusion(c,f,b) {
   }
   if (f.modality) {
     if (c.absent) return reasons.missing
-    const images=c.images.filter(i=>i.format==='NIfTI')
+    const images=c.images.filter(i=>i.format==='NIfTI' && !i.maskCandidate)
     if (!images.length && !c.masks.length) return reasons.noNifti
     return images.some(i=>i.modality===f.modality) ? reasons.hasImage : null
   }
@@ -364,6 +402,7 @@ export function applyFilters(b,request={}) {
 }
 
 const publicLabels=new Set([
+  ...Object.values(splitNames),...Object.values(phaseNames),
   ...Object.values(statuses),...Object.values(issues),'指定目录标签','按编号筛选','指定字段已填写',
   ...Object.values(fieldNames).map(name=>name+'已填写'),
   ...['HGG','LGG'].flatMap(group=>['来源 '+group,'目录标签 '+group]),

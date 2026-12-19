@@ -28,10 +28,18 @@ COLLECTION = MASK_TOKENS | {"image", "images", "img", "imgs", "imagestr", "image
 MODALITIES = {"T1", "T1C", "T1CE", "T2", "T2F", "FLAIR", "DWI", "ADC", "CT",
               "PET", "SWI", "PD", "T2STAR", "MRA", "DCE", "MR", "MRI"}
 ALIASES = {"T1W": "T1", "T2W": "T2", "T1WCE": "T1CE"}
+PHASES = {word: phase for phase, terms in {
+    "arterial": ("动脉", "动脉期", "arterial"),
+    "venous": ("静脉", "静脉期", "venous"),
+    "portal": ("门脉", "门脉期", "门静脉期", "portal"),
+    "plain": ("平扫", "平扫期", "plain", "noncontrast"),
+    "delayed": ("延迟", "延迟期", "delayed"),
+}.items() for word in terms}
 CASE_PATTERN = re.compile(r"^(?:(?:case|subject|patient|sub)[-_]?[a-z0-9]+|[a-z]{0,5}\d+)$", re.I)
 CASE_PREFIX = re.compile(r"^((?:sub|subject|patient|case)[-_]?[a-z0-9]+|[a-z]{0,5}\d+)(?=[-_. ]|$)", re.I)
 CENTER_PATTERN = re.compile(r"^(?:(?:center|centre|site|hospital|institution)[-_ ]?.*|(?:中心|医院|院区).*)$", re.I)
-TIMEPOINT = re.compile(r"^(?:ses|session|visit|tp|timepoint)[-_]?[a-z0-9]+$", re.I)
+TIMEPOINT = re.compile(r"^(?:(?:ses|session|visit|tp|timepoint)[-_]?[a-z0-9]+|术前|术后|preop|postop|"
+                       r"preoperative|postoperative)$", re.I)
 NIFTI_SUFFIX = (".nii", ".nii.gz")
 UID_FOLDER = re.compile(r"[012](?:\.[0-9]+){3,}")
 
@@ -95,6 +103,21 @@ def tokens(stem: str) -> list[str]:
     return [t for t in re.split(r"[_\-. ]+", stem.casefold()) if t]
 
 
+def acquisition(rel, series_description=""):
+    """Resolve a named phase, without treating it as a modality or a patient ID."""
+    path = PurePosixPath(rel)
+    words = [p.casefold() for p in path.parent.parts]
+    if path.name.lower().endswith(NIFTI_SUFFIX):
+        words.extend(tokens(path.name))
+    if series_description:
+        description = re.sub(r"portal[ _-]+venous", "portal", series_description, flags=re.I)
+        words.extend(tokens(description))
+    phases = {PHASES[w] for w in words if w in PHASES}
+    if len(phases) > 1:
+        return "conflict"
+    return next(iter(phases), "")
+
+
 def modality(text: str, extra=(), aliases=ALIASES) -> str:
     hints = {aliases.get(x.upper(), x.upper()) for x in tokens(text)}
     known = MODALITIES.union(extra) & hints
@@ -139,6 +162,7 @@ def describe(rel: str, extra=(), *, aliases=ALIASES, mask_tokens=MASK_TOKENS):
     if not mod:
         mod = next((m for d in reversed(folders) if (m := modality(d, extra, aliases))), "")
     path = [d for d in folders if d.casefold() not in COLLECTION and d.casefold() not in mask_tokens
+            and d.casefold() not in PHASES
             and d.upper() not in MODALITIES.union(extra) and d.upper() not in aliases]
     # Keep an explicit site or enclosing cohort to avoid merging repeated IDs.
     # A leading one-digit class can itself look like a case. Only extend it
@@ -213,8 +237,6 @@ def open_volume(path, max_voxels, max_bytes):
             size = math.prod(shape)
             if len(shape) != 3 or min(shape) <= 0 or dtype.kind not in "iuf":
                 raise _VolumeError("仅支持三维标量影像。")
-            if size > max_voxels or size * dtype.itemsize > max_bytes:
-                raise VolumeLimitError("超过单体积读取上限，未核验像素，请单独复核。")
             offset = float(header["vox_offset"])
             if not n + 4 <= offset <= 8 * 1024**2 or not offset.is_integer():
                 raise _VolumeError("像素数据偏移异常。")
@@ -224,6 +246,8 @@ def open_volume(path, max_voxels, max_bytes):
             affine = np.asarray(header.get_best_affine(), dtype=float)
             if not np.isfinite(affine).all() or abs(np.linalg.det(affine[:3, :3])) < 1e-12:
                 raise _VolumeError("空间变换矩阵无效。")
+            if size > max_voxels or size * dtype.itemsize > max_bytes:
+                raise VolumeLimitError("超过单体积读取上限，未核验像素，请单独复核。")
             yield Volume(shape, spacing, header, affine), source, int(offset)
     except _VolumeError:
         raise

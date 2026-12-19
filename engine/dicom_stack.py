@@ -76,7 +76,8 @@ def header(path):
     import pydicom
     stamp = signature(path)
     with path.open("rb") as stream:
-        ds = pydicom.dcmread(stream, stop_before_pixels=True, specific_tags=HEADER)
+        ds = pydicom.dcmread(stream, stop_before_pixels=True,
+                            specific_tags=HEADER + ["PatientID", "IssuerOfPatientID"])
         pixel_tag = stream.tell()
     uid = str(ds.get("SeriesInstanceUID", "") or "")
     mod = str(ds.get("Modality", "")).upper()
@@ -92,8 +93,14 @@ def header(path):
         geometry = str(exc)
     except Exception:
         geometry = "缺少可用的切片方位、位置、间距或灰度信息。"
+    def value(name):
+        text = str(ds.get(name, "") or "").strip()
+        return text if text.isprintable() and len(text) <= 64 else ""
+    study = value("StudyInstanceUID")
+    identity = (value("PatientID"), value("IssuerOfPatientID"),
+                study if study and pydicom.uid.UID(study).is_valid else "")
     return (uid, mod, number if re.fullmatch(r'-?[0-9]{1,12}', number) else "",
-            ''.join(ch for ch in description[:96] if ch.isprintable()).strip(), geometry)
+            ''.join(ch for ch in description[:96] if ch.isprintable()).strip(), identity, geometry)
 
 
 @dataclass

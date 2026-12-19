@@ -2,6 +2,7 @@
 import path from 'node:path'
 import {randomUUID} from 'node:crypto'
 import {createDraft,compileLayout,LayoutError,sequences} from './layout-plan.mjs'
+import {assessCase,annotateInventory,researchCounts,engineLayout} from './research-checks.mjs'
 
 import {applyFilters, replayFilters, reconcileFilters, publicSteps, publicInvalidations, FilterError,
   has, onlyZero, status, labeled, covered, inventoryCase, knownField} from './filter-workflow.mjs'
@@ -58,7 +59,7 @@ export function previewRequest(batch,{image,mask='',index=null,reviewCrop=false}
   check((!mask || pair) && typeof reviewCrop==='boolean',denied)
   check(index===null || (Number.isSafeInteger(index)&&index>=0&&index<100000),'切片位置无效。')
   const request={op:'preview',root:batch.root,image,mask,index}
-  if (batch.config?.layout) request.layout=batch.config.layout
+  if (batch.config?.layout) request.layout=engineLayout(batch.config.layout)
   if (grant.stackKey) {
     check(!reviewCrop,denied)
     return {...request,stackKey:grant.stackKey,dicomKey:pair?.dicomKey||''}
@@ -105,7 +106,7 @@ function directoryCounts(rows, byCase) {
 function sequenceChecks(c) {
   const rows = {}
   for (const m of known) {
-    const images = c.images.filter(i=>i.format==='NIfTI' && i.modality===m)
+    const images = c.images.filter(i=>i.format==='NIfTI' && !i.maskCandidate && i.modality===m)
     const masks = c.masks.filter(a=>!a.dicomImage && (a.modality===m || images.some(i=>i.path===a.image)))
     if (!images.length && !masks.length) continue
     const mask=masks.length===1 ? masks[0] : null
@@ -157,7 +158,7 @@ function count(cases) {
     // Failed headers and zero-byte files are counted separately by the engine.
     let dicom=false
     for (const image of c.images) {
-      if (image.format==='NIfTI') r.images++
+      if (image.format==='NIfTI' && !image.maskCandidate) r.images++
       if (image.format!=='DICOM') continue
       dicom=true
       r.dicomSeries++
@@ -201,14 +202,14 @@ function count(cases) {
       r.folderCounts[g]=(r.folderCounts[g]||0)+1
       r.sequenceByFolder[g]??={}
     }
-    for (const m of new Set(c.images.filter(i=>i.format==='NIfTI').map(i=>i.modality))) {
+    for (const m of new Set(c.images.filter(i=>i.format==='NIfTI' && !i.maskCandidate).map(i=>i.modality))) {
       if (!known.has(m)) continue
       r.modalityCounts[m] = (r.modalityCounts[m] || 0) + 1
       r.pairedCounts[m] = (r.pairedCounts[m]||0) + Number(!!c.sequences[m]?.paired)
       if (g) r.sequenceByFolder[g][m]=(r.sequenceByFolder[g][m]||0)+1
     }
   }
-  return r
+  return Object.assign(r,researchCounts(cases))
 }
 
 function requirementChecks(b) {
@@ -234,6 +235,7 @@ function summarize(b) {
   const classes = b.config.useDirectoryLabels ? directoryCounts(b.rows,b.byCase) : null
   const {pass,miss,review,pairedCounts}=b.totals
   return {...r, total:b.data.cases.length, shown:b.rows.length, files:b.data.fileCount,
+    sidecarNifti:b.data.sidecars?.nifti??0,sidecarDicom:b.data.sidecars?.dicom??0,sidecarFolders:b.data.sidecars?.folders??0,
     batch:{pass,miss,review,pairedCounts:{...pairedCounts}},
     requirementChecks:requirementChecks(b),invalidatedFilters:publicInvalidations(b),
     ...(b.lastReview?{lastReview:{action:b.lastReview.action,included:b.rows.some(c=>c.id===b.lastReview.id)}}:{}),
@@ -297,6 +299,11 @@ export function createCatalog(engine, safeRoot, demo) {
     const prior=batches.get(sessionId)
     const previous=prior?.root===draft?.root ? prior : undefined
     const layout=compileLayout(draft,plan,previous?.config.layout)
+    if (layout.splitOrder && !plan.splitOrder && previous?.config.layout?.splitOrder) {
+      const names=groups=>groups?.find(g=>g.level===layout.splitLevel)?.names
+      if(JSON.stringify(names(previous.groups))!==JSON.stringify(names(draft.groups)))
+        throw new LayoutError('数据划分目录已变化，请重新核对各集合的顺序。')
+    }
     const saved=previous?.rules
     // Reinterpreting names is independent of the protocol and the temporary cohort.
     // Retain the original manifest *argument*, not an auto-discovered label-only table.
@@ -307,7 +314,7 @@ export function createCatalog(engine, safeRoot, demo) {
     check(!maskFor || required.includes(maskFor),'原标注目标不在必需序列中，请明确新目标或先取消检查要求。')
     check(!labelColumn || manifest,'指定病例表字段时需要明确名单文件。')
     return scan({sessionId,root:draft.root,required,maskFor,manifest,labelColumn,signal},
-      {layout,expectedLayoutHash:draft.hash},previous)
+      {layout,expectedLayoutHash:draft.hash,groups:draft.groups},previous)
   }
   async function scan({sessionId, root, required=[], maskFor='', manifest='', labelColumn='', signal}, execution, previous) {
     check(sessionId && !busy.has(sessionId), '本会话已有检查在进行。')
@@ -318,17 +325,19 @@ export function createCatalog(engine, safeRoot, demo) {
     try {
       signal?.throwIfAborted()
       check(await safeRoot(root) === root, '目录已改变，请重新选择。')
-      const scanResult = await engine.run({op:'scan',root,required,maskFor,manifest,labelColumn,reviewable:true,discover:!manifest,...execution},signal,
+      const layout=execution?.layout
+      const scanResult = await engine.run({op:'scan',root,required,maskFor,manifest,labelColumn,reviewable:true,localIdentity:true,discover:!manifest,
+        ...(layout?{layout:engineLayout(layout),expectedLayoutHash:execution.expectedLayoutHash}:{})},signal,
         ({done,total})=>{
           if(Number.isSafeInteger(done)&&Number.isSafeInteger(total)&&total>0&&done>=0&&done<=total)
             busy.get(sessionId).progress={done,total}
         })
-      const layout=execution?.layout
       const isDemo = root === await safeRoot(demo)
       signal?.throwIfAborted()
       const {data,previews,reviews}=preparePreviews(scanResult)
       const config = {source:isDemo?'demo':'local', title:isDemo?'内置合成示例':path.basename(root), required, maskFor, manifest:data.manifestName||manifest, labelColumn}
       for (const c of data.cases) c.sequences=sequenceChecks(c)
+      annotateInventory(data.cases,layout,execution?.groups)
       if(layout)config.layout=layout
       const byCase = new Map(data.cases.map(c=>[c.id,directoryForCase(c,layout)]).filter(([,v])=>v))
       const directories = directoryCounts(data.cases,byCase)
@@ -338,7 +347,7 @@ export function createCatalog(engine, safeRoot, demo) {
       const totals = count(data.cases), inventory = data.cases.filter(inventoryCase)
       const coverage = count(inventory).modalityCounts
       const observed = inventory.length<5 ? [] : Object.keys(coverage).filter(m=>coverage[m]>=inventory.length*.8).sort()
-      const b = {root, config, data, previews, reviews, byCase, directories, rows:data.cases, filters:[],
+      const b = {root, config, data, previews, reviews, byCase, directories, groups:execution?.groups, rows:data.cases, filters:[],
         steps:[], invalidatedFilters:[], manual:{}, rules:{required,maskFor,manifest,labelColumn},
         revision:randomUUID(), token:randomUUID(), totals, observed,
         missingObserved:observed.length ? inventory.filter(c=>!covered(c,observed)).length : 0}
@@ -355,14 +364,15 @@ export function createCatalog(engine, safeRoot, demo) {
       .map(m=>[m.path,manual[m.path]]))
     check(await safeRoot(b.root)===b.root,'目录已改变，请重新检查。')
     const updated=await engine.run({op:'review',root:b.root,snapshot,choices,
-      required:b.rules.required,maskFor:b.rules.maskFor,layout:b.config.layout},signal)
+      required:b.rules.required,maskFor:b.rules.maskFor,layout:engineLayout(b.config.layout),localIdentity:true},signal)
     signal?.throwIfAborted()
     check(updated?.id===row.id,'复核分组已变化，请重新盘点。')
     const {data,previews}=preparePreviews({cases:[updated]})
     // The case reviewer does not evaluate cohort-wide duplicates or the case table.
     const reconciled={...row,...data.cases[0]}
-    reconciled.issues.push(...row.issues.filter(i=>['missing_label','extra_case','duplicate_source_id'].includes(i.code)))
+    reconciled.issues.push(...row.issues.filter(i=>['missing_label','extra_case','duplicate_source_id','split_overlap'].includes(i.code)))
     reconciled.sequences=sequenceChecks(reconciled)
+    assessCase(reconciled)
     for(const image of row.images) b.previews.delete(image.path)
     for(const [key,grant] of previews) b.previews.set(key,grant)
     b.data.cases[b.data.cases.indexOf(row)]=reconciled
@@ -411,7 +421,7 @@ export function createCatalog(engine, safeRoot, demo) {
       ['ambiguous','unmatched'].includes(item.state),'请在当前组选择待复核的标注和候选影像。')
     check(index===null || (Number.isSafeInteger(index)&&index>=0&&index<100000),'切片位置无效。')
     return {op:'reviewPreview',root:b.root,image,mask,index,snapshot,
-      required:b.rules.required,maskFor:b.rules.maskFor,layout:b.config.layout}
+      required:b.rules.required,maskFor:b.rules.maskFor,layout:engineLayout(b.config.layout)}
   }
   async function review(sessionId,b,p,signal) {
     const {mask,image,reviewId}=p
@@ -502,6 +512,7 @@ export function createCatalog(engine, safeRoot, demo) {
       const state={revision:draft.data.layoutId,planning:true}
       if(method==='sessionStatus')return state
       if(method==='sessionReport')return {...state,title:path.basename(draft.root),profile:draft.data,hasPrevious:batches.has(sessionId),
+        groups:draft.groups,
         words:draft.data.tokens.map(t=>({code:t.code,value:draft.dictionary.get(t.code)}))}
       throw new Error('请先完成当前目录的结构整理。')
     }
@@ -523,7 +534,7 @@ export function createCatalog(engine, safeRoot, demo) {
       return true
     }
     if (method==='sessionReport') {
-      return {revision:b.revision, config:b.config, filters:b.filters, token:b.token,
+      return {revision:b.revision, config:b.config, filters:b.filters, token:b.token,sidecars:b.data.sidecars,
         totals:b.totals, filteredTotals:count(b.rows), total:b.data.cases.length, fileCount:b.data.fileCount,
         requirementChecks:requirementChecks(b),invalidatedFilters:b.invalidatedFilters,
         steps:b.steps.map(step=>({...step,removed:step.removed.map(r=>b.reviews.has(r.id)?{...r,reviewable:true}:r)})),

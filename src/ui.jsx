@@ -23,7 +23,24 @@ window.__ModuleLoader__.load({
     const fmt = e=>e?.message||'操作失败，请重试。'
     const short = s=>s.split('/').pop()
     const isDicom = i=>i?.format==='DICOM'
+    const phases={arterial:'动脉期',venous:'静脉期',portal:'门静脉期',plain:'平扫',delayed:'延迟期'}
+    const splitNames={train:'训练集',validation:'验证集',test:'测试集'}
+    const phaseTitle=i=>phases[i?.phase]||''
+    const splitTitle=r=>splitNames[r.split]||''
+    const patientId=r=>r.identityConflict?'':r.patientId||''
+    const matchesId=(item,q)=>[item.id,patientId(item)].some(s=>s.toLowerCase().includes(q.trim().toLowerCase()))
+    // Ordinals only apply within this case. No DICOM UID or surrogate key
+    // appears in the presentation or in the exported study description.
+    const studiesOf=r=>[...new Set(r.images.map(i=>i.studyKey).filter(Boolean))]
+    const studyTitle=(studies,i)=>i?.studyKey&&studies.includes(i.studyKey)?'检查 '+(studies.indexOf(i.studyKey)+1):'检查待核'
+    const seriesTitle=i=>i.maskCandidate?'用途待确认':i.modality||i.format
+    const candidateReason=i=>({name:'命名线索',binary:'二值体素',both:'命名线索及二值体素'})[i.candidateBasis]||'用途待核'
+    const phaseCheck=r=>r.phaseChecks?.dual_paired?'同次双期配对':r.phaseChecks?.dual?'同次双期影像':
+      r.phaseChecks?.pendingStudy?'同次检查待核':r.phaseChecks?.separateStudies?'双期分属不同检查':''
+    const studyRisks=r=>[r.identityConflict&&'编号冲突',r.repeatedPatient&&'患者跨组',r.splitOverlap&&'跨集合重复'].filter(Boolean).join(' · ')
     Object.assign(title,{zero_only:'仅零字节',volume_limit:'整卷未检查'})
+    Object.assign(title,{identity_conflict:'编号冲突',phase_conflict:'期相冲突',mask_candidate:'用途待确认',sidecar:'疑似辅助文件',repeated_patient:'患者跨组',
+      split_overlap:'跨集合重复',pending_study:'同次检查待核',usable_image:'有可读影像',verified_pair:'有已核配对'})
     caption.limit='超限未做整卷检查'
     function maskStatus(m){
       if(!m.dicomImage)return caption[m.state]||'待核对'
@@ -31,8 +48,8 @@ window.__ModuleLoader__.load({
     }
     const maskTarget=m=>m?.image||m?.dicomImage
     const defaultImage=r=>r.masks.find(m=>m.state==='ok'&&m.image)?.image||r.masks.find(m=>m.dicomImage)?.dicomImage||
-      r.masks.find(m=>m.image)?.image||r.images.find(i=>i.format==='NIfTI'&&!i.overLimit)?.path||
-      r.images.find(i=>i.previewable)?.path||r.images[0]?.path
+      r.masks.find(m=>m.image)?.image||r.images.find(i=>!i.maskCandidate&&!isDicom(i)&&!i.overLimit&&i.shape?.length)?.path||
+      r.images.find(i=>i.previewable)?.path||r.images.find(i=>!i.maskCandidate)?.path||r.images[0]?.path
     const zeroFiles = p=>(p?.emptyDicom||0)+(p?.emptyNifti||0)
     function fileProblemText(p){
       return [zeroFiles(p)&&'零字节 '+zeroFiles(p)+' 个',p?.invalidDicom&&'DICOM 头异常 '+p.invalidDicom+' 个'].filter(Boolean).join(' · ')
@@ -44,7 +61,10 @@ window.__ModuleLoader__.load({
       if(!r.issues.length) return 'pass'
       return r.issues.some(x=>['missing_modality','missing_mask','absent_case','missing_label'].includes(x.code))?'miss':'review'
     }
-    const label = r=>(title[r.issues[0]?.code] || (r.issues.length?'需复核':'未见异常'))+(r.issues.length>1?' +'+(r.issues.length-1):'')
+    function label(r){
+      const leading=r.issues.find(i=>i.code!=='dicom_inventory')||r.issues[0]
+      return (title[leading?.code]||(r.issues.length?'需复核':'未见异常'))+(r.issues.length>1?' +'+(r.issues.length-1):'')
+    }
     function summaries(d){return {all:d.cases.length,pass:d.cases.filter(c=>group(c)==='pass').length,miss:d.cases.filter(c=>group(c)==='miss').length,review:d.cases.filter(c=>group(c)==='review').length}}
     function csvCell(v){
       let s=String(v??'')
@@ -62,7 +82,7 @@ window.__ModuleLoader__.load({
       if(d.totals)lines[0].push(cfg.useDirectoryLabels?'病例标签（'+directoryTitle(cfg.layout?.labelLevel)+'）':'目录分组（未核实）','当前条件','整批组数','当前候选组数','筛选过程',
         ...sequences.flatMap(m=>['影像数','标注数','唯一影像可读','标注非零体素数','有标注','标注非空','空间一致','配对候选'].map(name=>m+' '+name)),'人工复核意见')
       for(const row of d.cases)lines.push([row.id,label(row),row.issues.map(x=>x.message).join(' | '),cfg.required?.join('、'),cfg.maskFor,
-        row.images.filter(m=>!isDicom(m)).map(m=>m.path).join(' | '),row.masks.map(m=>m.path+' → '+(maskTarget(m)||'未指定')).join(' | '),
+        row.images.filter(m=>!isDicom(m)&&!m.maskCandidate).map(m=>m.path).join(' | '),row.masks.map(m=>m.path+' → '+(maskTarget(m)||'未指定')).join(' | '),
           row.masks.map(m=>m.cropOffset?'疑似裁剪，待核偏移 '+m.cropOffset.join(','):maskStatus(m)).join(' | '),row.masks.filter(m=>choices[m.path]).map(m=>m.path+' → '+choices[m.path]).join(' | '),d.warnings.join(' | '),
         row.masks.map(m=>(m.labels||[]).join('、')||'—').join(' | '),...(d.labelFields||[]).map((_,j)=>!row.tableLabels?'不在名单':row.tableLabels[j]?'已填':'缺失')])
       if(d.totals)d.cases.forEach((row,i)=>lines[i+1].push(cfg.useDirectoryLabels?row.directoryLabel||'':row.folderGroup||'',criteria,d.total,d.cases.length,flow,...sequences.flatMap(m=>{
@@ -83,6 +103,21 @@ window.__ModuleLoader__.load({
       if(problems){
         lines[0].push('零字节 DICOM 文件数','零字节 NIfTI 文件数','非空 DICOM 读头失败数')
         d.cases.forEach(({fileProblems:p},i)=>lines[i+1].push(p?.emptyDicom||0,p?.emptyNifti||0,p?.invalidDicom||0))
+      }
+      const studyColumns=dicom||d.cases.some(c=>c.split||c.sidecarCount||c.splitOverlap||c.images.some(i=>i.phase||i.maskCandidate))
+      if(studyColumns){
+        lines[0].push('数据划分','编号核对','重复与冲突','同次检查','检查及期相 → 影像','用途待确认（相对路径）','判断线索','疑似辅助文件数')
+        d.cases.forEach((row,i)=>{
+          const studies=studiesOf(row)
+          const files=row.images.filter(s=>!s.maskCandidate).map(s=>
+            [studyTitle(studies,s),phaseTitle(s),s.format].filter(Boolean).join(' · ')+' → '+s.path)
+          // Local search can use PatientID, but exports keep the original study
+          // row ID and the evidence source, not an additional patient identifier.
+          const candidates=row.images.filter(s=>s.maskCandidate)
+          lines[i+1].push(splitTitle(row),row.identityConflict?'编号冲突':patientId(row)?'有 DICOM 编号':'',
+            studyRisks(row),phaseCheck(row),files.join(' | '),candidates.map(s=>s.path).join(' | '),candidates.map(candidateReason).join(' | '),
+            row.sidecarCount||0)
+        })
       }
       if(cfg.layout)lines.forEach((row,i)=>row.push(i?layoutText(cfg.layout):'整理规则'))
       const blob=new Blob(['\uFEFF'+lines.map(l=>l.map(csvCell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'})
@@ -239,8 +274,10 @@ window.__ModuleLoader__.load({
     }
     function Detail({r,token,call,manual,assign,busy,move,total,at,focusTable,labelFields=[],seriesMode=false,labelLevel,dicomIndex,maskPicker,caseRow=r,reviewPanel,trial,excluded}) {
       const dicom=r.images.filter(isDicom)
+      const studies=studiesOf(caseRow)
       const [which,pick]=state(()=>defaultImage(r))
       function maskIndex(path){
+        if(r.images.find(i=>i.path===path)?.maskCandidate)return -1
         const matched=r.masks.findIndex(m=>maskTarget(m)===path)
         if(matched!==-1)return matched
         if(dicom.some(i=>i.path===path))return r.masks.findIndex(m=>m.dicomFolderHint===path)
@@ -253,7 +290,7 @@ window.__ModuleLoader__.load({
       const canLocate=seriesMode&&m?.cropOffset&&m.image===which
       const locating=!!canLocate&&reviewCrop
       const mask=trial?.path||(m&&(dcm?m.dicomImage===which:(m.state==='ok'||locating)&&m.image===which)?m.path:'')
-      const eligible=r.images.filter(i=>!isDicom(i)&&m?.eligible?.includes(i.path))
+      const eligible=r.images.filter(i=>!isDicom(i)&&!i.maskCandidate&&m?.eligible?.includes(i.path))
       const canAssign=!seriesMode&&assign&&m&&['unmatched','ambiguous'].includes(m.state)&&eligible.length>0&&r.id!=='未分组'
       const [choice,choose]=state('')
       function selectImage(path){
@@ -261,28 +298,33 @@ window.__ModuleLoader__.load({
       }
       function selectMask(index){
         const target=r.masks[index]
-        setMi(index);pick(maskTarget(target)||target.dicomFolderHint||r.images.find(i=>!isDicom(i))?.path||which)
+        setMi(index);pick(maskTarget(target)||target.dicomFolderHint||r.images.find(i=>!isDicom(i)&&!i.maskCandidate)?.path||which)
         locate(false);choose('')
       }
-      const heading=base&&(seriesMode?<strong className="rd-current" title={which}>{dcm?dicomName(base,dicomIndex):((base.modality||'未知')+' · '+short(which))}</strong>:
+      const heading=base&&(seriesMode?<strong className="rd-current" title={which}>{dcm?dicomName(base,dicomIndex):(seriesTitle(base)+' · '+short(which))}</strong>:
         <select aria-label="预览影像" value={which} onChange={e=>selectImage(e.target.value)}>{r.images.map(a=><option key={a.path} value={a.path}>
-          {isDicom(a)?dicomName(a,dicom.indexOf(a)):short(a.path)+' · '+(a.modality||'未知')}</option>)}</select>)
-      const blocked=dcm?!base.previewable:base?.overLimit
+          {[a.studyKey&&studyTitle(studies,a),phaseTitle(a),isDicom(a)?dicomName(a,dicom.indexOf(a)):short(a.path)+' · '+seriesTitle(a)].filter(Boolean).join(' · ')}</option>)}</select>)
+      const blocked=dcm?!base.previewable:base&&(base.overLimit||!base.shape?.length)
       const alerts=r.issues.length>0&&<div className={'alerts '+group(caseRow)}>{r.issues.map((item,k)=><div key={k}>{item.message}</div>)}</div>
-      const imageState=dcm?(blocked?'仅序列头':'可逐层预览'):blocked?'整卷未检查':base?.shape?.length?'影像可读取':'影像读取异常'
+      const imageState=dcm?(blocked?'仅序列头':'可逐层预览'):base?.overLimit?'整卷未检查':base?.shape?.length?'可读取':'读取异常'
+      const source=[patientId(r)&&'PatientID '+patientId(r),studyRisks(r),splitTitle(r),phaseCheck(r),r.sidecarCount&&'已排除 '+r.sidecarCount+' 个疑似辅助文件'].filter(Boolean)
       return <section className="box inspector">
         <div className="between"><div className="row"><button className={excluded?'rd-cancel':'mobile'} disabled={busy} onClick={focusTable}><Icon n="back"/>{excluded?'返回筛选过程':'返回'}</button><h2 title={r.id}>{r.id}</h2>
           <span className={'rd-group-status tag '+group(caseRow)}>{seriesMode?'整组 · ':''}{label(caseRow)}</span></div>
           {!excluded&&<div className="row"><button aria-label="上一例" disabled={busy||at<1} onClick={()=>move(-1)}><Icon n="back"/></button><button aria-label="下一例" disabled={busy||at+1>=total} onClick={()=>move(1)}><Icon n="next"/></button></div>}</div>
         <div className="detailBody">
         {excluded&&<div className="rd-origin"><b>已排除 · {excluded.label}</b><span>{excluded.reason}</span></div>}
+        {!!source.length&&<div className="note">{source.join('　')}</div>}
         {r.directoryLabel!==undefined?<div className="note">病例标签　<strong className="rd-class">{r.directoryLabel||'未识别'}</strong> · 来自{directoryTitle(labelLevel)}</div>:
           r.folderGroup&&<div className="note">目录分组　{r.folderGroup}</div>}
         {!!labelFields.length&&<div className="note">病例表　{r.tableLabels?labelFields.map((f,j)=>f+' '+(r.tableLabels[j]?'已填':'缺失')).join('　'):'编号不在名单中'}</div>}
         {seriesMode&&base&&<div className="rd-series-state">
-          <span>当前序列 · {base.modality||base.format} {imageState}</span>
-          <span>{trial?'候选标注 · 未确认':m?'当前标注 · '+maskStatus(m):'本序列暂无对应标注'}</span>
+          <span>{[base.studyKey&&studyTitle(studies,base),phaseTitle(base),seriesTitle(base)+' '+imageState].filter(Boolean).join(' · ')}</span>
+          {!base.maskCandidate&&<span>{trial?'候选标注 · 未确认':m?'当前标注 · '+maskStatus(m):'本序列暂无对应标注'}</span>}
         </div>}
+        {base?.maskCandidate&&<div className="hint">{candidateReason(base)} · 用途待确认。可在对话中说明它是标注还是原图，当前不作为底图或 Mask 参与配对。
+          {base.candidateNonzero!=null&&<div>{base.candidateNonzero} 个非零体素
+            {!!base.candidateLabels?.length&&' · 非零值 '+base.candidateLabels.slice(0,8).join('、')}</div>}</div>}
         {!dcm&&alerts}
         {reviewPanel}
         {!seriesMode&&!!r.masks.length&&(r.masks.length>1||mi<0)&&<select aria-label="选择标注" value={mi} onChange={e=>selectMask(+e.target.value)}>
@@ -295,22 +337,22 @@ window.__ModuleLoader__.load({
             <p>按文件头定位，体素偏移 ({m.cropOffset.join(', ')})。橙色仅示意标注位置，不会改写文件或计入已配对。</p>
             <button aria-pressed={locating} onClick={()=>locate(!locating)}>{locating?'关闭定位预览':'预览裁剪位置'}</button>
           </div>}
-        {base?<>{blocked?<>{heading}<div className="hint">{dcm?base.previewIssue||'当前 DICOM 序列仅支持查看序列头。':'超过单体积读取上限，未做整卷检查。'}</div></>:
+        {base?<>{blocked?<>{heading}<div className="hint">{dcm?base.previewIssue||'当前 DICOM 序列仅支持查看序列头。':base.overLimit?'超过单体积读取上限，未做整卷检查。':'文件读取异常，暂不能预览。'}</div></>:
           <SliceViewer key={JSON.stringify([token,which,mask,locating,!!trial])} base={base} id={r.id} token={token} call={call} mask={mask} locating={locating} heading={heading} trial={trial}/>}
           <div className={'meta'+(dcm?' rd-dicom':'')}>
             {dcm?<><div>DICOM</div><b>{dicomName(base,dicomIndex??dicom.indexOf(base))}</b>
               <div>序列描述</div><b>{base.seriesDescription||'未提供'}</b>
               <div>文件数</div><b>{base.fileCount} 个读头成功</b>
-              <div>代表文件</div><b>{which}</b></>:<><div>影像</div><b>{which}</b></>}
+              <div>代表文件</div><b>{which}</b></>:<><div>{base.maskCandidate?'待确认文件':'影像'}</div><b>{which}</b></>}
             {!!base.shape?.length&&<><div>体素矩阵</div><b>{base.shape.join(' × ')}</b></>}
             {!!base.spacing?.length&&<><div>间距</div><b>{base.spacing.map(n=>Number(n.toFixed(3))).join(' × ')} {dcm?'mm':base.unit==='unknown'?'单位未注明':base.unit}</b></>}
-            <div>标注</div><b>{trial?trial.path+'（候选，未确认）':m?.path||(seriesMode?'当前序列无已配对标注':'未检测到对应标注')}</b>
+            {!base.maskCandidate&&<><div>标注</div><b>{trial?trial.path+'（候选，未确认）':m?.path||(seriesMode?'当前序列无已配对标注':'未检测到对应标注')}</b></>}
             {m&&<>{!dcm&&<><div>对应关系</div><b>{m.image||'待确认'} {manual[m.path]?'（人工指定）':m.image?'（候选）':''}</b></>}
               <div>标注检查</div><b>{dcm&&!mask?m.dicomReason||'仅在相同目录下，未验证空间对应关系':maskStatus(m)}{m.labels?.length?' · 标签 '+m.labels.slice(0,8).join('、'):''}{m.nonzero!=null?' · '+m.nonzero+' 个非零体素':''}</b></>}
           </div>
           {m&&manual[m.path]&&<button className="undo" onClick={()=>assign(m.path,'')} disabled={busy}>撤销人工指定</button>}
           {dcm?<><p className="note">序列描述仅在本机显示，不随 CSV 导出。{!blocked&&'按需读取单层像素。可叠加仅表示几何匹配，仍需确认部位、时间点和标注含义。'}</p>{alerts}</>:
-            <p className="note">按文件原始体素轴预览。可叠加只表示网格相容，仍需核对部位、时间点和标注含义。</p>}
+            <p className="note">按文件原始体素轴预览。{!base.maskCandidate&&'可叠加只表示网格相容，仍需核对部位、时间点和标注含义。'}</p>}
         </>:<p className="empty">{r.absent?'名单内尚未收到对应资料':fileProblemText(r.fileProblems)?'无可读影像 · '+fileProblemText(r.fileProblems):'此组没有可预览的影像'}</p>}
         {!base&&r.masks.map(m=><p key={m.path} className="note">{m.path} · {maskStatus(m)}</p>)}
         </div>
@@ -343,9 +385,9 @@ window.__ModuleLoader__.load({
       const select=k=>{focus(k);go(true)}
       const counts=data?summaries(data):{}
       // Columns describe what is present. Never use them as a missing-data rule.
-      const detected=[...new Set((data?.cases||[]).flatMap(r=>r.images.map(i=>i.modality||'未知')))].sort()
+      const detected=[...new Set((data?.cases||[]).flatMap(r=>r.images.filter(i=>!i.maskCandidate).map(i=>i.modality||'未知')))].sort()
       const columns=detected.length<=4?detected:[]
-      const rows=(data?.cases||[]).filter(r=>(filter==='all'||group(r)===filter)&&r.id.toLowerCase().includes(query.trim().toLowerCase()))
+      const rows=(data?.cases||[]).filter(r=>(filter==='all'||group(r)===filter)&&matchesId(r,query))
       const at=Math.max(0,rows.findIndex(r=>r.id===selected))
       const current=rows[at]
       const pickFilter=k=>{filterBy(k);focus('');go(false)}
@@ -387,12 +429,12 @@ window.__ModuleLoader__.load({
               <div className="scroller">
                 <table><thead><tr><th>研究编号</th>{columns.length?columns.map(m=><th key={m}>{m}</th>):<th>影像</th>}<th>Mask</th><th>检查结果</th><th/></tr></thead>
                 <tbody>{rows.map(r=><tr key={r.id} tabIndex={0} aria-selected={r===current} onClick={()=>select(r.id)} onKeyDown={e=>{if(e.key==='Enter')select(r.id)}}>
-                  <td title={r.id}>{r.id}</td>
+                  <td title={r.id}>{r.id}{patientId(r)&&<div className="note">PatientID {patientId(r)}</div>}</td>
                   {columns.length?columns.map(m=>{
-                    const imgs=r.images.filter(i=>(i.modality||'未知')===m)
+                    const imgs=r.images.filter(i=>!i.maskCandidate&&(i.modality||'未知')===m)
                     return <td key={m} title={imgs.map(i=>i.path).join(' , ')||'未检出'}>{!imgs.length?<span className="dash">—</span>:imgs.some(i=>!isDicom(i)&&!i.shape?.length)?<span className="multi"><Icon n="warn"/></span>:imgs.length>1?<span className="multi">{imgs.length} 套</span>:<Icon n="check"/>}</td>
-                  }):<td>{r.images.length}</td>}
-                  <td>{!r.masks.length?<span className="dash">—</span>:r.masks.some(m=>m.state!=='ok'&&m.state!=='dicom')?<span className="multi"><Icon n="warn"/></span>:<Icon n="check"/>}</td>
+                  }):<td>{r.images.filter(i=>!i.maskCandidate).length}</td>}
+                  <td>{!r.masks.length?r.images.some(i=>i.maskCandidate)?<span className="multi">候选</span>:<span className="dash">—</span>:r.masks.some(m=>m.state!=='ok'&&m.state!=='dicom')?<span className="multi"><Icon n="warn"/></span>:<Icon n="check"/>}</td>
                   <td><span className={'tag '+group(r)}>{label(r)}</span></td><td><Icon n="next" size={13}/></td>
                 </tr>)}</tbody></table>
                 {!rows.length&&<p className="empty">没有符合条件的记录</p>}

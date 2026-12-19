@@ -3,19 +3,23 @@ import re
 from pathlib import PurePosixPath
 
 from ra_core import (ALIASES, CASE_PATTERN, CASE_PREFIX, COLLECTION, MASK_TOKENS,
-                     MODALITIES, TIMEPOINT, describe, folder_series_identity, modality,
+                     MODALITIES, PHASES, TIMEPOINT, acquisition, describe, folder_series_identity, modality,
                      series_scope, series_variant, tokens)
 
 
 def series_case(parent, rules=None):
-    """Keep the whole path above a UID folder, even for nonstandard case names."""
+    """Keep visits separate. A known phase above a series UID is not a patient."""
     folders = parent.parent.parts
-    if rules and (rules.case < 0 or rules.case > len(folders) or
-                  rules.sequence not in (0, len(folders) + 1)):
+    level = rules.case if rules else 0
+    if level < 0 or level > len(folders):
         raise ValueError("序列 UID 目录不能作为病例编号。请把病例层设为其上一级，序列层设为 0。")
-    if rules and rules.case and rules.case != len(folders):
+    if rules and rules.sequence not in (0, len(folders) + 1) and (
+            rules.sequence > len(folders) or folders[rules.sequence - 1].casefold() not in PHASES):
+        raise ValueError("请确认序列 UID 目录上方的期相层级。")
+    if level and any(name.casefold() not in PHASES and not TIMEPOINT.fullmatch(name)
+                     for name in folders[level:]):
         raise ValueError("序列 UID 目录与病例层之间有未解释的目录，请核对病例层级。")
-    return '/'.join(folders) or '未分组'
+    return '/'.join(name for i, name in enumerate(folders) if i < level or name.casefold() not in PHASES) or '未分组'
 
 
 def _token(value):
@@ -35,12 +39,16 @@ def _level(spec, field, minimum=0):
 class Layout:
     def __init__(self, spec):
         if not isinstance(spec, dict) or set(spec) - {
-            'caseLevel', 'labelLevel', 'sequenceLevel', 'aliases', 'maskTokens'
+            'caseLevel', 'labelLevel', 'sequenceLevel', 'splitLevel', 'aliases', 'maskTokens'
         }:
             raise ValueError("目录整理规则无效。")
         self.case = _level(spec, 'caseLevel', -1)
         self.sequence = _level(spec, 'sequenceLevel')
         self.label = _level(spec, 'labelLevel')
+        split = _level(spec, 'splitLevel')
+        if split and (split == self.label or (self.case > 0 and split >= self.case)
+                      or (self.sequence and split >= self.sequence)):
+            raise ValueError("数据划分应在病例层之前，与分组标签分开。")
         if (self.case > 0 and (self.label >= self.case or 0 < self.sequence <= self.case)
                 or 0 < self.sequence <= self.label):
             raise ValueError("请按标签、病例、序列的顺序指定目录层级。")
@@ -83,7 +91,8 @@ class Layout:
                                  if level != self.sequence and not self._role_dir(name))
         if cid == '未分组':
             return None
-        return cid, boundary, series_variant(rel)
+        phase = acquisition(rel)
+        return cid, boundary, series_variant(rel), (phase if phase != 'conflict' else rel)
 
     def _prefix(self, stem):
         """Keep an apparent second ID, including arbitrary words before a series."""
@@ -116,7 +125,9 @@ class Layout:
             directory = folders[self.sequence - 1]
             mod = modality(directory, extra, self.aliases)
             hints = {self.aliases.get(t.upper(), t.upper()) for t in tokens(stem)} & MODALITIES
-            if not mod or hints - {mod}:
+            if directory.casefold() in PHASES:
+                mod = modality(stem, extra, self.aliases)
+            elif not mod or hints - {mod}:
                 raise ValueError("序列目录无法识别或与文件名冲突，请核对层级与别名。")
             prefix = CASE_PREFIX.match(directory)
             if prefix and not self._role_dir(prefix[1]):
@@ -138,7 +149,7 @@ class Layout:
                 raise ValueError("病例层指向序列、标注或访视目录，请重新指定。")
             group = list(folders[:self.case])
             for level, name in enumerate(folders[self.case:], self.case + 1):
-                if level == self.sequence or self._role_dir(name):
+                if level == self.sequence or self._role_dir(name) or name.casefold() in PHASES:
                     continue
                 if TIMEPOINT.fullmatch(name):
                     group.append(name)

@@ -197,6 +197,51 @@ test('profiles reject arbitrary text and stale handles before applying any rules
   assert.throws(()=>compileLayout(d,{layoutId:d.data.layoutId,caseLevel:1,labelLevel:0}),/过期/)
 })
 
+test('public semantic summary projects only bounded counts and fixed concepts, with confirmation separate from naming',()=>{
+  const make=(path,sidecar=false)=>({path,sidecar,format:path.endsWith('.dcm')?'DICOM':'NIfTI'})
+  const draft=createDraft('privateRoot',{layoutHash:'f'.repeat(64),files:[
+    make('P01/动脉期/1.dcm'),make('P01/动脉期/动脉期_瘤体.nii'),
+    make('P01/静脉期/2.dcm',true),make('P01/静脉期/静脉期_瘤体.nii',true)
+  ],sidecars:{nifti:1,dicom:1,folders:1,other:6,raw:'secretField'}})
+  const data=publicProfile({...draft.data,groups:draft.groups,dictionary:draft.dictionary})
+  assert.deepEqual(data,draft.data)
+  assert.deepEqual(data.sidecars,{nifti:1,dicom:1,folders:1,other:6})
+  assert.deepEqual([data.nifti,data.dicom,data.candidateMasks,data.candidateMaskSidecars],[2,2,2,1])
+  assert.deepEqual(data.tokens.map(t=>t.concept),['TUMOR'])
+  assert.doesNotMatch(JSON.stringify(data),/privateRoot|secretField|P01|瘤体|动脉期|静脉期/)
+  const args={layoutId:data.layoutId,caseLevel:1,labelLevel:0}
+  assert.deepEqual(compileLayout(draft,args).maskTokens,[])
+  const masks=compileLayout(draft,{...args,maskCodes:[data.tokens[0].code]}).maskTokens
+  assert.deepEqual(masks,['瘤体'])
+  assert.throws(()=>compileLayout(draft,{...args,caseLevel:2}),/采集期相/)
+  for(const bad of [{concept:'secret'},{concept:'TUMOR',hint:'unknown'}]){
+    assert.throws(()=>publicProfile({...data,tokens:[{...data.tokens[0],...bad}]}))
+  }
+  assert.throws(()=>publicProfile({...data,sidecars:{...data.sidecars,folders:'secret'}}))
+})
+
+test('an explicitly ordered partition can be corrected and cleared independently of a clinical label',()=>{
+  const draft=createDraft('private',{layoutHash:'b'.repeat(64),files:[
+    {path:'Zebra/良性/001/T2.nii',format:'NIfTI'},
+    {path:'Apple/恶性/002/T2.nii',format:'NIfTI'}
+  ]})
+  assert.deepEqual(draft.groups[0].names,['Apple','Zebra'])
+  assert.doesNotMatch(JSON.stringify(draft.data),/apple|zebra/i)
+  const args={layoutId:draft.data.layoutId,caseLevel:3,labelLevel:2}
+  const base=compileLayout(draft,args)
+  assert.ok(!Object.hasOwn(base,'splitLevel'))
+  const split=compileLayout(draft,{...args,splitLevel:1,splitOrder:['validation','train']},base)
+  assert.deepEqual(split,{...base,splitLevel:1,splitOrder:['validation','train']})
+  assert.deepEqual(compileLayout(draft,{...args,labelLevel:0},split),{...split,labelLevel:0})
+  assert.deepEqual(compileLayout(draft,{...args,splitLevel:0},split),base)
+  assert.deepEqual(compileLayout(draft,{...args,splitOrder:[]},split),{...base,splitLevel:1})
+  for(const bad of [{splitLevel:2},{splitLevel:3},{splitLevel:4},{splitLevel:-1},
+    {splitOrder:['train','test']},{splitLevel:1,splitOrder:['test']},
+    {splitLevel:1,splitOrder:['train','train']},{splitLevel:1,splitOrder:['train','unknown']}]){
+    assert.throws(()=>compileLayout(draft,{...args,...bad}),/划分/)
+  }
+})
+
 test('DSH skill is model-invocable and loads from its bundled resource',async()=>{
   let provider
   registerImagingSkill({skills:{registerProvider(fn){provider=fn()}}})
@@ -223,4 +268,19 @@ test('a mixed UID tree retains zero-byte counts, never names a UID as a case and
   const plan={layoutId:p.layoutId,caseLevel:1,labelLevel:0}
   for(const sequenceLevel of [0,2])assert.equal(compileLayout(d,{...plan,sequenceLevel}).sequenceLevel,sequenceLevel)
   assert.throws(()=>compileLayout(d,{...plan,caseLevel:2}),/UID/)
+})
+
+test('a UID can be nested below confirmed visit and phase directories, not an arbitrary patient folder',()=>{
+  const make=folder=>createDraft('private',{layoutHash:'a'.repeat(64),files:[
+    {path:'P001/'+folder+'/动脉期/1.2.3.4.5/1.dcm',format:'DICOM'},
+    {path:'P001/'+folder+'/静脉期/1.2.3.4.6/1.dcm',format:'DICOM'}
+  ]})
+  const d=make('术前')
+  const plan={layoutId:d.data.layoutId,caseLevel:1,labelLevel:0,sequenceLevel:0}
+  assert.equal(compileLayout(d,plan).caseLevel,1)
+  assert.throws(()=>compileLayout(d,{...plan,caseLevel:2}),/时间点/)
+  assert.throws(()=>compileLayout(d,{...plan,caseLevel:3}),/期相/)
+  assert.throws(()=>compileLayout(d,{...plan,caseLevel:4}),/UID/)
+  const unknown=make('opaque')
+  assert.throws(()=>compileLayout(unknown,{...plan,layoutId:unknown.data.layoutId}),/UID/)
 })

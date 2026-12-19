@@ -254,7 +254,9 @@ async function go(){
         const allowed=['probe_imaging_layout','organize_imaging_data','describe_imaging_data','filter_imaging_data']
         assert.deepEqual(info.tools.filter(t=>!allowed.includes(t)),[],'Unexpected tools during imaging organization')
         assert.ok(probeResult,'Expected a layout profile before organization')
-        assert.doesNotMatch(probeResult,/alpha|beta|siteA|T2(?:_mask)?\.nii\.gz|资料（2/i)
+        // "dualPhase" itself contains "alpha". Ignore just the two schema
+        // keys, still checking every value and all other keys for leaks.
+        assert.doesNotMatch(probeResult.replace(/"dualPhaseGroups"\s*:/g,''),/alpha|beta|siteA|T2(?:_mask)?\.nii\.gz|资料（2/i)
         const profile=JSON.parse(probeResult)
         assert.equal(profile.files,dicom?11:4)
         if(dicom){
@@ -268,7 +270,7 @@ async function go(){
         assert.equal(organizeArgs?.layoutId,profile.layoutId)
       }
       assert.ok(results[i],'Expected a tool response')
-      assert.doesNotMatch(results[i],/P00\d|nii\.gz|[\\/]示例|alpha|beta|siteA|资料（2/i)
+      assert.doesNotMatch(results[i].replace(/"dualPhase(?:Groups|Studies)"\s*:/g,''),/P00\d|nii\.gz|[\\/]示例|alpha|beta|siteA|资料（2/i)
       const summary=JSON.parse(results[i])
       assert.equal(summary.total,total)
       if(i===0)assert.deepEqual([summary.received,summary.completeModalities,summary.tableLabels],[8,7,8])
@@ -293,6 +295,14 @@ async function go(){
         if(i===0){
           await page.waitForFunction(()=>document.querySelector('.rd-report')?.getBoundingClientRect().right<=window.innerWidth+1)
           const pane=page.locator('.rd-report')
+          const readiness=pane.locator('.rd-ready')
+          await readiness.locator('summary').click()
+          assert.match(await readiness.innerText(),/当前 9 组.*有底图 8.*有配对 4/)
+          assert.match(await readiness.innerText(),/深度学习/)
+          assert.match(await readiness.innerText(),/未指定数据划分/)
+          await page.screenshot({path:path.join(run,'preflight.png')})
+          await readiness.locator('summary').click()
+          console.log('PASS experiment preflight uses actual images and verified pairs')
           const t1=pane.getByRole('button',{name:/^T1\s*0$/})
           const t2=pane.getByRole('button',{name:/^T2\s*4$/})
           for(const [button,n] of [[t2,4],[t1,0],[t1,4],[t2,9]]){
@@ -301,6 +311,7 @@ async function go(){
             assert.equal(await t1.getAttribute('aria-pressed'),String(n===0))
             assert.equal(await t2.getAttribute('aria-pressed'),String(n!==9))
             if(n===4)assert.deepEqual(await pane.locator('.rd-case strong').allTextContents(),['P001','P002','P003','P008'])
+            if(n===4)assert.match(await readiness.locator('summary').innerText(),/当前 4 组.*有底图 4.*有配对 4/)
             if(n===0)assert.equal(await pane.getByText('导出当前',{exact:true}).isDisabled(),true)
           }
           console.log('PASS T2 and T1 pairing intersection and deselection')
