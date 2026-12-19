@@ -309,6 +309,7 @@ async function go(){
     }
     if(!noPane) {
       const pane=page.locator('.rd-report')
+      await checkWorkflow(page,ask)
       await pane.locator('.rd-case').filter({hasText:'P001'}).click()
       await pane.locator('.inspector img.overlay').waitFor()
       await page.screenshot({path:path.join(run,'overlay.png')})
@@ -344,7 +345,7 @@ async function go(){
       await pane.locator('.tabs .all').click()
       await pane.getByText('当前 9 / 9 组',{exact:true}).waitFor()
       const serialBefore=serial
-      for(const [args,n] of [['缺标签',1],['缺项',3],[target,9]]){
+      for(const [args,n] of [['缺标签',1],['替换 缺项',3],[target,9]]){
         await send('/imaging '+args)
         await pane.getByText('当前 '+n+' / 9 组',{exact:true}).waitFor()
       }
@@ -379,6 +380,98 @@ async function go(){
     }
   }finally{await browser?.close();server?.kill();mock.closeAllConnections();mock.close()}
 }
+async function checkWorkflow(page,ask) {
+  const pane=page.locator('.rd-report')
+  const size=n=>pane.getByText('当前 '+n+' / 9 组',{exact:true}).waitFor()
+  const rows=()=>pane.locator('.rd-case strong').allTextContents()
+  const open=id=>pane.locator('.rd-case').filter({hasText:id}).click()
+  const back=()=>pane.getByText('返回',{exact:true}).click()
+  const select=(key,value)=>pane.locator('[data-filter="'+key+'"][data-value="'+value+'"]')
+  const clear=async()=>{await pane.locator('.rd-clear').click();await size(9)}
+  const step=async(prompt,name,args,shown,reply)=>{
+    const index=turns.push({prompt,name,args,shown,reply})-1
+    const result=await ask(index)
+    assert.ok(firstRequest[index].injected && !firstRequest[index].tools.includes('pwsh'))
+    if(prompt.includes('排除了这些数据'))assert.deepEqual(firstRequest[index].tools,['describe_imaging_data'])
+    assert.doesNotMatch(results[index],/removed|\.nii|P00\d|T2_b|\.csv|sessionId|revision/)
+    return result
+  }
+  const miss=select('status','miss'), pair=select('paired','T2')
+  for(const [a,b,n] of [[miss,pair,3],[pair,miss,4]]){
+    await a.click();await size(n)
+    await b.click();await size(1)
+    assert.deepEqual(await rows(),['P003'])
+    assert.equal(await pane.locator('.rd-chip').count(),2)
+    await pane.locator('.rd-chip').last().click();await size(n)
+    await clear()
+  }
+  await pane.locator('.rd-conditions > summary').click()
+  await select('images','T1').click();await size(7)
+  await select('images','T2').click()
+  await pane.locator('.rd-chip').nth(1).waitFor()
+  await select('fields','outcome').click();await size(6)
+  await pair.click();await size(3)
+  assert.deepEqual(await rows(),['P001','P002','P008'])
+  await pane.locator('.rd-conditions > summary').click()
+  await pane.locator('.rd-steps > summary').click()
+  await pane.locator('.rd-step > summary').last().click()
+  const excluded=pane.locator('.rd-removed')
+  await excluded.waitFor()
+  assert.deepEqual(await excluded.locator('b').allTextContents(),['P004','P005','P006'])
+  await excluded.scrollIntoViewIfNeeded()
+  const candidates=await downloadCsv(page,'candidates.csv')
+  assert.match(candidates,/筛选过程/)
+  assert.deepEqual(candidates.match(/(?<=^")P00\d/gm),['P001','P002','P008'])
+  const described=await step('刚才主要是因为什么原因排除了这些数据？','describe_imaging_data',{},3,
+    '当前有 3 组候选。最后一步分别因空间不符、标注为空和对应待定排除了 1 组。')
+  assert.deepEqual(described.steps.map(s=>s.remaining),[7,7,6,3])
+  assert.deepEqual([described.review,described.batch.review,described.batch.pairedCounts.T2],[0,3,4])
+  assert.equal(described.steps.at(-1).reasons.length,3)
+  await pane.locator('.rd-items').scrollIntoViewIfNeeded()
+  await page.screenshot({path:path.join(run,'workflow.png')})
+  await step('去掉 T1 的要求。','filter_imaging_data',{action:'remove',images:['T1']},4,'移除 T1 影像要求后，保留 4 组。')
+  await size(4)
+  await clear()
+  await open('P006')
+  const chooser=pane.locator('.rd-manual #rd-choose')
+  for(const file of ['T2_a.nii.gz','T2_b.nii.gz']){
+    await chooser.selectOption('P006/'+file)
+    await pane.locator('.rd-current').filter({hasText:file}).waitFor()
+    await pane.locator('.viewer img').first().waitFor()
+    assert.equal(await pane.locator('.viewer img.overlay').count(),0)
+  }
+  await page.screenshot({path:path.join(run,'review-session.png')})
+  await pane.locator('.rd-manual').getByText('确认并复查',{exact:true}).click()
+  await pane.locator('.inspector .undo').waitFor()
+  await pane.locator('.viewer img.overlay').waitFor()
+  await page.screenshot({path:path.join(run,'confirmed-session.png')})
+  await back();await size(9)
+  assert.match(await pair.innerText(),/5/)
+  const updated=await step('现在还有多少组需要复核？','describe_imaging_data',{},9,'当前 2 组待复核，T2 配对候选共 5 组。')
+  assert.deepEqual([updated.pass,updated.miss,updated.review,updated.manualCount,updated.pairedCounts.T2],[4,3,2,1,5])
+  await step('再筛选 T2 配对标注。','filter_imaging_data',{paired:['T2'],action:'add'},5,'当前保留 5 组 T2 配对候选。')
+  await size(5)
+  assert.ok((await rows()).includes('P006'))
+  const output=path.join(run,'agent-export.csv')
+  const [download,summary]=await Promise.all([page.waitForEvent('download',{timeout:20000}),
+    step('导出当前筛选结果。','describe_imaging_data',{exportCurrent:true},5,'已请求在本机下载 5 组候选清单。')])
+  assert.ok(summary.exportRequested)
+  assert.deepEqual([summary.review,summary.batch.review,summary.batch.pairedCounts.T2],[0,2,5])
+  await download.saveAs(output)
+  const csv=fs.readFileSync(output,'utf8')
+  assert.deepEqual(csv.match(/(?<=^")P00\d/gm),['P001','P002','P003','P006','P008'])
+  assert.ok(csv.split(/\r?\n/).find(l=>l.startsWith('"P006",')).split('T2_mask.nii.gz → P006/T2_b.nii.gz').length>=3)
+  await open('P006')
+  await pane.locator('.rd-sequences button').filter({hasText:'T2_b'}).click()
+  await pane.locator('.inspector .undo').click()
+  await size(4)
+  assert.ok(!(await rows()).includes('P006'))
+  await clear()
+  const undone=await step('刚才撤销确认后有多少组待复核？','describe_imaging_data',{},9,'撤销后 3 组待复核，T2 配对候选恢复到 4 组。')
+  assert.deepEqual([undone.manualCount,undone.review,undone.pairedCounts.T2],[0,3,4])
+  console.log('PASS order-independent filters, exclusions, candidate CSV, shared manual review, Agent download and undo')
+}
+
 // Sample the decoded PNG at six fixed coordinates. Each synthetic physical
 // slice has exactly one bright marker, in a different row for each series.
 async function checkMarker(image,position,overlay=false){

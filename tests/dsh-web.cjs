@@ -31,17 +31,31 @@ async function go(){
     })
     browser=await chromium.launch({channel:'chrome',headless:true})
     const page=await browser.newPage({viewport:{width:1440,height:920},acceptDownloads:true})
-    page.setDefaultTimeout(5500)
+    page.setDefaultTimeout(8500)
     page.on('pageerror',e=>console.log('ui error',clean(e.message)))
     page.on('console',m=>{if(['error','warning'].includes(m.type())&&!m.text().includes('token='))console.log('web',clean(m.text()).slice(0,180))})
     await page.route('**/*',r=>r.request().url().startsWith(new URL(url).origin+'/')||r.request().url().startsWith('data:')?r.continue():r.abort())
     await page.goto(url,{waitUntil:'domcontentloaded'})
     const find=t=>page.getByText(t,{exact:true})
-    try{ await find('继续').click({timeout:2300}) }catch{}
-    try{ await find('开始使用').waitFor({timeout:2000});await page.keyboard.press('Escape');await find('开始使用').waitFor({state:'hidden',timeout:1200}) }catch{}
+    // A cold isolated profile can mount the preview notice after the sidebar.
+    // Only the initial presence check is optional on subsequent launches.
+    const appeared=(item,timeout)=>item.waitFor({timeout}).then(()=>true,e=>{
+      if(e.name==='TimeoutError')return false
+      throw e
+    })
+    const proceed=find('继续'), start=find('开始使用')
+    if(await appeared(proceed,12000)){
+      await proceed.click()
+      await proceed.waitFor({state:'hidden'})
+    }
+    if(await appeared(start,2500)){
+      await page.keyboard.press('Escape')
+      await start.waitFor({state:'hidden'})
+    }
     await page.getByText('影像数据集盘点',{exact:true}).first().click()
     const scope=page.locator('.rd-root')
     await scope.getByRole('heading',{name:'影像数据集盘点',exact:true}).waitFor()
+    await scope.locator('.rd-independent').filter({hasText:'独立复核页'}).waitFor()
     await scope.locator('tbody tr').first().waitFor()
     await scope.locator('img.overlay').waitFor()
     await page.screenshot({path:'dsh-main.png'})

@@ -274,7 +274,8 @@ test('slash commands apply single or joint pairs to the existing catalog without
     ['配对 T2F',['full','empty','review']],
     ['配对 T1C+T2+T2F',['full','review']],
     ['配对 t1c、t2，t2f',['full','review']],
-    ['缺常见序列',['short']]
+    ['缺常见序列',[]],
+    ['替换 缺常见序列',['short']]
   ]) {
     const response = await run(input)
     assert.equal(response.kind, 'success')

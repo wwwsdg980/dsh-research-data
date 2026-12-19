@@ -11,6 +11,15 @@ const request=text=>imagingIntent(message(text))
 const directory='D:\\样本\\资料（2) set √'
 const prompt='帮我整理一下 '+directory+' 这个文件夹的数据，在右侧展示。'
 
+test('dataset follow-ups stay scoped to the current session, including elliptical questions',()=>{
+  for(const text of ['帮我统计一下这批数据。','再要求有结局信息呢？','保留其他条件，增加结局已填写',
+    '去掉刚才的 T2 条件','去掉 T1 的要求。','当前用了哪些筛选条件','刚才主要是因为什么原因排除了这些数据？',
+    '导出当前筛选结果。','把已经确认的结果导出来。','现在还有多少组需要复核？','恢复全部']){
+    assert.equal(imagingIntent(message(text),'report')?.kind,'current',text)
+    assert.equal(request(text),undefined)
+  }
+})
+
 test('binds one literal path from the direct request, preserving study names and spaces',()=>{
   for(const text of [prompt,directory+' 帮我整理一下数据',directory+'，帮我整理一下',
     '请把这个文件夹的数据整理一下\n'+directory,'整理 “'+directory+'” 中的影像和 Mask',
@@ -84,6 +93,24 @@ function fixture(){
   return {agent,step,start,finish,exec,call,guard,turns,listeners,catalog,root,
     setStage:s=>{stage=s},approvals:()=>approvals,dispose:()=>disposers.forEach(fn=>fn())}
 }
+
+test('questions about current example filters cannot rescan, reconstruct or export the session',async()=>{
+  const f=fixture(), a=f.agent('A')
+  f.setStage('report')
+  for(const question of ['当前内置影像示例用了哪些筛选条件？只查询，保持现有清单。','当前用了哪些筛选条件？',
+    '刚才主要是因为什么原因排除了这些数据？','保持当前筛选，整批和当前各有多少组待复核？']){
+    const batch=f.start(a,question)
+    assert.deepEqual(a.ctx.tools.getAll().map(x=>x.name),['describe_imaging_data'])
+    assert.match((await f.step(batch)).messages.at(-1).content[0].text,/本轮仅查询已有清单/)
+    await assert.rejects(f.call(a,'inspect_imaging_data',{path:'demo'}),/仅查询/)
+    await assert.rejects(f.call(a,'filter_imaging_data',{action:'clear'}),/仅查询/)
+    await assert.rejects(f.call(a,'describe_imaging_data',{exportCurrent:true}),/仅查询/)
+    f.finish(a)
+  }
+  assert.equal(imagingIntent(message('请按默认规则整理内置影像合成示例'),'report').kind,'default')
+  assert.equal(imagingIntent(message('当前内置影像示例再要求 T1 影像齐全呢？'),'report').kind,'current')
+  assert.deepEqual(imagingIntent(message('导出当前筛选条件下的结果'),'report'),{kind:'current'})
+})
 
 test('the first tool snapshot is restricted, a single bundled skill is injected, and unrelated turns recover',async()=>{
   const f=fixture(), a=f.agent('A'), b=f.agent('B')

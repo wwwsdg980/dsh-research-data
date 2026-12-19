@@ -54,19 +54,23 @@ window.__ModuleLoader__.load({
       return '"'+s.replaceAll('"','""')+'"'
     }
     const directoryTitle=level=>level>1?'第 '+level+' 层目录':'一级目录'
-    function exportList(d,cfg,choices){
+    function exportList(d,cfg,choices={}){
       const sequences=Object.keys(d.totals?.modalityCounts||{}).sort()
+      const criteria=d.filters?.map((f,i)=>d.steps?.[i]?.label||filterLabel(f)).join(' + ')||'全部'
+      const flow=d.steps?.map(s=>s.label+' '+s.before+' → '+s.remaining+'（排除 '+s.excluded+' 组）').join(' | ')||'未筛选'
       const dicom=d.cases.some(c=>c.images.some(isDicom)||c.fileProblems?.emptyDicom||c.fileProblems?.invalidDicom)
       const problems=d.cases.some(c=>zeroFiles(c.fileProblems)||c.fileProblems?.invalidDicom)
       const lines=[['研究编号','清点结果','待办详情','应收模态','标注目标',dicom?'NIfTI 影像（相对路径）':'实收影像（相对路径）','标注 → 影像','标注检查','人工指定对应','批次提示','Mask 非零标签值',...(d.labelFields||[]).map(f=>f+' 填写情况')]]
-      if(d.totals)lines[0].push(cfg.useDirectoryLabels?'病例标签（'+directoryTitle(cfg.layout?.labelLevel)+'）':'目录分组（未核实）','当前条件',...sequences.flatMap(m=>[m+' 影像数',m+' 标注数',m+' 唯一影像可读',m+' 标注非零体素数',m+' 配对候选']),'人工复核意见')
+      if(d.totals)lines[0].push(cfg.useDirectoryLabels?'病例标签（'+directoryTitle(cfg.layout?.labelLevel)+'）':'目录分组（未核实）','当前条件','整批组数','当前候选组数','筛选过程',
+        ...sequences.flatMap(m=>['影像数','标注数','唯一影像可读','标注非零体素数','有标注','标注非空','空间一致','配对候选'].map(name=>m+' '+name)),'人工复核意见')
       for(const row of d.cases)lines.push([row.id,label(row),row.issues.map(x=>x.message).join(' | '),cfg.required.join('、'),cfg.maskFor,
         row.images.filter(m=>!isDicom(m)).map(m=>m.path).join(' | '),row.masks.map(m=>m.path+' → '+(maskTarget(m)||'未指定')).join(' | '),
           row.masks.map(m=>m.cropOffset?'疑似裁剪，待核偏移 '+m.cropOffset.join(','):maskStatus(m)).join(' | '),row.masks.filter(m=>choices[m.path]).map(m=>m.path+' → '+choices[m.path]).join(' | '),d.warnings.join(' | '),
         row.masks.map(m=>(m.labels||[]).join('、')||'—').join(' | '),...(d.labelFields||[]).map((_,j)=>!row.tableLabels?'不在名单':row.tableLabels[j]?'已填':'缺失')])
-      if(d.totals)d.cases.forEach((row,i)=>lines[i+1].push(cfg.useDirectoryLabels?row.directoryLabel||'':row.folderGroup||'',d.filters.map(filterLabel).join(' + ')||'全部',...sequences.flatMap(m=>{
+      if(d.totals)d.cases.forEach((row,i)=>lines[i+1].push(cfg.useDirectoryLabels?row.directoryLabel||'':row.folderGroup||'',criteria,d.total,d.cases.length,flow,...sequences.flatMap(m=>{
         const a=row.sequences[m]
-        return [a?.images||0,a?.masks||0,Number(!!a?.readable),a?.nonzero??'',Number(!!a?.paired)]
+        return [a?.images||0,a?.masks||0,Number(!!a?.readable),a?.nonzero??'',
+          Number(!!a?.annotated),Number(!!a?.nonempty),Number(!!a?.aligned),Number(!!a?.paired)]
       }),''))
       if(dicom){
         // Free-text SeriesDescription can contain identifying information. Keep it in the local detail view only.
@@ -208,7 +212,19 @@ window.__ModuleLoader__.load({
         </div>}
       </>
     }
-    function Detail({r,token,call,manual,assign,busy,move,total,at,focusTable,labelFields=[],seriesMode=false,labelLevel,dicomIndex,maskPicker}) {
+    function AssignMask({mask,paths,choice,choose,assign,busy}){
+      return <div className="assign">
+        <label htmlFor="rd-choose">指定标注对应的影像</label>
+        <div className="row">
+          <select id="rd-choose" disabled={busy} value={choice} onChange={e=>choose(e.target.value)}>
+            <option value="">请选择候选影像预览</option>
+            {paths.map(path=><option key={path} value={path}>{path}</option>)}
+          </select>
+          <button disabled={!choice||busy} className="accent" onClick={()=>assign(mask.path,choice)}>确认并复查</button>
+        </div>
+      </div>
+    }
+    function Detail({r,token,call,manual,assign,busy,move,total,at,focusTable,labelFields=[],seriesMode=false,labelLevel,dicomIndex,maskPicker,caseRow=r,reviewPanel}) {
       const dicom=r.images.filter(isDicom)
       const [which,pick]=state(()=>defaultImage(r))
       function maskIndex(path){
@@ -225,7 +241,7 @@ window.__ModuleLoader__.load({
       const locating=!!canLocate&&reviewCrop
       const mask=m&&(dcm?m.dicomImage===which:(m.state==='ok'||locating)&&m.image===which)?m.path:''
       const eligible=r.images.filter(i=>!isDicom(i)&&m?.eligible?.includes(i.path))
-      const canAssign=assign&&m&&['unmatched','ambiguous'].includes(m.state)&&eligible.length>0&&r.id!=='未分组'
+      const canAssign=!seriesMode&&assign&&m&&['unmatched','ambiguous'].includes(m.state)&&eligible.length>0&&r.id!=='未分组'
       const [choice,choose]=state('')
       function selectImage(path){
         pick(path);setMi(maskIndex(path));locate(false);choose('')
@@ -239,22 +255,27 @@ window.__ModuleLoader__.load({
         <select aria-label="预览影像" value={which} onChange={e=>selectImage(e.target.value)}>{r.images.map(a=><option key={a.path} value={a.path}>
           {isDicom(a)?dicomName(a,dicom.indexOf(a)):short(a.path)+' · '+(a.modality||'未知')}</option>)}</select>)
       const blocked=dcm?!base.previewable:base?.overLimit
-      const alerts=r.issues.length>0&&<div className={'alerts '+group(r)}>{r.issues.map((item,k)=><div key={k}>{item.message}</div>)}</div>
+      const alerts=r.issues.length>0&&<div className={'alerts '+group(caseRow)}>{r.issues.map((item,k)=><div key={k}>{item.message}</div>)}</div>
+      const imageState=dcm?(blocked?'仅序列头':'可逐层预览'):blocked?'整卷未检查':base?.shape?.length?'影像可读取':'影像读取异常'
       return <section className="box inspector">
-        <div className="between"><div className="row"><button className="mobile" onClick={focusTable}><Icon n="back"/>返回</button><h2 title={r.id}>{r.id}</h2><span className={'tag '+group(r)}>{label(r)}</span></div>
+        <div className="between"><div className="row"><button className="mobile" onClick={focusTable}><Icon n="back"/>返回</button><h2 title={r.id}>{r.id}</h2>
+          <span className={'rd-group-status tag '+group(caseRow)}>{seriesMode?'整组 · ':''}{label(caseRow)}</span></div>
           <div className="row"><button aria-label="上一例" disabled={at<1} onClick={()=>move(-1)}><Icon n="back"/></button><button aria-label="下一例" disabled={at+1>=total} onClick={()=>move(1)}><Icon n="next"/></button></div></div>
         <div className="detailBody">
         {r.directoryLabel!==undefined?<div className="note">病例标签　<strong className="rd-class">{r.directoryLabel||'未识别'}</strong> · 来自{directoryTitle(labelLevel)}</div>:
           r.folderGroup&&<div className="note">目录分组　{r.folderGroup}</div>}
         {!!labelFields.length&&<div className="note">病例表　{r.tableLabels?labelFields.map((f,j)=>f+' '+(r.tableLabels[j]?'已填':'缺失')).join('　'):'编号不在名单中'}</div>}
+        {seriesMode&&base&&<div className="rd-series-state">
+          <span>当前序列 · {base.modality||base.format} {imageState}</span>
+          <span>{m?'当前标注 · '+maskStatus(m):'本序列暂无对应标注'}</span>
+        </div>}
         {!dcm&&alerts}
+        {reviewPanel}
         {!seriesMode&&!!r.masks.length&&(r.masks.length>1||mi<0)&&<select aria-label="选择标注" value={mi} onChange={e=>selectMask(+e.target.value)}>
           {mi<0&&<option value="-1" disabled>当前序列无对应标注</option>}{r.masks.map((a,i)=><option key={i} value={i}>{a.path}</option>)}</select>}
         {maskPicker}
-        {canAssign&&<div className="assign"><label htmlFor="rd-choose">指定标注对应的影像</label>
-          <div className="row"><select id="rd-choose" value={choice} onChange={e=>{choose(e.target.value);if(e.target.value)pick(e.target.value)}}><option value="">请核对来源后选择</option>
-          {eligible.map(i=><option key={i.path} value={i.path}>{i.path}</option>)}</select>
-          <button disabled={!choice||busy} className="accent" onClick={()=>assign(m.path,choice)}>确认并复查</button></div></div>}
+        {canAssign&&<AssignMask mask={m} paths={eligible.map(i=>i.path)} choice={choice}
+          choose={path=>{choose(path);if(path)pick(path)}} assign={assign} busy={busy}/>}
           {canLocate&&<div className="rd-crop">
             <strong>疑似裁剪 · 待人工复核</strong>
             <p>按文件头定位，体素偏移 ({m.cropOffset.join(', ')})。橙色仅示意标注位置，不会改写文件或计入已配对。</p>
@@ -328,11 +349,12 @@ window.__ModuleLoader__.load({
              <button className="accent" onClick={()=>exportList(data,cfg,manual)} disabled={busy||!data?.cases.length}><Icon n="upload"/>导出清单</button>
             </div>
           </header>
+          <div className="note rd-independent">独立复核页 · 本页的人工指定仅在这里生效，导出包含整批数据。要让对话使用复核结果，请在该会话右侧的「影像清单」中操作。</div>
           <div className="source between">
             <div className="row small"><span className="sourceLabel">{cfg.source==='demo'?'合成示例':'本地只读'}</span>
             {cfg.source!=='demo'&&<strong title={cfg.title}>{cfg.title}{cfg.sub?'/'+cfg.sub:''}</strong>}
             <span>{data?.fileCount??'—'} 个文件</span><i/>
-            <span>{data?.expectedCount!=null?'应收 '+data.expectedCount+' 例':'无应收名单'}</span><i/>
+            <span>{data?.expectedCount!=null?'应收 '+data.expectedCount+' 组':'无应收名单'}</span><i/>
             <span>{cfg.required.join(' + ')||'只读盘点'}{cfg.maskFor?' · '+cfg.maskFor+' 标注':''}</span></div>
             <div className="row"><button title="重新扫描当前目录，保留本页人工选择" disabled={busy} onClick={()=>run(cfg,manual,true)} aria-label="重新扫描"><Icon n="reload"/></button>
             <button disabled={busy} onClick={()=>{fail('');open(true)}}><Icon n="settings"/>检查要求</button></div>

@@ -1,6 +1,6 @@
 {
   "name": "dsh-research-data",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "影像数据集盘点 · 按研究编号整理影像和分割标注，对照课题名单核对缺项，按研究条件筛选并导出清单。",
   "private": true,
   "license": "MIT",
@@ -21,6 +21,7 @@
   "files": [
     "index.mjs",
     "catalog.mjs",
+    "filter-workflow.mjs",
     "layout-profile.mjs",
     "layout-plan.mjs",
     "imaging-skill.mjs",

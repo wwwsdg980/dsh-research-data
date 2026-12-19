@@ -1,0 +1,111 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {createService} from '../index.mjs'
+import {registerTools} from '../host-tools.mjs'
+import {registerCommands} from '../commands.mjs'
+
+// The built-in data go through the real Python worker. The mock only replaces
+// DSH's registration surface, so every interface uses the same live catalog.
+function fixture(t) {
+  const service=createService({})
+  t.after(()=>service.close())
+  const tools=new Map(), sessionId='synthetic-session'
+  let command
+  const ctx={commands:{register:c=>{command=c}}, tools:{register:d=>tools.set(d.name,d)},
+    workingDirectory:{get:()=>undefined},workspaceRegistry:{list:()=>[]}}
+  registerTools(ctx,service.catalog)
+  registerCommands(ctx,service.catalog)
+  const exec={agent:{session:{id:sessionId}},signal:new AbortController().signal}
+  async function call(name,args={}) {
+    const result=await tools.get(name).execute(args,{...exec,name})
+    assert.doesNotMatch(JSON.stringify(result),/P00\d|expected\.csv|\.nii\.gz|demo-data|exportRequest"|removed|revision|synthetic-session/i)
+    return result
+  }
+  async function slash(rawInput,kind='success') {
+    const r=await command.handler({...exec,rawInput})
+    assert.equal(r.kind,kind,r.text)
+    assert.doesNotMatch(r.text,/P00\d|\.nii|demo-data|secret/i)
+    return r.text
+  }
+  const report=()=>service.call('sessionReport',{sessionId})
+  return {call,slash,report,catalog:service.catalog,
+    filter:args=>call('filter_imaging_data',args),describe:(args={})=>call('describe_imaging_data',args)}
+}
+
+test('chat and slash commands share additive conditions, step counts, removal and local export',async t=>{
+  const {slash,report,filter,describe,catalog}=fixture(t)
+  await slash('示例')
+  const batch=await report()
+  assert.deepEqual([batch.total,batch.received],[9,8])
+  assert.deepEqual([batch.totals.pass,batch.totals.miss,batch.totals.review],[3,3,3])
+  catalog.scan=()=>assert.fail('An existing list must not be rescanned')
+  assert.equal((await filter({status:'miss'})).shown,3)
+  await slash('配对 T2')
+  assert.deepEqual((await report()).cases.map(c=>c.id),['P003'])
+  assert.deepEqual((await describe()).steps.map(s=>s.remaining),[3,1])
+  assert.equal((await filter({action:'remove',paired:['T2']})).shown,3)
+  await slash('替换 配对 T2')
+  assert.equal((await describe()).shown,4)
+  await slash('有缺项')
+  assert.deepEqual((await report()).cases.map(c=>c.id),['P003'])
+  assert.match(await slash('移除 2'),/4 \/ 9/)
+  assert.equal((await filter({action:'remove',index:0})).shown,9)
+  await slash('影像 T1+T2')
+  assert.equal((await describe()).shown,7)
+  assert.equal((await filter({fields:['outcome']})).shown,6)
+  await slash('追加 配对 T2')
+  const selected=await describe()
+  assert.deepEqual(selected.steps.map(s=>s.remaining),[7,7,6,3])
+  assert.equal(selected.steps.reduce((n,s)=>n+s.excluded,0),6)
+  assert.deepEqual((await report()).cases.map(c=>c.id),['P001','P002','P008'])
+  const before=await report()
+  const conditions=await slash('条件')
+  assert.match(conditions,/结局已填写/)
+  assert.match(conditions,/4\. T2 配对/)
+  assert.equal((await report()).revision,before.revision)
+  assert.deepEqual(await describe({exportCurrent:true}),{...selected,exportRequested:true})
+  const requested=await report()
+  assert.ok(requested.exportRequest)
+  assert.deepEqual(requested.filters,before.filters)
+  assert.equal(requested.token,batch.token)
+  await slash('去掉 影像 T1')
+  assert.equal((await report()).exportRequest,undefined)
+  assert.equal((await describe()).shown,4)
+  await slash('移除 字段 结局')
+  assert.deepEqual((await describe()).steps.map(s=>s.label),['有 T2 影像','T2 配对'])
+  assert.match(await slash('导出'),/右栏.*下载 CSV/)
+  assert.ok((await report()).exportRequest)
+  await slash('全部')
+  assert.deepEqual((await describe()).steps,[])
+  for(const input of ['标注 T2','非空 T2','空间一致 T2']) await slash(input)
+  assert.deepEqual((await describe()).steps.map(s=>s.label),['T2 有标注','T2 标注非空','T2 空间一致'])
+  const prior=(await report()).revision
+  for(const bad of ['移除 0','移除 24','移除 未知','配对 UNKNOWN','字段 secret','替换 全部']) await slash(bad,'error')
+  assert.equal((await report()).revision,prior)
+  assert.equal((await filter({action:'clear'})).shown,9)
+})
+
+test('same-directory reorganization preserves requirements and roster unless explicitly cleared',async t=>{
+  const {call,report}=fixture(t)
+  await call('inspect_imaging_data',{path:'demo',required:['T1','T2'],maskFor:'T2',
+    manifest:'expected.csv',labelColumn:'outcome'})
+  const organize=async extra=>{
+    const {layoutId}=await call('probe_imaging_layout')
+    return call('organize_imaging_data',{layoutId,caseLevel:1,labelLevel:0,...extra})
+  }
+  const refreshed=await organize({})
+  assert.deepEqual([refreshed.pass,refreshed.miss,refreshed.review],[3,3,3])
+  assert.equal(refreshed.hasRequirements,true)
+  const previous=(await report()).config
+  assert.deepEqual(previous.required,['T1','T2'])
+  assert.equal(previous.maskFor,'T2')
+  assert.equal(previous.manifest,'expected.csv')
+  assert.equal(previous.labelColumn,'outcome')
+  const cleared=await organize({clearRequirements:true})
+  assert.equal(cleared.hasRequirements,false)
+  const after=await report()
+  assert.deepEqual(after.config.required,[])
+  assert.equal(after.config.maskFor,'')
+  assert.equal(after.config.manifest,previous.manifest)
+  assert.deepEqual(after.labelFields,['outcome'])
+})

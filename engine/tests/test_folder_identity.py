@@ -9,7 +9,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from preview import preview
 from ra_core import folder_series_identity
-from scan import scan
+from scan import review_group, scan
 
 
 def put(root, rel, shift=0):
@@ -34,7 +34,7 @@ def test_identity_preserves_parent_and_leading_zeroes_only_for_a_study_code():
         'SiteA/HGG/ZX042_样例', '000123')
     assert folder_series_identity('Q08/000005678_T2.nii') == ('Q08', '000005678')
     for rel in [
-        'Q08/12345_T2.nii', 'Q08/000123.dcm', 'Q08/000123_T2.dcm',
+        'Q08/12345_T2.nii', 'Q08/000123.dcm', 'Q08/000123_T2.dcm', 'Q08/000123.nii.gz',
         'Q08/000123_2.nii.gz', 'Q08/000123T2.nii', 'Q08/000123_T2.nii.bak',
         'images/000123_T2.nii', 'visit12/000123_T2.nii', 'ses42/000123_T2.nii',
         'Q123456/000123_T2.nii', 'Q08/T2/000123_T2.nii', '000123_T2.nii',
@@ -158,3 +158,84 @@ def test_dual_ids_do_not_override_grid_or_sequence_conflicts(tmp_path):
         preview(tmp_path, image, mask)
     with pytest.raises(ValueError, match='模态'):
         preview(tmp_path, other, mask)
+
+
+def review(root, case, mask, image, layout=None):
+    return review_group(root, dict(snapshot=case['reviewSource'], choices={mask: image},
+                                   required=['T2'], maskFor='T2', layout=layout))
+
+
+@pytest.mark.parametrize(('group', 'first', 'second'), [
+    ('HGG', '甲病例', '乙病例'), ('0', '甲病例', '乙病例'), ('P001', '初诊', '复诊')])
+@pytest.mark.parametrize('layout', [None, {'caseLevel': 0}])
+def test_unexplained_subfolders_never_authorize_cross_pairing(tmp_path, group, first, second, layout):
+    wrong = put(tmp_path, f'{group}/{first}/T2_a.nii')
+    mask = put(tmp_path, f'{group}/{second}/T2_mask.nii')
+    case, = scan(tmp_path, ['T2'], 'T2', layout=layout, reviewable=True)['cases']
+    roi, = case['masks']
+    assert not roi['image'] and not roi['eligible'] and 'reviewSource' not in case
+    with pytest.raises(ValueError, match='人工对应'):
+        scan(tmp_path, ['T2'], 'T2', choices={mask: wrong}, layout=layout)
+    with pytest.raises(ValueError, match='分组'):
+        preview(tmp_path, wrong, mask, layout=layout)
+
+    candidates = [put(tmp_path, f'{group}/{second}/T2_{version}.nii') for version in ('b', 'c')]
+    case, = scan(tmp_path, ['T2'], 'T2', layout=layout, reviewable=True)['cases']
+    assert case['masks'][0]['eligible'] == candidates
+    with pytest.raises(ValueError, match='人工对应'):
+        review(tmp_path, case, mask, wrong, layout)
+    chosen = review(tmp_path, case, mask, candidates[0], layout)
+    assert chosen['masks'][0]['state'] == 'ok'
+    assert preview(tmp_path, candidates[0], mask, layout=layout)['overlay']
+
+
+def test_alias_and_role_folders_are_not_subject_boundaries(tmp_path):
+    rules = {'caseLevel': 0, 'aliases': {'dark': 'T2'}, 'maskTokens': ['轮廓']}
+    image = put(tmp_path, 'HGG/甲病例/images/dark/volume.nii')
+    mask = put(tmp_path, 'HGG/甲病例/轮廓/T2/volume.nii')
+    case, = scan(tmp_path, ['T2'], 'T2', layout=rules)['cases']
+    assert case['masks'][0]['image'] == image
+    assert preview(tmp_path, image, mask, layout=rules)['overlay']
+
+
+def test_mixed_dot_and_underscore_acquisition_codes_support_review_and_preview(tmp_path):
+    images = [put(tmp_path, f'A001_样例/000123_T2_{v}.nii.gz') for v in ('a', 'b')]
+    mask = put(tmp_path, 'A001_样例/000123.T2_mask.nii.gz')
+    case, = scan(tmp_path, ['T2'], 'T2', reviewable=True)['cases']
+    assert case['id'] == 'A001_样例' and case['masks'][0]['eligible'] == images
+    for image in images:
+        chosen = review(tmp_path, case, mask, image)
+        assert not issues(chosen) and chosen['masks'][0]['state'] == 'ok'
+        assert preview(tmp_path, image, mask)['overlay']
+
+
+def test_review_of_one_mask_does_not_hide_another_linked_version(tmp_path):
+    first, second = [put(tmp_path, f'P006/T2_{v}.nii') for v in ('a', 'b')]
+    put(tmp_path, 'P006/T2_a_mask.nii')
+    mask = put(tmp_path, 'P006/T2_mask.nii')
+    case, = scan(tmp_path, ['T2'], 'T2', reviewable=True)['cases']
+    different = review(tmp_path, case, mask, second)
+    assert {m['image'] for m in different['masks']} == {first, second}
+    assert issues(different) == {'multiple_images'}
+    same = review(tmp_path, case, mask, first)
+    assert issues(same) == {'multiple_masks'}
+
+
+@pytest.mark.parametrize('when', ['during', 'after'])
+def test_review_rejects_replaced_mask_even_before_scan_completes(tmp_path, when):
+    image = put(tmp_path, 'P006/T2_a.nii')
+    put(tmp_path, 'P006/T2_b.nii')
+    mask = put(tmp_path, 'P006/T2_mask.nii')
+
+    def replace(done, total):
+        if done == total:
+            (tmp_path / mask).write_bytes(b'replaced')
+
+    if when == 'during':
+        with pytest.raises(ValueError, match='已变化'):
+            scan(tmp_path, ['T2'], 'T2', progress=replace, reviewable=True)
+    else:
+        case, = scan(tmp_path, ['T2'], 'T2', reviewable=True)['cases']
+        replace(1, 1)
+        with pytest.raises(ValueError, match='已变化'):
+            review(tmp_path, case, mask, image)

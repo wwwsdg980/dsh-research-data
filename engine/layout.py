@@ -3,7 +3,8 @@ import re
 from pathlib import PurePosixPath
 
 from ra_core import (ALIASES, CASE_PATTERN, CASE_PREFIX, COLLECTION, MASK_TOKENS,
-                     MODALITIES, TIMEPOINT, describe, modality, tokens, series_scope)
+                     MODALITIES, TIMEPOINT, describe, folder_series_identity, modality,
+                     series_scope, series_variant, tokens)
 
 
 def series_case(parent, rules=None):
@@ -67,6 +68,22 @@ class Layout:
     def _role_dir(self, name):
         return (name.casefold() in self.collections or name.upper() in MODALITIES
                 or name.upper() in self.aliases)
+
+    def pair_scope(self, rel, cid):
+        """A broad automatic group may still contain distinct subjects or visits."""
+        boundary = series_scope(rel)
+        if not self.case and boundary is None:
+            study = folder_series_identity(rel)
+            if study:
+                # A separate acquisition code must match together with its full parent.
+                cid = study
+            else:
+                folders = PurePosixPath(rel.replace('\\', '/')).parent.parts
+                boundary = tuple(name for level, name in enumerate(folders, 1)
+                                 if level != self.sequence and not self._role_dir(name))
+        if cid == '未分组':
+            return None
+        return cid, boundary, series_variant(rel)
 
     def _prefix(self, stem):
         """Keep an apparent second ID, including arbitrary words before a series."""

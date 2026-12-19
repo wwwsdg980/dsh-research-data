@@ -20,6 +20,7 @@
 .rd-root .accent{background:var(--teal);color:white;border-color:var(--teal)}
 .rd-root button.accent:not(:disabled):hover{background:#065b51;color:white}
 .rd-root .source{padding:9px 12px 9px 15px;background:#e9f0f0;border-radius:10px}
+.rd-root .rd-independent{border-left:3px solid #b2d6ce;padding-left:10px}
 .rd-root .source .small{flex-wrap:wrap;gap:7px 13px;font-size:13px;color:#415c62}
 .rd-root .small i{height:11px;width:1px;background:#bdcccc}
 .rd-root .small strong{font-weight:600;max-width:180px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

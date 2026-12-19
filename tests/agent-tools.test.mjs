@@ -84,9 +84,11 @@ test('a directory alone inventories files without inventing a roster or requirem
 
 test('describing a batch binds only the live session and never scans or filters', async () => {
   const {exec, defs, describe, scans, filters, descriptions, approvals} = setup()
-  assert.deepEqual(defs.get('describe_imaging_data').parameters, {
-    type:'object', properties:{}, additionalProperties:false
-  })
+  const params=defs.get('describe_imaging_data').parameters
+  assert.equal(params.type,'object')
+  assert.equal(params.additionalProperties,false)
+  assert.deepEqual(Object.keys(params.properties),['exportCurrent'])
+  assert.equal(params.properties.exportCurrent.type,'boolean')
   assert.deepEqual(await describe(), stats)
   await describe({}, {...exec, agent:{session:{id:'session-b', header:{}}}})
   assert.deepEqual(descriptions, ['session-a','session-b'].map(sessionId => ({sessionId, signal:exec.signal})))
@@ -156,8 +158,9 @@ test('DICOM summaries expose only typed counts and allowlisted modality codes, i
 
 test('filters use only the current session and distinguish replacement from refinement', async () => {
   const {exec, filters, filter} = setup()
-  await filter({})
-  assert.deepEqual(filters[0], {sessionId:'session-a', signal:exec.signal, filter:{}, refine:false})
+  await assert.rejects(filter({}), /请指定筛选条件/)
+  await filter({status:'all'})
+  assert.deepEqual(filters[0], {sessionId:'session-a', signal:exec.signal, filter:{}, action:'clear'})
   await filter({status:'miss', modality:'T2', refine:true})
   assert.deepEqual(filters[1].filter, {status:'miss', issue:'missing_modality', modality:'T2'})
   assert.equal(filters[1].refine, true)
@@ -170,6 +173,107 @@ test('filters use only the current session and distinguish replacement from refi
     await filter({issue, query:' P001 '})
     assert.deepEqual(filters.at(-1).filter, {issue, query:'P001'})
   }
+})
+
+test('study criteria add by default and explicit actions or old refine flags bind to this session',async()=>{
+  const {filter,filters,exec}=setup()
+  const criteria={images:['T1','T2'],annotated:['T2'],nonempty:['T2'],aligned:['T2'],
+    paired:['T2'],fields:['outcome','分组']}
+  await filter(criteria)
+  assert.deepEqual(filters.at(-1),{sessionId:'session-a',signal:exec.signal,filter:criteria,action:'add'})
+  for (const [args,action] of [
+    [{refine:false},'replace'],[{refine:true},'add'],[{action:'replace'},'replace'],[{action:'remove'},'remove']
+  ]) {
+    await filter({...args,images:['T1']})
+    assert.equal(filters.at(-1).action,action)
+    assert.deepEqual(filters.at(-1).filter,{images:['T1']})
+  }
+  await filter({action:'remove',index:0})
+  assert.deepEqual(filters.at(-1),{sessionId:'session-a',signal:exec.signal,filter:{},index:0,action:'remove'})
+  await filter({action:'clear'})
+  assert.equal(filters.at(-1).action,'clear')
+  const before=filters.length
+  for (const invalid of [
+    {},{action:'remove'},{action:'add'},{action:'replace'},{action:'clear',query:'secret'},
+    {action:'add',refine:false,query:'secret'},{action:'remove',index:1,paired:['T2']},
+    {index:1,status:'miss'},{action:'remove',index:24},{action:'remove',index:0.5},
+    {action:'delete',status:'review'},{action:'read'},{images:[]},{paired:[]},
+    {fields:[]},{fields:['outcome','Outcome']},{fields:[3]},{fields:['test\nfield']},
+    {fields:[' '.repeat(2)]},{fields:['a'.repeat(129)]},{fields:{outcome:true}},
+    {images:['T2','T9']},{annotated:'T2'},{nonempty:[null]},{aligned:['T1','T1']}
+  ]) await assert.rejects(filter(invalid))
+  assert.equal(filters.length,before)
+})
+
+test('a model export requests a local download only, with no paths, fields, removed rows or raw messages',async()=>{
+  const {manager,describe,exec,descriptions,scans,filters,defs}=setup()
+  const reason={reason:'未检出对应标注',count:5}
+  const step={label:'T2 配对',before:9,remaining:4,excluded:5,reasons:[reason]}
+  const aggregate={...stats,shown:4,pass:3,miss:1,review:0,steps:[step],manualCount:1,reviewReset:true}
+  const requests=[]
+  manager.requestExport=options=>{
+    requests.push(options)
+    return {...aggregate,steps:[{...step,removed:[{id:'secret'}],filter:{query:'secret'},
+      reasons:[{...reason,cases:['secret']}]}],exportRequested:true,exportRequest:'secret-id',
+      csv:'secret',path:'secret-path',fields:['secret'],rows:[{id:'secret'}]}
+  }
+  const result=await describe({exportCurrent:true})
+  assert.deepEqual(result,{...aggregate,exportRequested:true})
+  assert.deepEqual(requests,[{sessionId:'session-a',signal:exec.signal}])
+  assert.deepEqual([descriptions,scans,filters],[[],[],[]])
+  const tool=defs.get('describe_imaging_data')
+  assert.doesNotMatch(tool.output.render({},result)[0].text,/secret/)
+  assert.equal(tool.output.schema.properties.steps.items.additionalProperties,false)
+  assert.equal(tool.output.schema.properties.steps.items.properties.reasons.items.additionalProperties,false)
+  await describe({exportCurrent:false})
+  assert.equal(descriptions.length,1)
+  for(const args of [{exportCurrent:'true'},{exportCurrent:true,path:'secret'},{exportCurrent:true,index:0}])
+    await assert.rejects(describe(args))
+  assert.equal(requests.length,1)
+  manager.requestExport=()=>{throw Error('secret-file')}
+  await assert.rejects(describe({exportCurrent:true}),err=>/导出/.test(err.message)&&!/secret/.test(err.message))
+  for(const bad of [
+    {...step,label:'secret'}, {...step,reasons:[{...reason,reason:'secret'}]},
+    {...step,before:10},{...step,remaining:3},{...step,reasons:[{...reason,count:2}]}
+  ]) {
+    manager.describe=()=>({...aggregate,steps:[bad]})
+    await assert.rejects(describe(),err=>/统计不可用/.test(err.message)&&!/secret/.test(err.message))
+  }
+})
+
+test('whole batch counts stay separate from the current selection and expose only checked aggregates',async()=>{
+  const {manager,describe}=setup()
+  const batch={pass:4,miss:3,review:2,pairedCounts:{T2:5}}
+  manager.describe=()=>({...stats,shown:5,pass:4,miss:1,review:0,batch:{
+    ...batch,rows:['secret'],pairedCounts:{T2:5,secret:1}}})
+  const current=await describe({})
+  assert.deepEqual(current.batch,batch)
+  assert.equal(current.review,0)
+  manager.describe=()=>({...stats,batch:{...batch,review:7}})
+  await assert.rejects(describe({}),/统计不可用/)
+})
+
+test('organizing a layout omits unspecified requirements and only clears them by explicit request',async()=>{
+  const {manager,exec,defs}=setup()
+  const name='organize_imaging_data', calls=[]
+  manager.organize=params=>{calls.push(params);return stats}
+  const plan={layoutId:'test-layout',caseLevel:1,labelLevel:0}
+  const run=extra=>defs.get(name).execute({...plan,...extra},{...exec,name})
+  await run({})
+  await run({required:[],maskFor:'',manifest:'',labelColumn:''})
+  for (const options of calls) {
+    for(const key of ['required','maskFor','manifest','labelColumn','clearRequirements'])
+      assert.equal(Object.hasOwn(options,key),false)
+  }
+  await run({maskFor:'T2',labelColumn:'outcome'})
+  assert.equal(calls.at(-1).maskFor,'T2')
+  assert.equal(calls.at(-1).labelColumn,'outcome')
+  await run({clearRequirements:true})
+  assert.equal(calls.at(-1).clearRequirements,true)
+  for (const args of [{clearRequirements:'true'},{clearRequirements:true,required:['T2']},
+    {required:['T2'],maskFor:'T1'}, {manifest:'../private.csv'}, {labelColumn:'bad\nlabel'}])
+    await assert.rejects(run(args))
+  assert.equal(calls.length,4)
 })
 
 test('invalid arguments are rejected before authorization or scanning', async () => {

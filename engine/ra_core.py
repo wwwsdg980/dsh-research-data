@@ -107,8 +107,11 @@ def folder_series_identity(rel: str):
     folder = p.parent.name
     if not re.match(r"^[A-Za-z]{1,5}[0-9]{2,5}(?![0-9])", folder) or folder.upper() in MODALITIES or TIMEPOINT.fullmatch(folder):
         return None
-    number = re.match(r"^([0-9]{6,})[_-](?=[A-Za-z])", p.name)
-    if number and p.name.lower().endswith(NIFTI_SUFFIX):
+    if not p.name.lower().endswith(NIFTI_SUFFIX):
+        return None
+    stem = re.sub(r"\.nii(?:\.gz)?$", "", p.name, flags=re.I)
+    number = re.match(r"^([0-9]{6,})[_.-](?=[A-Za-z])", stem)
+    if number:
         return p.parent.as_posix(), number[1]
     return None
 

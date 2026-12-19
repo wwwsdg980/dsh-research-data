@@ -17,7 +17,7 @@ import warnings
 import numpy as np
 
 from ra_core import (NIFTI_SUFFIX, VolumeLimitError, check_grid, check_root, crop_offset, describe, ensure_unlinked,
-                     folder_series_identity, labels_of, load_volume, member, series_variant, series_scope)
+                     folder_series_identity, labels_of, load_volume, member, series_scope)
 from review_pool import review_cases
 from dicom_stack import ViewError, header as _dicom, make_stack
 from dicom_overlay import bind_mask
@@ -162,11 +162,51 @@ def _new_mask(rel):
     return {"path": rel, "image": "", "state": "unmatched", "shape": [], "labels": []}
 
 
-def _review(root, cid, entries, required, mask_for, choices, used, extra, *, descriptors=None, empty=None):
+def _case_digest(root, entries):
+    """Bind a review to the files and containing directories of one scanned group."""
+    digest = hashlib.sha256()
+    parents = set()
+    for rel, fmt in sorted(entries):
+        path = member(root, rel)
+        info = ensure_unlinked(path)
+        parents.add(path.parent)
+        digest.update(repr((rel, fmt, info.st_size, info.st_mtime_ns, info.st_ino)).encode('utf8', 'surrogatepass'))
+    for parent in sorted(parents):
+        info = ensure_unlinked(parent)
+        digest.update(repr((info.st_mtime_ns, info.st_ino)).encode())
+    return digest.hexdigest()
+
+
+def _validate_digest(root, entries, expected):
+    if _case_digest(root, entries) != expected:
+        raise ValueError("该组文件或目录已变化，请重新盘点后再确认。")
+
+
+def review_group(root, arg):
+    """Recheck just the original group, using the host's private scan snapshot."""
+    snapshot = arg['snapshot']
+    entries, cid = snapshot['entries'], snapshot['id']
+    required, mask_for = arg['required'], arg['maskFor']
+    choices, used = arg['choices'], set()
+    extra = set(required) | ({mask_for} if mask_for else set())
+    rules = Layout(arg['layout']) if arg.get('layout') is not None else None
+    descriptors = {p: rules.describe(p, extra)[0] for p, fmt in entries if fmt == 'NIfTI'} if rules else {}
+    _validate_digest(root, entries, snapshot['digest'])
+    case = _review(root, cid, entries, required, mask_for, choices, used, extra,
+                   descriptors=descriptors, empty=set(snapshot['empty']), rules=rules)
+    _validate_digest(root, entries, snapshot['digest'])
+    if choices.keys() != used:
+        raise ValueError("人工配对的标注已变化，请重新盘点。")
+    return case
+
+
+def _review(root, cid, entries, required, mask_for, choices, used, extra, *, descriptors=None, empty=None,
+            rules=None):
     case = _new_case(cid)
     if cid == "未分组":
         _issue(case, "unclassified", "无法从目录或文件名识别研究编号，请先确认归属。")
-    names, volumes, dicom_paths, variants, scopes = {}, {}, [], {}, {}
+    pairing = rules or Layout({})
+    names, volumes, dicom_paths, scopes = {}, {}, [], {}
     problems = {"emptyDicom": 0, "emptyNifti": 0, "invalidDicom": 0}
     for rel, fmt in sorted(entries):
         if empty and rel in empty:
@@ -177,8 +217,7 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra, *, des
             continue
         _, mod, is_mask, key = descriptors[rel] if descriptors and rel in descriptors else describe(rel, extra)
         names[rel] = (mod, key)
-        variants[rel] = series_variant(rel)
-        scopes[rel] = series_scope(rel)
+        scopes[rel] = pairing.pair_scope(rel, cid)
         if is_mask:
             row = _new_mask(rel)
             row["modality"] = mod
@@ -248,8 +287,7 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra, *, des
     for mask in case["masks"]:
         rel = mask["path"]
         mod, key = names[rel]
-        eligible = [im for im in images if scopes[im["path"]] == scopes[rel] and
-                    variants[im["path"]] == variants[rel] and
+        eligible = [im for im in images if cid != "未分组" and scopes[im["path"]] == scopes[rel] and
                     (not mod or not im["modality"] or im["modality"] == mod)]
         mask["eligible"] = [i["path"] for i in eligible if i["path"] in volumes]
         # A manual selection is authoritative only for the relation, never for QC.
@@ -258,6 +296,7 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra, *, des
             if chosen not in [im["path"] for im in eligible] or cid == "未分组":
                 raise ValueError("人工对应项无效，请选择同一分组内模态不冲突的 NIfTI 影像。")
             candidates = [chosen]
+            mask["manual"] = True
             used.add(rel)
             selected[names[chosen][0]].add(chosen)
         else:
@@ -315,10 +354,13 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra, *, des
             else:
                 _issue(case, "grid_mismatch", f"{rel} 与 {image} 无法直接叠加。{exc}", rel)
         else:
+            mask["aligned"] = True
             if mask["state"] != "empty":
                 mask["state"] = "ok"
     for mod, paths in sorted(by_mod.items()):
-        if mod and len(paths) > 1 and mod not in ambiguous_mod and len(selected[mod]) != 1:
+        # Resolving one mask does not resolve a second version used by another mask.
+        resolved = len(selected[mod]) == 1 and all(p not in linked or p in selected[mod] for p in paths)
+        if mod and len(paths) > 1 and mod not in ambiguous_mod and not resolved:
             _issue(case, "multiple_images", f"{mod} 有 {len(paths)} 套候选影像，请核对版本。")
     for image, masks in linked.items():
         if len(masks) > 1:
@@ -329,7 +371,8 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra, *, des
 
 
 def scan(root: Path, required: list[str], mask_for: str, expected: list[str] | None = None,
-         choices: dict | None = None, manifest=None, layout=None, expected_layout_hash=None, progress=None):
+         choices: dict | None = None, manifest=None, layout=None, expected_layout_hash=None, progress=None,
+         reviewable=False):
     root = check_root(root)
     required = list(dict.fromkeys(s.strip().upper() for s in required if s.strip()))
     mask_for = mask_for.strip().upper()
@@ -387,13 +430,30 @@ def scan(root: Path, required: list[str], mask_for: str, expected: list[str] | N
             if not v or v.startswith(("/", "\\")) or ":" in v or ".." in v.split("/"):
                 raise ValueError("应收编号无效，请使用相对研究编号。")
             ids.add(v)
-    reviewer = partial(_review, descriptors=descriptors, empty=empty) if descriptors or empty else _review
+    # A digest taken only after pixel reads could authorize a replacement file.
+    # Only groups with both NIfTI roles can yield manual candidates.
+    before = {}
+    if reviewable:
+        for cid, entries in groups.items():
+            if cid == "未分组" or len(entries) < 2:
+                continue
+            roles = {(descriptors.get(p) or describe(p, extra))[2]
+                     for p, fmt in entries if fmt == "NIfTI" and p not in empty}
+            if len(roles) == 2:
+                before[cid] = _case_digest(root, entries)
+    reviewer = partial(_review, descriptors=descriptors, empty=empty, rules=rules)
     cases = review_cases(root, ids, groups, required, mask_for, choices, used, extra,
                          reviewer, _new_case, _issue, progress)
     for item in cases:
         cid = item["id"]
         if item["absent"] or cid == "未分组":
             continue
+        if reviewable and any(m.get("eligible") and m["state"] in ("ambiguous", "unmatched")
+                              for m in item["masks"]):
+            entries = groups[cid]
+            _validate_digest(root, entries, before[cid])
+            item["reviewSource"] = {"id": cid, "entries": entries, "digest": before[cid],
+                                    "empty": [p for p, _ in entries if p in empty]}
         group = PurePosixPath(cid).parent.name.upper()
         if group in ("HGG", "LGG"):
             item["folderGroup"] = group

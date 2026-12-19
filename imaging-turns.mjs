@@ -2,7 +2,9 @@ import {randomUUID} from 'node:crypto'
 
 const skillName='imaging-curation'
 const blocked='本轮只允许影像插件处理数据。禁止使用终端、电脑操作、其他技能或文件工具。若无法继续，请停下并向用户说明。'
-const imaging=/影像|病例|模态|标注|病人|患者|序列|分割|imaging-curation|dicom|dcm|nifti|mask|\.nii\b|\b(?:MRI|CT|T1C?|T2F?|FLAIR|HGG|LGG|ROI|cases?)\b/i
+const imaging=/影像|病例|模态|标注|病人|患者|序列|分割|imaging-curation|dicom|dcm|nifti|mask|\.nii\b|\b(?:MRI|CT|T1C?|T2F?|FLAIR|HGG|LGG|ROI|ADC|DWI|T1CE|cases?)\b/i
+// Only interpret elliptical follow-ups while this session has an active batch.
+const cohort=/筛选条件|研究条件|筛选过程|排除.{0,12}(?:原因|哪些|数据|多少)|为什么.{0,12}排除|(?:增加|再加|要求|去掉|删掉|移除|取消|保留|清除|清空|恢复|撤销).{0,18}(?:结局|已填|字段|条件|配对|要求|全部|网格|影像|分组|T[12]|outcome)|(?:导出|下载).{0,16}(?:当前|清单|结果|筛选|数据|候选|确认|复核|csv)|(?:这批|当前|刚才|其中|这些|候选).{0,12}(?:数据|清单|样本|复核|入组|候选|符合|几组|多少)|结局.{0,8}(?:填写|已填|完整|信息)|^(?:恢复全部|取消筛选|显示全部|全部恢复)[。！]?$/i
 const organize=/整理|梳理|盘点|归组|归档|检查|清点|汇总|分类|统计|organize|inventory/i
 const follow=/只看|只显示|仅保留|筛选|筛出|恢复全部|待复核|缺项|缺标签|有标签|配对|网格|裁剪|叠加|重新分组|缺少|齐全|完整|有多少|多少组|有几个|几例|^全部[。！]?$/i
 const unrelated=/照片|发票|文档|账单|账本|财务|报表|代码|脚本|源码|音乐|视频|PDF|Excel|Word|\.xlsx?\b|\.csv\b/i
@@ -49,13 +51,22 @@ export function imagingIntent(message,stage) {
     if(!target)return {kind:'clarify'}
     return {kind:/默认(?:命名)?规则/.test(request)?'default':'open',target}
   }
-  if(/内置.*示例/.test(text)&&domain)return {kind:'default',target:'demo'}
+  // A reference to the built-in example in a question about current filters
+  // must not re-run inspect, which would discard the current review decisions.
+  const demo=/内置.*示例/.test(text)&&(domain||organize.test(text))
+  const query=/只(?:查询|读|查看|问)|保持(?:现有|当前)(?:清单|筛选)|(?:当前|现在|用了|有哪些|哪些).{0,16}筛选条件|筛选条件.{0,8}(?:哪些|是什么|有哪些)|排除.{0,12}(?:原因|哪些|数据|多少)|为什么.{0,12}排除/.test(text)
+  const change=/追加|增加|删除|去掉|移除|恢复全部|清除|清空|取消|导出|下载|替换|改为|改成|再筛|筛出|只看|只显示|再要求|重新|重置|加载|切换到|打开|整理|盘点/.test(text)
+  const refer=stage==='report' && !/重新|重置|加载|切换到|打开|整理|盘点/.test(text) &&
+    (query||cohort.test(text)||follow.test(text)||/当前|刚才|现有|保持|已确认/.test(text))
+  if(demo&&!refer)return {kind:'default',target:'demo'}
   const explicit=/imaging-curation|影像整理技能|影像插件/i.test(text) && (organize.test(text)||follow.test(text)||/结构|清单/.test(text))
   const draft=stage==='draft' && (domain||/整理|梳理|第.{1,3}层|标签|结构|右栏|K\d+/i.test(text))
   const report=stage==='report' && (
+    demo || cohort.test(text) || /(?:确认|复核|筛选|这些|清单|候选).{0,12}(?:导出|下载)/.test(text) ||
     domain && /汇总|解释|查看|列出|分析|整理|筛|核对|多少|怎么|情况|信息|有没有|哪些|是否|没有/.test(text) ||
     /零字节|0\s*(?:字节|KB)|空文件|空目录/i.test(text) ||
     follow.test(text) && (domain||/待复核|缺项|缺标签|有标签|配对|网格|这批|清单|标签|之中|其中|缺[少失]|多少组|^(?:恢复)?全部[。！]?$/i.test(text)))
+  if(report && query && !change)return {kind:'current',readOnly:true}
   if(explicit||draft||report)return {kind:stage==='draft'?'draft':'current'}
 }
 
@@ -64,7 +75,7 @@ function instructions(content,kind) {
     open:'本轮用户的目录已由插件绑定。现在调用 probe_imaging_layout({})，无需重复路径。根据结果在本轮调用 organize_imaging_data，除非用户只问结构或有关键歧义。',
     default:'用户要求内置示例或默认规则。直接调用 inspect_imaging_data。',
     draft:'本会话已有待整理的目录结构。先调用 probe_imaging_layout({})，再依据返回的结构调用 organize_imaging_data。',
-    current:'本轮依据用户要求汇总或筛选。重新解释当前目录时先调用 probe_imaging_layout({})。',
+    current:'本会话已有清单，界面可能已修改。必须调用工具获取最新数字。仅查询数量、条件、排除原因用 describe_imaging_data。修改条件用 filter_imaging_data，增减条件保留其余要求。仅在用户明确要求重新解释当前目录时调用 probe_imaging_layout({})。不得用旧消息推算结果。',
     clarify:'多个目录或引号不完整。请用户指定一个明确的本机目录，本轮不调用工具。'
   }[kind]
   const text='<skill_content name="imaging-curation">\n<skill_instructions>\n'+content+
@@ -90,6 +101,7 @@ export function registerImagingTurns(ctx,catalog) {
     if(previous && previous.turn===turn)return previous
     release(session)
     const allowed=[...definitions.keys()].filter(name=>intent.kind!=='clarify' &&
+      (!intent.readOnly || name==='describe_imaging_data') &&
       (name!=='inspect_imaging_data'||['default','fallback'].includes(intent.kind)))
     const state={...intent,turn,allowed}
     active.set(session,state)
@@ -135,7 +147,8 @@ export function registerImagingTurns(ctx,catalog) {
     const skill=await ctx.skills.get(skillName,{scope:agent,signal,cwd:ctx.workingDirectory.get(agent.session)})
     signal.throwIfAborted()
     if(skill?.provider!=='research-data-imaging')throw new Error('未能加载影像插件的内置技能，请检查同名技能或插件安装。')
-    return {...decision,messages:[...decision.messages,instructions(skill.content,state.kind)]}
+    const content=state.readOnly?skill.content+'\n本轮仅查询已有清单，调用 describe_imaging_data({})。禁止改变条件、重新盘点或请求导出。':skill.content
+    return {...decision,messages:[...decision.messages,instructions(content,state.kind)]}
   })
   function denial(exec) {
     const state=active.get(exec.agent?.session)

@@ -7,7 +7,7 @@ import stat
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from scan import probe_layout, scan
+from scan import probe_layout, review_group, scan
 from preview import preview
 from ra_core import check_root, ensure_unlinked
 
@@ -146,6 +146,8 @@ def run(arg, progress=None):
         raise ValueError("请选择具体的数据文件夹。")
     if arg['op'] == 'layout':
         return probe_layout(root)
+    if arg['op'] == 'review':
+        return review_group(root, arg)
     if arg['op'] == 'preview':
         return preview(root, arg['image'], arg.get('mask') or '', arg.get('index'),
                        arg.get('reviewOffset'), layout=arg.get('layout'),
@@ -159,7 +161,8 @@ def run(arg, progress=None):
         is_roster = ids is not None
     data = scan(root, arg.get('required', []), arg.get('maskFor', ''), ids if is_roster else None,
                 choices=arg.get('choices') or {}, manifest=name, layout=arg.get('layout'),
-                expected_layout_hash=arg.get('expectedLayoutHash'), progress=progress)
+                expected_layout_hash=arg.get('expectedLayoutHash'), progress=progress,
+                reviewable=arg.get('reviewable') is True)
     data['manifestName'] = name
     data['isRoster'] = is_roster
     data['expectedCount'] = len(ids) if is_roster else None

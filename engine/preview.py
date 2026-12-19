@@ -10,10 +10,9 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from ra_core import (check_grid, check_root, crop_offset, describe, folder_series_identity,
-                     labels_of, load_volume, member, series_variant)
+from ra_core import (check_grid, check_root, crop_offset, describe, labels_of, load_volume,
+                     member, series_scope)
 from layout import Layout, series_case
-from ra_core import series_scope
 from dicom_stack import ViewError, recover_stack, read_slice
 from dicom_overlay import overlay as dicom_overlay
 
@@ -82,13 +81,10 @@ def preview(root: Path, image: str, mask: str = "", index: int | None = None, re
         (mc, mm, flag, _), mask_id = rules.describe(mask) if rules else (describe(mask), '')
         if series_scope(mask):
             mc = series_case(series_scope(mask), rules)
-        same_group = case != "未分组" and case == mc and image_id == mask_id
-        if not (rules and rules.case):
-            a, b = folder_series_identity(image), folder_series_identity(mask)
-            if a or b:
-                same_group = a == b
-        if (not flag or not same_group or series_scope(mask) != scope or (mod and mm and mod != mm)
-                or series_variant(image) != series_variant(mask) or other == base):
+        pairing = rules or Layout({})
+        group = pairing.pair_scope(image, case)
+        if (not flag or group is None or group != pairing.pair_scope(mask, mc)
+                or image_id != mask_id or (mod and mm and mod != mm) or other == base):
             raise ValueError("底图与标注不属于同一候选分组或模态。")
         before = _signature(other)
         mvol, labels = load_volume(other)
