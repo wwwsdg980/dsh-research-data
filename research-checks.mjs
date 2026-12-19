@@ -17,12 +17,20 @@ export function engineLayout(layout) {
   return rules
 }
 
-const validImage = image => !image.maskCandidate && !image.phaseConflict && (image.format==='DICOM'
+export const knownNiftiImage = i => i.format==='NIfTI' && !i.maskCandidate && !i.roleUnknown && !i.emptyImage && !i.phaseConflict
+const validImage = image => image.usable!==false && !image.roleUnknown && !image.maskCandidate && !image.phaseConflict && (image.format==='DICOM'
   ? image.previewable === true && !image.unavailableCount
   : image.format==='NIfTI' && !!image.shape?.length && !image.overLimit)
 const studyOf = image => image.studyKey || ''
 const phases = ['arterial','venous']
+const overlapEvidence={patient:'患者编号相同',folder:'病例目录编号相同',study:'检查 UID 相同',series:'序列 UID 相同'}
 const containsBoth = set => phases.every(p=>set.has(p))
+export function validPair(c,i,m) {
+  if(!i || !m || !validImage(i) || c.absent || c.identityConflict || c.issues.some(x=>x.code==='unclassified')) return false
+  if(!m.labels?.length || m.nonzero===0 || m.overLimit || m.phaseConflict ||
+      (m.phase && i.phase && m.phase!==i.phase) || (m.studyKey && i.studyKey && m.studyKey!==i.studyKey)) return false
+  return i.format==='DICOM' ? m.state==='dicom' && m.dicomImage===i.path : m.state==='ok' && m.image===i.path
+}
 function studyMapAdd(map,key,phase) {
   if (!key) return
   if (!map.has(key)) map.set(key,new Set())
@@ -50,8 +58,7 @@ export function assessCase(c) {
     c.usableImage=true
     const masks=pairs.get(i.path)
     const m=masks?.length===1 ? masks[0] : null
-    const ok=!!(m && !(m.phase && i.phase && m.phase!==i.phase) &&
-      !(m.studyKey && i.studyKey && m.studyKey!==i.studyKey))
+    const ok=validPair(c,i,m)
     if (ok) c.verifiedPair=true
     if (!phases.includes(i.phase)) continue
     available.add(i.phase)
@@ -78,6 +85,12 @@ function addIssue(c,code,message) {
 }
 export function annotateInventory(cases,layout,groups) {
   const samePatient=new Map(), splitIds=new Map()
+  function index(type,key,row) {
+    if(!key)return
+    const k=type+':'+key
+    if(!splitIds.has(k))splitIds.set(k,{reason:overlapEvidence[type],rows:new Set()})
+    splitIds.get(k).rows.add(row)
+  }
   const splitLevel=layout?.splitLevel
   const names=groups?.find(g=>g.level===splitLevel)?.names ?? []
   const assigned=new Map(names.map((value,i)=>[value,layout?.splitOrder?.[i]]))
@@ -94,21 +107,25 @@ export function annotateInventory(cases,layout,groups) {
       samePatient.get(c.patientKey).push(c)
     }
     if (!c.split) continue
-    // Same leaf ID in different partitions is a reason to inspect, never to merge.
-    const leaf=layout?.caseLevel>0 ? parts[layout.caseLevel-1] : parts.at(-1)
-    for(const key of [leaf && 'folder:'+leaf.toLowerCase(),c.patientKey && 'patient:'+c.patientKey]) {
-      if(!key)continue
-      if (!splitIds.has(key)) splitIds.set(key,[])
-      splitIds.get(key).push(c)
+    // Never infer patient identity from a visit leaf. A shared exam/series
+    // remains evidence even with missing or inconsistent PatientID.
+    if(c.patientKey && !c.identityConflict) index('patient',c.patientKey,c)
+    else index('folder',c.subjectKey ?? (layout?.caseLevel>0 ? parts[layout.caseLevel-1]?.toLowerCase() : ''),c)
+    for(const i of c.images) if(i.format==='DICOM') {
+      index('study',i.studyUidKey,c)
+      index('series',i.seriesKey,c)
     }
   }
   for (const rows of samePatient.values()) if(rows.length>1)
     for(const c of rows)c.repeatedPatient=true
-  for (const rows of splitIds.values()) if(new Set(rows.map(c=>c.split)).size>1)
+  for (const {rows,reason} of splitIds.values()) if(new Set([...rows].map(c=>c.split)).size>1)
     for(const c of rows) {
       c.splitOverlap=true
-      addIssue(c,'split_overlap','相同编号出现在不同数据划分，训练前请排查同一患者跨集合。')
+      c.overlapReasons??=[]
+      c.overlapReasons.push(reason)
     }
+  for(const c of cases) if(c.splitOverlap)
+    addIssue(c,'split_overlap','跨集合重复线索（'+c.overlapReasons.join('、')+'），请复核后再划分。')
 }
 
 // Only numeric fields cross the tool boundary. Study totals are deduplicated,
@@ -121,7 +138,8 @@ export const researchFields = [
   'pairedPhaseGroups','arterialGroups','venousGroups','arterialPairGroups','venousPairGroups',
   'pendingStudyGroups','separateStudyGroups','identityConflicts','repeatedPatientGroups',
   'splitTrain','splitValidation','splitTest','splitUnknown','splitOverlapGroups','sidecarGroups',
-  'usableImageGroups','confirmedPairGroups','distinctShapes','distinctSpacings'
+  'usableImageGroups','confirmedPairGroups','distinctShapes','distinctSpacings','unknownRoles','unknownRoleGroups',
+  'overlapPatientGroups','overlapStudyGroups','overlapSeriesGroups','overlapFolderGroups'
 ]
 export const sidecarFields = ['sidecarNifti','sidecarDicom','sidecarFolders']
 export function researchCounts(cases) {
@@ -133,6 +151,10 @@ export function researchCounts(cases) {
     if (c.identityConflict) r.identityConflicts++
     if (c.repeatedPatient) r.repeatedPatientGroups++
     if (c.splitOverlap) r.splitOverlapGroups++
+    if(c.overlapReasons?.includes(overlapEvidence.study)) r.overlapStudyGroups++
+    if(c.overlapReasons?.includes(overlapEvidence.series)) r.overlapSeriesGroups++
+    if(c.overlapReasons?.includes(overlapEvidence.patient)) r.overlapPatientGroups++
+    if(c.overlapReasons?.includes(overlapEvidence.folder)) r.overlapFolderGroups++
     if (c.sidecarCount) r.sidecarGroups++
     if (c.usableImage) r.usableImageGroups++
     if (c.verifiedPair) r.confirmedPairGroups++
@@ -152,6 +174,9 @@ export function researchCounts(cases) {
     if (dicom && nifti.length) r.mixedGroups++
     else if (dicom) r.dicomOnlyGroups++
     else if (nifti.length) r.niftiOnlyGroups++
+    const unclear=c.images.filter(i=>i.roleUnknown&&!i.maskCandidate).length
+    r.unknownRoles+=unclear
+    if(unclear)r.unknownRoleGroups++
     for (const i of c.images) {
       if (i.format==='DICOM' && i.studyKey && !c.identityConflict) studies.add(i.studyKey)
       if (validImage(i)) {

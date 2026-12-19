@@ -11,6 +11,7 @@ for (const word of ['hgg','lgg']) known.set(word,word.toUpperCase())
 // Only fixed symbols can leave the host. A phase is neither a modality nor a
 // study, and a dataset partition must stay distinct from a clinical class.
 const phases = new Set(['ARTERIAL','VENOUS','PORTAL','PLAIN','DELAYED'])
+export const acquisitionPhases = Object.freeze([...phases].map(v=>v.toLowerCase()))
 const splits = new Set(['TRAIN','VALIDATION','TEST'])
 const classes = new Set(['HGG','LGG','CLASS','BENIGN','MALIGNANT'])
 const timepoints = new Set(['TIME','PREOP','POSTOP'])
@@ -31,6 +32,7 @@ const possibleMasks = new Map([
   ['轮廓','ROI'],['靶区','ROI'],['contour','ROI']
 ])
 export const maskConcepts = Object.freeze([...new Set(possibleMasks.values())])
+export const maskConcept = word=>possibleMasks.get(word)||''
 export const semanticSymbols = Object.freeze([...phases,...splits,...classes,...timepoints,...maskConcepts])
 
 // Unknown names require evidence in two separate cases and a local lookup.
@@ -44,9 +46,12 @@ for (const [hint,words] of [
 for (const word of possibleMasks.keys()) hints.set(word,'mask')
 
 const site = /^(?:center|centre|site|hospital|institution|中心|医院|院区)/
-const time = /^(?:ses|session|visit|tp|timepoint)[-_]?[a-z0-9]+$/
-const caseId = /^(?:case|patient|subject|sub)[-_]?[a-z0-9]+(?=$|[_\-. ])|^[a-z]{0,5}\d+(?=$|[_\-. ])/
-const fold = s=>s.toLowerCase().replaceAll('ß','ss').replaceAll('ς','σ')
+// Keep the same ID and visit boundaries as engine/ra_core.py. Visit dates
+// are projected as TIME only, never as a literal date or an extra case.
+const time = /^(?:(?:session|ses|visit|tp|timepoint)[-_]?[a-z0-9]+|(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]))$/
+const visitPart = /(^|[_\-. ])((?:session|ses|visit|tp|timepoint)[-_][a-z0-9]+|(?:pre|post)[-_]op(?:erative)?|(?:19|20)\d{2}[-_.]?(?:0[1-9]|1[0-2])[-_.]?(?:0[1-9]|[12]\d|3[01]))(?=$|[_\-. ])/g
+const caseId = /^(?:(?:case|patient|subject|sub)[-_]?[a-z0-9]+|(?:[a-z]{1,12}[-_.]?)?\d+)(?=$|[_\-. ])/
+export const fold = s=>s.toLowerCase().replaceAll('ß','ss').replaceAll('ς','σ')
 
 // A string in a template is always a constant from this module. Untrusted
 // words remain objects until replaced by a generated code or a placeholder.
@@ -62,12 +67,26 @@ function wordOf(word) {
 function part(text, directory) {
   if (directory && text.length<=64 && /^[012](?:\.\d+){3,}$/.test(text)) return {words:['UID']}
   if (directory && site.test(text)) return {words:['SITE']}
+  text=text.replace(visitPart,(_,sep,word)=>sep+word.replace(/[_\-.]/g,''))
   if (directory && time.test(text)) return {words:['TIME']}
+  // Short, repeated folder names can distinguish branches. Never reveal
+  // their spelling or infer a phase from position or alphabetical order.
+  if (directory && /^\p{L}$/u.test(text)) return {words:[{word:text}]}
   const prefix = text.match(caseId)?.[0]
-  const id = prefix && !known.has(prefix) && !hints.has(prefix) && !time.test(prefix) ? prefix : ''
+  const first = prefix?.split(/[_\-.]/,1)[0]
+  const id = prefix && !known.has(first) && !hints.has(first) && !time.test(prefix) ? prefix : ''
   const words = text.slice(id.length).split(/[_\-. ]+/).filter(Boolean).map(wordOf)
   if (id) words.unshift('CASE')
   return {id,words:words.length ? words : ['UNK']}
+}
+
+// Match the engine's reserved acquisition, visit, modality and role folders
+// before treating an opaque name as a project-specific phase.
+export function reservedPhaseFolder(folder) {
+  const text=fold(folder), symbol=known.get(text)
+  if (modalities.has(symbol) || phases.has(symbol) || symbol==='MASK' || symbol==='IMAGE') return true
+  const {words}=part(text,true)
+  return words.length===1 && timepoints.has(words[0])
 }
 
 function parse(file) {
@@ -151,16 +170,24 @@ function collect(row,levels,candidates) {
     if (words.includes('IMAGE')) r.imageHints++
   }
   if (!dicom) observe(name.words,2)
+  // These counts describe naming evidence only. Count each NIfTI filename
+  // once, excluding unknown or conflicting phases and directory-only hits.
+  let phase=''
+  if (!dicom && seen.size) {
+    const evidence=new Set([...path.map(p=>known.get(fold(p))),...name.words].filter(w=>phases.has(w)))
+    if (evidence.size===1) phase=[...evidence][0].toLowerCase()
+  }
   for (const [word,location] of seen) {
     let c=candidates.get(word)
     if (!c) {
-      c={count:0,cases:new Set(),directoryFiles:0,nameFiles:0}
+      c={count:0,cases:new Set(),directoryFiles:0,nameFiles:0,phaseFiles:new Map()}
       candidates.set(word,c)
     }
     c.count++
     if (id) c.cases.add(id)
     if (location&1) c.directoryFiles++
     if (location&2) c.nameFiles++
+    if ((location&2) && phase) c.phaseFiles.set(phase,(c.phaseFiles.get(phase)||0)+1)
   }
 }
 
@@ -204,7 +231,8 @@ export function buildLayoutProfile(files) {
     dictionary.set(code,word)
     codes.set(word,code)
     return {code,concept:possibleMasks.get(word)||'',count:c.count,cases:c.cases.size,directoryFiles:c.directoryFiles,
-      nameFiles:c.nameFiles,hint:hints.get(word)||'unknown'}
+      nameFiles:c.nameFiles,hint:hints.get(word)||'unknown',
+      phaseFiles:[...c.phaseFiles].map(([phase,count])=>({phase,count}))}
   })
   // A second pass avoids retaining complete parsed paths or a template per
   // slice in memory. No raw paths or word keys are copied into profile.

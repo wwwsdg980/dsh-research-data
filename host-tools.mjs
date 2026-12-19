@@ -3,7 +3,8 @@ import path from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {dicomModalities,maskCategories} from './catalog.mjs'
 import {FilterError,fieldLabels,sanitizeSteps,sanitizeInvalidations} from './filter-workflow.mjs'
-import {LayoutError,publicProfile,profileSchema,sequences as modalities} from './layout-plan.mjs'
+import {LayoutError,publicProfile,profileSchema,sequences as modalities,publicCorrections,correctionsSchema} from './layout-plan.mjs'
+import {acquisitionPhases,maskConcepts} from './layout-profile.mjs'
 import {phaseNames,splitNames,researchFields,sidecarFields} from './research-checks.mjs'
 
 export const toolInject = ['tools', 'workingDirectory', 'workspaceRegistry']
@@ -13,7 +14,7 @@ const issues = ['missing_modality', 'missing_mask', 'absent_case', 'extra_case',
   'unmatched_mask', 'ambiguous_mask', 'multiple_images', 'multiple_masks',
   'unknown_modality', 'unclassified', 'dicom_inventory', 'dicom_overlay', 'missing_label', 'has_label', 'has_mask',
   'complete_modalities','mask_foreground','usable_mask','missing_observed','duplicate_source_id','crop_candidate',
-  'has_directory_label','missing_directory_label','mask_candidate','identity_conflict','sidecar','split_overlap',
+  'has_directory_label','missing_directory_label','mask_candidate','unknown_role','identity_conflict','sidecar','split_overlap','unmatched_table',
   'usable_image','verified_pair','repeated_patient','pending_study']
 const folderGroups = ['HGG', 'LGG']
 const statuses = ['all', 'pass', 'miss', 'review']
@@ -166,7 +167,7 @@ function validateArgs(args, params) {
         value.every(v=>typeof v==='string' && Object.hasOwn(splitNames,v)),'请按右栏顺序分别指定数据划分。')
       continue
     }
-    if (key==='aliases'||key==='maskCodes') {
+    if (['phaseRules','roleRules','aliases','maskCodes'].includes(key)) {
       check(Array.isArray(value)&&value.length<=24,'词码列表无效。')
       continue
     }
@@ -246,11 +247,37 @@ export function filterRules(args,params=filterParams) {
   return {action:op,filter,...(refine===undefined?{}:{refine})}
 }
 
+// Literal selectors may only refer to user text. Programmatic callers are
+// also checked against the one-time, session-local layout by compileLayout.
+function checkScope(args,turn) {
+  const text=turn?.text?.replace(turn.target??'','')
+  if(!text)return
+  const roles=args.roleRules??[]
+  for(const r of [...roles,...(args.phaseRules??[])]) {
+    for (const literal of [r?.word,r?.folder]) if(literal!==undefined)
+      check(typeof literal==='string' && text.includes(literal),'请只使用本轮用户明确写出的目录名或文件名词，或用本次摘要中的唯一候选。')
+  }
+  // An inventory request alone is not consent to resolve pending roles.
+  if(!args.maskCodes?.length && !roles.some(r=>r?.role!=='auto'))return
+  check(/标注|掩膜|分割|勾画|底图|原图|影像用途|作[为]?影像|确认|算作|当成|就是|是的|同意|mask|\broi\b/i.test(text),
+    '尚未确认文件用途。请先保留候选，核实后再指定。')
+  const phaseHints={arterial:/动脉|arterial/i,venous:/(?<!门)静脉|venous/i,plain:/平扫|plain/i,
+    portal:/门脉|门静脉|portal/i,delayed:/延迟|delayed/i}
+  const mentioned=Object.keys(phaseHints).filter(k=>phaseHints[k].test(text))
+  const negative=text.split(/[，。；,;！!]/).filter(s=>/不要|不用|暂不|先不|别动|不确认|保持待/.test(s))
+  const allowed=mentioned.filter(k=>!negative.some(s=>phaseHints[k].test(s)))
+  if(mentioned.length || /仅|只(?!读)|限于|范围/.test(text))
+    check(!args.maskCodes?.length && roles.every(r=>r?.role==='auto' || (mentioned.length ?
+      allowed.some(k=>r?.phase===k || (!r?.phase && phaseHints[k].test(r?.folder??''))) : r?.folder || r?.phase)),
+      '请用 roleRules 指定用户确认的期相或目录范围，不能扩大到整批。范围不明时请先询问。')
+}
+
 const counts = ['total', 'shown', 'pass', 'miss', 'review']
 const optionalCounts = [...researchFields,...sidecarFields,'files', 'received', 'completeModalities', 'unclassified', 'images','directoryLabels','directoryClasses','manualCount',
   'dicomSeries','dicomFiles','dicomCases','emptyDicom','emptyNifti','zeroByteCases','zeroOnlyCases','invalidDicom','invalidDicomCases',
   'dicomPreviewableSeries','dicomOverlayMasks','dicomOverlayCases','overLimitMasks','overLimitImages','overLimitCases',
   'masks', 'maskCases', 'usableMaskCases', 'labelCases', 'inventoryGroups', 'imageErrors',
+  'tableMatched','tableUnmatched','tableFilled','tableBlank','pendingLevel','branchesPerCase',
   'maskErrors', 'emptyMasks', 'gridMismatch', 'unmatchedMask', 'unknownSeries', 'completeObserved',
   'duplicateGroups', 'usableMasks', 'gridFailures', 'unmatchedFiles','shapeFailures','coordinateFailures','cropCandidates','cropGroups']
 const countFields = keys => Object.fromEntries(keys.map(k => [k, {type:'integer'}]))
@@ -263,6 +290,9 @@ const schema = {
   properties:{
     ...countFields([...counts, ...optionalCounts]),
     maskCheckCounts:countMapSchema(maskCategories),fieldCoverage:countMapSchema(fieldLabels),
+    receivedFieldCoverage:countMapSchema(fieldLabels),corrections:correctionsSchema,canUndoCorrection:{type:'boolean'},
+    phaseFiles:{type:'object',additionalProperties:false,properties:Object.fromEntries(
+      acquisitionPhases.map(phase=>[phase,countMapSchema(['images','candidates','masks'])]))},
     tableLabels:{oneOf:[{type:'integer'}, {type:'null'}]},
     dicomModalities:countMapSchema(dicomModalities),
     modalityCounts:countMapSchema(modalities),
@@ -304,7 +334,7 @@ function summary(result,{simulation=false,includeSimulation=false}={}) {
   for (const key of optionalCounts) {
     if (Object.hasOwn(result, key)) output[key] = count(result[key])
   }
-  for (const key of ['hasManifest', 'hasRequirements', 'hasDirectoryLabels','exportRequested','reviewReset']) {
+  for (const key of ['hasManifest', 'hasRequirements', 'hasDirectoryLabels','exportRequested','reviewReset','canUndoCorrection']) {
     if (typeof result[key] === 'boolean') output[key] = result[key]
   }
   if (Object.hasOwn(result,'maskCheckCounts')) {
@@ -318,7 +348,18 @@ function summary(result,{simulation=false,includeSimulation=false}={}) {
   if (Object.hasOwn(result, 'tableLabels')) {
     output.tableLabels = result.tableLabels === null ? null : count(result.tableLabels)
   }
+  if(result.corrections)output.corrections=publicCorrections(undefined,result.corrections)
+  if(Object.hasOwn(result,'tableMatched')) {
+    check(output.tableMatched+output.tableUnmatched===output.received &&
+      output.tableFilled+output.tableBlank===output.tableMatched,'病例表统计不可用，请核对清单。')
+    if(result.receivedFieldCoverage) {
+      output.receivedFieldCoverage=countMap(result.receivedFieldCoverage,fieldLabels)
+      check(Object.values(output.receivedFieldCoverage).every(n=>n<=output.tableMatched),'实收字段统计不可用，请核对清单。')
+    }
+  }
   if (Object.hasOwn(result,'dicomModalities')) output.dicomModalities = countMap(result.dicomModalities, dicomModalities)
+  if(result.phaseFiles)output.phaseFiles=countMap(result.phaseFiles,acquisitionPhases,
+    row=>countMap(row,['images','candidates','masks']))
   if (result.modalityCounts) output.modalityCounts = countMap(result.modalityCounts, modalities)
   if (Object.hasOwn(result,'batch')) {
     const batch=countMap(result.batch,['pass','miss','review'])
@@ -369,9 +410,9 @@ const meaning = 'total 和 files 是整批组数和文件数，shown 是当前�
   'files 已剔除辅助文件，sidecarNifti、sidecarDicom 是影像扩展名下另行排除的疑似辅助文件，sidecarFolders 按一级目录计。' +
   'dicomPatients 是可区分的患者编号数，dicomStudies 是已核实的检查数，均非目录数。mixedCandidateGroups、niftiOnlyCandidateGroups、dicomOnlyCandidateGroups 按扩展名，mixedGroups、niftiOnlyGroups、dicomOnlyGroups 剔除辅助文件后统计。sidecarOnlyGroups 是只有辅助文件的组数，phaseConflicts 是期相线索冲突组数。' +
   'niftiHeaders 为头可读份数，readableNifti 为读取通过份数，均含标注和疑似标注。maskCandidates 是尚未确认用途的文件，不计入 images 和 masks，candidateNamed 和 candidateBinary 是其中按名称和二值内容提示的重叠计数。' +
-  'usableImageGroups 有可读影像或可预览 DICOM，confirmedPairGroups 至少一份非空且空间核对通过。dualPhaseStudies 是同次检查动静脉期均有底图的检查数，dualPhaseGroups 是涉及组数，pairedPhaseGroups 还需同次分别配对。pendingStudyGroups 不能确认同次，separateStudyGroups 分属不同检查。' +
+  'usableImageGroups 有用途明确并通过检查的底图，DICOM 能预览不代表可入选。unknownRoles 为其他用途未明文件。confirmedPairGroups 至少一份非空且空间核对通过。dualPhaseStudies 是同次检查动静脉期均有底图的检查数，dualPhaseGroups 是涉及组数，pairedPhaseGroups 还需同次分别配对。pendingStudyGroups 不能确认同次，separateStudyGroups 分属不同检查。' +
   'splitOverlapGroups 是训练验证测试间编号重叠风险组数，splitUnknown 表示未定划分，repeatedPatientGroups 是同一患者编号跨组的组数。distinctShapes、distinctSpacings 按可用底图统计不同尺寸、间距数量。不能宣称已能训练或提取组学。' +
-  'batch 中的 pass、miss、review、pairedCounts 始终按整批统计，外层同名字段按当前筛选统计。查询整批无需清空筛选。' +
+  'pendingLevel 表示该层目录含义待定，每例子目录数只看 branchesPerCase，不能由文件组合推算。询问各目录含义。batch 中的 pass、miss、review、pairedCounts 始终按整批统计，外层同名字段按当前筛选统计。查询整批无需清空筛选。' +
   'requirementChecks 的 required 和 maskFor 是整批必需序列与指定标注检查。unset 未设置无法判断，complete 已检查无缺失，missing 有缺失。若 invalidatedFilters 非空，说明因规则变化移除的条件及原因。' +
   'lastReview.action 为最近一次人工确认 confirm 或撤销 undo，included 是那组当前是否在候选清单中。编号仅在右栏和本机 CSV 核对。' +
   'steps 为当前生效的条件，按步报告 before、remaining、excluded、reasons。只用工具计算的组数，不推算入组人数。' +
@@ -383,7 +424,7 @@ const meaning = 'total 和 files 是整批组数和文件数，shown 是当前�
   'pairedCounts 按序列统计当前范围内明确对应且可叠加的候选组数，未确认标签语义和身份。shapeFailures 为尺寸不同、coordinateFailures 为同尺寸空间校验失败的 Mask 文件数。' +
   'cropCandidates 为尺寸不同中疑似裁剪的文件数，cropGroups 为涉及组数。仅供人工复核，不能作为通过。' +
   'received 为实收编号组，completeModalities 为所需序列均检出的组数，images 是 NIfTI 影像文件数，modalityCounts 按组计。maskCases 有标注，usableMaskCases 至少有一份可叠加，' +
-  'labelCases 含非零标注，tableLabels 是名单标签齐填的组数，null 表示未核对。' +
+  'labelCases 含非零标注。tableLabels 和 fieldCoverage 含名单未收，null 表示未核对。报告实收请按 received，tableMatched 匹配，tableUnmatched 未匹配，tableFilled 全填，tableBlank 匹配但有空项，receivedFieldCoverage 各列已填。未匹配用 unmatched_table，已匹配有空项用 missing_label。' +
   'hasDirectoryLabels 为真时，directoryLabels 和 directoryClasses 表示当前有目录病例标签的组数及类别数。表格未核对不代表无病例标签。' +
   'inventoryGroups 和 folderCounts 统计 HGG/LGG 来源目录。目录标签保留原名，不自行编码或推断病理含义。' +
   'usableMasks、gridFailures、unmatchedFiles 分别是可叠加、网格未通过、未配对的 Mask 文件数。gridMismatch、duplicateGroups、imageErrors 等异常按组计。' +
@@ -403,6 +444,17 @@ const failures = {
 
 // Native DSH ToolDefinition uses standard JSON Schema. Keep runtime argument
 // validation here so a linked plugin needs no imports from the host's packages.
+// Render semantic hints as categories, never filename-like tokens. The
+// programmatic schema retains its fixed vocabulary for existing callers.
+const meanings={TUMOR:'肿瘤相关',LESION:'病灶相关',PERITUMOR:'瘤周相关',ROI:'轮廓或靶区相关'}
+function renderSummary(value) {
+  return JSON.stringify(value,(key,v)=>{
+    if(key==='pattern')return v.replace(/PERITUMOR|TUMOR|LESION|ROI/g,m=>'['+meanings[m]+'线索]')
+    if(key==='concept' && v)return meanings[v]+'线索，非原名，指定用途请传 code'
+    return v
+  })
+}
+
 export function registerTools(ctx, manager, turns) {
   function register(name, description, params, run, {required=params.path?['path']:[],profile=false,output=schema}={}) {
     const simulation=name==='simulate_imaging_data'
@@ -410,7 +462,7 @@ export function registerTools(ctx, manager, turns) {
       name, description:description + (profile||simulation?'':meaning) + imagingOnly,
       parameters:{type:'object', properties:params, additionalProperties:false,
         ...(required.length ? {required} : {})},
-      output:{schema:profile?profileSchema:output, render:(_args, value) => [{type:'text', text:JSON.stringify(value)}]},
+      output:{schema:profile?profileSchema:output, render:(_args, value) => [{type:'text', text:renderSummary(value)}]},
       async execute(args, exec) {
         let turn
         try {
@@ -432,6 +484,7 @@ export function registerTools(ctx, manager, turns) {
           if (params===filterParams || params===writeFilterParams) args=filterRules(args,params)
           else validateArgs(args, params)
           check(required.every(k=>Object.hasOwn(args,k)),'请补齐工具的必填参数。')
+          if(name==='organize_imaging_data')checkScope(args,turn)
           if(turn && ['current','draft'].includes(turn.kind) && params.path)
             check(!args.path?.trim(),'请传空对象 {} 继续处理当前目录，不能切换到用户未提供的路径。')
           if(turn?.target && params.path){
@@ -450,7 +503,7 @@ export function registerTools(ctx, manager, turns) {
           }
           if(turn?.kind==='default'&&!turn.published)
             check(name==='inspect_imaging_data','请先使用 inspect_imaging_data 执行本次默认盘点。')
-          const result = await run(args, exec, session.id)
+          const result = await run(args, exec, session.id, turn)
           exec.signal.throwIfAborted()
           if(turn && profile)turn.layoutId=result.layoutId
           if(turn && (name==='organize_imaging_data'||name==='inspect_imaging_data'))turn.published=true
@@ -490,7 +543,7 @@ export function registerTools(ctx, manager, turns) {
         : manager.describe({sessionId,signal:exec.signal,...(args.includeSimulation?{includeSimulation:true}:{})})
     },{output:describeSchema})
   register('filter_imaging_data',
-    '仅用户明确要求实际筛选时更新右栏，不重扫。假设性问题调用 simulate_imaging_data。用户后续明确要求应用上次试算时单独传 applySimulation=true，不重建条件。' +
+    '用户要求筛出、只留或仅保留并询问数量时，在右栏实际筛选再回答，不重扫。假设性问题调用 simulate_imaging_data。用户明确应用上次试算时单独传 applySimulation=true。' +
     '默认追加取交集。例子是 images=["T1","T2"],paired=["T2"],fields=["结局"]，仅要求 T2 配对。' +
     '保留其他条件去掉 T1 影像用 action=remove,images=["T1"]。从整批改筛用 replace，清空全部用 clear。只查询条件或解释原因用 describe_imaging_data。' +
     'complete_modalities 为必需序列均有，usable_mask 至少一个可叠加标注，mask_foreground 有非零标注，missing_observed 缺本批常见序列。',
@@ -509,7 +562,7 @@ export function registerTools(ctx, manager, turns) {
     '本轮已绑定目录、已读取结构或明确要重新解释当前清单时传空对象 {}。未绑定的新目录只传用户指定的本机 path。' +
     '请结合 imaging-curation 技能，按层级从 1 计数，比较各层 distinct、groups 和 *Hints（覆盖文件数），不要把中心和访视当成标签。' +
     'UID 表示序列编号样式的目录，uidHints 是涉及文件数。CASE/UID 布局使用 caseLevel=1、sequenceLevel=0。模态需整理时读取 DICOM 头才能统计。零字节不计入有效数据，仍须整理非空部分。' +
-    '按实际语义解释模板。期相、访视与数据划分和疾病标签分别识别。病例层清楚时先用 layoutId 调用 organize_imaging_data 核实并展示，未明确用途的文件留作候选再提问，禁止将内部代号显示给用户。',
+    '模板只有归一化语义，不含原名。病例下出现重复的陌生子目录，先用 caseLevel=0 自动分组盘点，追问含义；获得用户解释后用 phaseRules 映射各期。未明确用途的文件留作候选，禁止将内部代号显示给用户。',
     {path:scanParams.path},async (args,exec,sessionId)=>{
       // Some models emit an empty string for an optional path. Only retrieve
       // a pending draft then, never resolve it to cwd or rescan an older batch.
@@ -521,15 +574,17 @@ export function registerTools(ctx, manager, turns) {
     },{required:[],profile:true})
   const level=(description,minimum=0)=>({type:'integer',minimum,maximum:10,description})
   const code={type:'string',pattern:'^K([1-9]|1[0-9]|2[0-4])$'}
+  const scope={level:level('从 1 开始的目录层级，需要同时提供 folder。',1),
+    folder:{type:'string',description:'用户明确写出的该层目录原名，大小写一致。'}}
   const {required,maskFor,manifest,labelColumn}=scanParams
   register('organize_imaging_data',
     '依据 probe_imaging_layout 返回的结构和用户要求执行一次只读整理，在右栏显示病例、标签、模态、Mask 和异常。' +
     '新目录默认按实际资料盘点。除非用户明确指定，省略 required、maskFor、manifest、labelColumn，不能把文件中出现的序列或标注当成必需标准。' +
     '示例 SITE/HGG/CASE/T2_MASK.nii 对应 caseLevel=3、labelLevel=2、sequenceLevel=0。' +
     '同一目录重新解释时省略的检查要求和名单沿用原设置。仅用户要求取消课题检查时传 clearRequirements=true。临时筛选请用 filter_imaging_data。' +
-    '仅使用本次词码处理用户确认的非标准命名。此工具不接受路径、代码或正则。规则变化请重新探查。',
+    '仅在用户明确纠正时传 phaseRules 或 roleRules。未改项省略；撤销最近一次结构或用途纠正传 undoCorrection=true。此工具不接受路径、代码或正则。规则变化请重新探查。',
     {layoutId:{type:'string',description:'本会话探查返回的一次性编号，15 分钟内有效。'},
-      caseLevel:level('病例目录序号，从根目录下的 1 开始。0 沿用引擎自动分组，-1 取 NIfTI 文件名首词。',-1),
+      caseLevel:level('病例目录序号，从根目录下的 1 开始。下级还有未解释的子目录时必须先填 0 自动分组。-1 取 NIfTI 文件名中的编号前缀。',-1),
       splitLevel:level('训练、验证、测试数据划分所在层级，与病例分组标签分开。0 清除划分。'),
       splitOrder:{type:'array',items:{type:'string',enum:Object.keys(splitNames)},minItems:2,maxItems:3,uniqueItems:true,
         description:'仅用户明确确认非标准划分目录顺序时，按右栏目录顺序填写。标准命名省略。'},
@@ -537,12 +592,21 @@ export function registerTools(ctx, manager, turns) {
       sequenceLevel:level('明确标准模态所在的病例下级目录序号。其余用 0。采集期相自动分开，不能作为模态。'),
       aliases:{type:'array',maxItems:24,description:'补充序列词码映射。',items:{type:'object',additionalProperties:false,
         required:['code','modality'],properties:{code,modality:{type:'string',enum:modalities}}}},
-      maskCodes:{type:'array',items:code,maxItems:24,description:'仅在用户已确认额外标注词后传入对应内部标识。初次未知时省略，整理后查看实际用途候选。'},
+      phaseRules:{type:'array',maxItems:24,description:'由用户解释目录期相，逐个给出目录层、原名和期相。auto 撤销一项。',items:{
+        type:'object',additionalProperties:false,required:['level','folder','phase'],
+        properties:{...scope,phase:{type:'string',enum:[...acquisitionPhases,'auto']}}}},
+      roleRules:{type:'array',maxItems:24,description:'限定文件用途。word 用户原词、code 文件名候选、concept 唯一概念三选一。phase 或 level+folder 限制范围，组合为交集。auto 撤销该范围。',items:{
+        type:'object',additionalProperties:false,required:['role'],properties:{...scope,word:{type:'string'},code,
+          concept:{type:'string',enum:maskConcepts},phase:{type:'string',enum:acquisitionPhases},
+          role:{type:'string',enum:['mask','image','auto']}}}},
+      undoCorrection:{type:'boolean',description:'撤销最近一次目录或用途纠正，只附 layoutId、caseLevel、labelLevel，不改变筛选或课题要求。'},
+      maskCodes:{type:'array',items:code,maxItems:24,description:'仅用于用户确认全目录的标注词。限定期相或目录必须使用 roleRules。'},
       clearRequirements:{type:'boolean',description:'取消必需序列和标注目标，保留原名单及标签列。与清空临时筛选无关。'},
       clearMaskFor:{type:'boolean',description:'仅取消指定标注要求，保留必需序列、名单和标签列。'},
       required,manifest,
       maskFor:{...maskFor,enum:[...modalities,''],description:'要核对标注的序列，须包含在本次或沿用的必需序列中。'},
       labelColumn:{...labelColumn,description:'要检查的标签列，须有本次或沿用的名单。'}},
-    (args,exec,sessionId)=>manager.organize({sessionId,plan:args,...scanRules(args,true),signal:exec.signal}),
+    (args,exec,sessionId,turn)=>manager.organize({sessionId,plan:args,...scanRules(args,true),signal:exec.signal,
+      ...(turn?.text?{requestText:turn.text.replace(turn.target??'','')}:{})}),
     {required:['layoutId','caseLevel','labelLevel']})
 }

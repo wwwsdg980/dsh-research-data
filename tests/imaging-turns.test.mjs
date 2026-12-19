@@ -94,6 +94,20 @@ function fixture(){
     setStage:s=>{stage=s},approvals:()=>approvals,dispose:()=>disposers.forEach(fn=>fn())}
 }
 
+test('follow-ups keep the skill safety and correction instructions without repeating onboarding',async()=>{
+  const f=fixture(),a=f.agent('short')
+  const full=(await f.step(f.start(a,prompt))).messages.at(-1).content[0].text
+  f.finish(a)
+  f.setStage('report')
+  const next=(await f.step(f.start(a,'只保留有配对的病例，还有几组？',2))).messages.at(-1).content[0].text
+  assert.ok(next.length<full.length/2)
+  assert.match(next,/禁止用终端/)
+  assert.match(next,/roleRules/)
+  assert.match(next,/filter_imaging_data/)
+  assert.ok(!f.guard(f.exec(a,'filter_imaging_data')))
+  f.finish(a,2)
+})
+
 test('questions about current example filters cannot rescan, reconstruct or export the session',async()=>{
   const f=fixture(), a=f.agent('A')
   f.setStage('report')

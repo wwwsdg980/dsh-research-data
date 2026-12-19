@@ -13,6 +13,7 @@ from PIL import Image
 from ra_core import (check_grid, check_root, crop_offset, describe, labels_of, load_volume,
                      member, series_scope)
 from layout import Layout, series_case
+from preflight import candidate_name
 from scan import checked_review
 from dicom_stack import ViewError, recover_stack, read_slice
 from dicom_overlay import overlay as dicom_overlay
@@ -103,6 +104,12 @@ def _nifti_preview(root, image, mask, index, review_offset, layout, *, extra=(),
         if (not flag or group is None or group != pairing.pair_scope(mask, mc)
                 or image_id != mask_id or (mod and mm and mod != mm) or other == base):
             raise ValueError("底图与标注不属于同一候选分组或模态。")
+        image_role = dict(path=image, modality=mod, roleConfirmed=pairing.role(image) == 'image')
+        candidate_name(image_role)
+        if image_role.get('maskCandidate') or image_role.get('roleUnknown'):
+            raise ValueError("底图用途尚未确认，不能作为配对影像叠加。")
+        if not np.any(data):
+            raise ValueError("底图像素全零，不能作为配对影像叠加。")
         before = _signature(other)
         mvol, labels = load_volume(other)
         overlay, index, issue = _mask_slice(vol, mvol, labels, index, review_offset, candidate)

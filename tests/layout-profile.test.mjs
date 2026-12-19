@@ -106,6 +106,34 @@ test('separate visits cannot make a complete pair of phase folders',()=>{
   assert.match(JSON.stringify(result.profile.patterns),/CASE\/POSTOP\/VENOUS/)
 })
 
+test('repeated short directories remain distinct and scoped filename counts exclude conflicts and directory-only hits',()=>{
+  const result=buildLayoutProfile(['PT-001','PT-002'].flatMap(id=>[
+    ...['Q','J','X'].map(folder=>nii(id+'/'+folder+'/CT.nii')),
+    nii(id+'/动脉期/动脉期_瘤体_瘤体.nii'),nii(id+'/静脉期/瘤体.nii'),
+    nii(id+'/静脉期/动脉期_瘤体.nii'),nii(id+'/瘤体/CT.nii'),nii(id+'/瘤体.nii')
+  ]))
+  checkSafe(result)
+  const branches=result.profile.patterns.filter(p=>/^CASE\/K\d+\/CT.nii$/.test(p.pattern))
+  assert.deepEqual(branches.map(p=>p.count),[2,2,2])
+  assert.doesNotMatch(JSON.stringify(result.profile),/PT-00|\/[QJX]\/|瘤体|动脉期|静脉期/)
+  const tumor=result.profile.tokens.find(t=>t.concept==='TUMOR')
+  assert.deepEqual([tumor.count,tumor.nameFiles,tumor.directoryFiles,tumor.cases],[10,8,2,2])
+  assert.deepEqual(tumor.phaseFiles,[{phase:'arterial',count:2},{phase:'venous',count:2}])
+})
+
+test('composite patient identifiers stay intact and visit dates are summarized without revealing them',()=>{
+  const result=buildLayoutProfile([
+    nii('PT-001_2024-10-19_T2_lesion.nii'),nii('PT-002_20241019_T2_lesion.nii'),
+    nii('PT-001/2024.12.01/pre-op_T2.nii'),nii('PT-002/20241201/post-op_T2.nii')
+  ])
+  checkSafe(result)
+  assert.equal(result.profile.tokens.find(t=>t.concept==='LESION').cases,2)
+  assert.equal(result.profile.levels[1].timeHints,2)
+  assert.deepEqual(result.profile.patterns.map(p=>p.pattern),
+    ['CASE_TIME_T2_LESION.nii','CASE/TIME/PREOP_T2.nii','CASE/TIME/POSTOP_T2.nii'])
+  assert.doesNotMatch(JSON.stringify(result.profile),/PT-00|2024/)
+})
+
 test('four NIfTI groups preserve the independent data split, clinical class and case levels',()=>{
   const result=buildLayoutProfile([
     nii('训练集/良性/001/T2.nii.gz'),nii('训练集/恶性/002/T2.nii.gz'),

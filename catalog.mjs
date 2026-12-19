@@ -1,11 +1,12 @@
 // Only the host holds absolute paths. The model sees counts, the local pane receives relative paths.
 import path from 'node:path'
 import {randomUUID} from 'node:crypto'
-import {createDraft,compileLayout,LayoutError,sequences} from './layout-plan.mjs'
-import {assessCase,annotateInventory,researchCounts,engineLayout} from './research-checks.mjs'
+import {createDraft,compileLayout,LayoutError,sequences,publicCorrections} from './layout-plan.mjs'
+import {acquisitionPhases} from './layout-profile.mjs'
+import {assessCase,annotateInventory,researchCounts,engineLayout,validPair,knownNiftiImage} from './research-checks.mjs'
 
 import {applyFilters, replayFilters, reconcileFilters, publicSteps, publicInvalidations, FilterError,
-  has, onlyZero, status, labeled, covered, inventoryCase, knownField} from './filter-workflow.mjs'
+  has, onlyZero, status, labeled, covered, inventoryCase, knownField, received} from './filter-workflow.mjs'
 
 const known = new Set(sequences)
 // Mirror the engine's DICOM Modality allowlist. Never use a free-text
@@ -45,7 +46,10 @@ export function preparePreviews(scan) {
       return mask
     })
     for (const [image,grant] of local) previews.set(image,grant)
-    return {...c,images,masks}
+    const issues=(c.issues??[]).filter(i=>i.code!=='dicom_inventory')
+    if(scan.labelFields?.length && received(c) && !c.tableLabels?.length && !has(c,'unmatched_table'))
+      issues.push({code:'unmatched_table',message:'实收资料未匹配到病例表记录，请核对编号。'})
+    return {...c,images,masks,issues}
   })
   return {data:{...scan,cases},previews,reviews}
 }
@@ -106,7 +110,7 @@ function directoryCounts(rows, byCase) {
 function sequenceChecks(c) {
   const rows = {}
   for (const m of known) {
-    const images = c.images.filter(i=>i.format==='NIfTI' && !i.maskCandidate && i.modality===m)
+    const images = c.images.filter(i=>knownNiftiImage(i) && i.modality===m)
     const masks = c.masks.filter(a=>!a.dicomImage && (a.modality===m || images.some(i=>i.path===a.image)))
     if (!images.length && !masks.length) continue
     const mask=masks.length===1 ? masks[0] : null
@@ -117,8 +121,7 @@ function sequenceChecks(c) {
     const annotated=masks.length>0
     const nonempty=masks.some(a=>a.labels?.length && a.nonzero!==0)
     const aligned=masks.some(a=>a.image && images.some(i=>i.path===a.image) && (a.aligned || a.state==='ok'))
-    const paired=!!(resolved && selected===resolved && resolved.shape?.length && mask?.state==='ok' &&
-      nonempty && !has(c,'unclassified'))
+    const paired=selected===resolved && validPair(c,resolved,mask)
     rows[m] = {images:images.length, masks:masks.length, annotated, nonempty, aligned, paired,
       readable:images.length===1 && !!images[0].shape?.length, nonzero:mask?.nonzero}
   }
@@ -142,12 +145,19 @@ function maskCategory(m) {
 }
 
 function count(cases) {
+  function recordPhase(file,key) {
+    if(!acquisitionPhases.includes(file.phase) || file.phaseConflict)return
+    r.phaseFiles??={}
+    const files=r.phaseFiles[file.phase]??={images:0,candidates:0,masks:0}
+    files[key]++
+  }
   const r = {pass:0, miss:0, review:0, images:0, masks:0, maskCheckCounts:{}, maskCases:0, usableMaskCases:0,
     dicomSeries:0, dicomFiles:0, dicomCases:0, dicomModalities:{},
     dicomPreviewableSeries:0, dicomOverlayMasks:0, dicomOverlayCases:0,
     emptyDicom:0, emptyNifti:0, zeroByteCases:0, zeroOnlyCases:0, invalidDicom:0, invalidDicomCases:0,
     overLimitMasks:0, overLimitImages:0, overLimitCases:0,
-    labelCases:0, tableLabels:0, unclassified:0, modalityCounts:{}, folderCounts:{}, sequenceByFolder:{},
+    labelCases:0, tableLabels:0, tableMatched:0, tableUnmatched:0, tableBlank:0, tableFilled:0,
+    unclassified:0, modalityCounts:{}, folderCounts:{}, sequenceByFolder:{},
     inventoryGroups:0, imageErrors:0, maskErrors:0, emptyMasks:0, gridMismatch:0, unmatchedMask:0,
     unknownSeries:0, duplicateGroups:0, usableMasks:0, gridFailures:0, unmatchedFiles:0,
     pairedCounts:{}, shapeFailures:0, coordinateFailures:0, cropCandidates:0, cropGroups:0}
@@ -158,7 +168,11 @@ function count(cases) {
     // Failed headers and zero-byte files are counted separately by the engine.
     let dicom=false
     for (const image of c.images) {
-      if (image.format==='NIfTI' && !image.maskCandidate) r.images++
+      if(knownNiftiImage(image)){
+        r.images++
+        recordPhase(image,'images')
+      }
+      if(image.maskCandidate)recordPhase(image,'candidates')
       if (image.format!=='DICOM') continue
       dicom=true
       r.dicomSeries++
@@ -182,11 +196,17 @@ function count(cases) {
     if (c.masks.some(m=>m.cropOffset)) r.cropGroups++
     if (c.masks.some(m=>m.labels?.length)) r.labelCases++
     if (labeled(c)) r.tableLabels++
+    if(received(c) && c.tableLabels?.length) {
+      r.tableMatched++
+      if(labeled(c)) r.tableFilled++
+      else r.tableBlank++
+    } else if(has(c,'unmatched_table')) r.tableUnmatched++
     for (const [key,code] of [['imageErrors','invalid_image'],['maskErrors','invalid_mask'],['emptyMasks','empty_mask'],
       ['gridMismatch','grid_mismatch'],['unmatchedMask','unmatched_mask'],['unknownSeries','unknown_modality'],
       ['zeroByteCases','zero_byte'],['invalidDicomCases','invalid_dicom'],
       ['duplicateGroups','duplicate_source_id']]) if (has(c,code)) r[key]++
     for (const m of c.masks) {
+      recordPhase(m,'masks')
       const category=maskCategory(m)
       r.maskCheckCounts[category]=(r.maskCheckCounts[category]||0)+1
       if (m.state==='ok') r.usableMasks++
@@ -202,7 +222,7 @@ function count(cases) {
       r.folderCounts[g]=(r.folderCounts[g]||0)+1
       r.sequenceByFolder[g]??={}
     }
-    for (const m of new Set(c.images.filter(i=>i.format==='NIfTI' && !i.maskCandidate).map(i=>i.modality))) {
+    for (const m of new Set(c.images.filter(knownNiftiImage).map(i=>i.modality))) {
       if (!known.has(m)) continue
       r.modalityCounts[m] = (r.modalityCounts[m] || 0) + 1
       r.pairedCounts[m] = (r.pairedCounts[m]||0) + Number(!!c.sequences[m]?.paired)
@@ -226,12 +246,15 @@ function summarize(b) {
   const r = count(b.rows)
   const labels=b.data.labelFields.map(knownField)
   // Never pass a user-defined header or value, or combine ambiguous aliases.
-  const fieldCoverage={}
+  const fieldCoverage={}, receivedFieldCoverage={}
   for(const [i,name] of labels.entries()) {
-    if(name && labels.indexOf(name)===labels.lastIndexOf(name))
+    if(name && labels.indexOf(name)===labels.lastIndexOf(name)) {
       fieldCoverage[name]=b.rows.filter(row=>row.tableLabels?.[i]).length
+      receivedFieldCoverage[name]=b.rows.filter(row=>received(row) && row.tableLabels?.[i]).length
+    }
   }
-  if(Object.keys(fieldCoverage).length)r.fieldCoverage=fieldCoverage
+  if(Object.keys(fieldCoverage).length)Object.assign(r,{fieldCoverage,receivedFieldCoverage})
+  if(!labels.length) for(const key of ['tableMatched','tableUnmatched','tableFilled','tableBlank']) delete r[key]
   const classes = b.config.useDirectoryLabels ? directoryCounts(b.rows,b.byCase) : null
   const {pass,miss,review,pairedCounts}=b.totals
   return {...r, total:b.data.cases.length, shown:b.rows.length, files:b.data.fileCount,
@@ -243,7 +266,12 @@ function summarize(b) {
     hasDirectoryLabels:!!classes,
     ...(classes ? {directoryLabels:[...classes.values()].reduce((n,k)=>n+k,0),directoryClasses:classes.size}:{}),
     ...(b.observed.length ? {completeObserved:b.rows.filter(c=>covered(c,b.observed)).length}:{}),
-    received:b.rows.filter(c=>!c.absent&&!has(c,'unclassified')).length,
+    received:b.rows.filter(received).length,
+    canUndoCorrection:!!b.history?.length,
+    ...(b.config.layout?.pendingLevel?{pendingLevel:b.config.layout.pendingLevel,
+      branchesPerCase:b.groups.find(g=>g.level===b.config.layout.pendingLevel).names.length}:{}),
+    ...(b.config.layout?.roleRules || b.config.layout?.phaseRules ?
+      {corrections:publicCorrections(undefined,b.config.layout)}:{}),
     ...(b.config.required.length ? {completeModalities:b.rows.filter(c=>covered(c,b.config.required)).length}:{}),
     tableLabels:b.data.labelFields.length ? r.tableLabels : null, hasManifest:!!b.data.isRoster,
     hasRequirements:!!(b.config.required.length || b.config.maskFor)}
@@ -283,7 +311,9 @@ export function createCatalog(engine, safeRoot, demo) {
       check(await safeRoot(root)===root,'目录已改变，请重新选择。')
       const snapshot=await engine.run({op:'layout',root},signal)
       signal?.throwIfAborted()
-      const draft=createDraft(root,snapshot)
+      const current=batches.get(sessionId)
+      const previous=current?.root===root ? current : undefined
+      const draft=createDraft(root,snapshot,previous?.config.layout,previous?.layoutHash)
       if (drafts.size>=8) drafts.delete(drafts.keys().next().value)
       drafts.set(sessionId,draft)
       return draft.data
@@ -292,13 +322,36 @@ export function createCatalog(engine, safeRoot, demo) {
   function activeRoot(sessionId) {
     if (!draftFor(sessionId) && !busy.has(sessionId)) return batches.get(sessionId)?.root
   }
-  function organize({sessionId,plan,required,maskFor,manifest,labelColumn,clearRequirements=false,clearMaskFor=false,signal}) {
+  function organize({sessionId,plan,required,maskFor,manifest,labelColumn,clearRequirements=false,clearMaskFor=false,signal,requestText}) {
     signal?.throwIfAborted()
     check(!busy.has(sessionId),'正在更新清单，请稍后再试。')
     const draft=draftFor(sessionId)
     const prior=batches.get(sessionId)
     const previous=prior?.root===draft?.root ? prior : undefined
-    const layout=compileLayout(draft,plan,previous?.config.layout)
+    const old=previous?.config.layout
+    const history=previous?.layoutHash===draft?.hash ? [...(previous?.history??[])] : []
+    let layout
+    if(plan.undoCorrection) {
+      if(!history.length || Object.keys(plan).some(k=>!['layoutId','caseLevel','labelLevel','undoCorrection'].includes(k)))
+        throw new LayoutError('当前目录没有可单独撤销的纠正，或数据已变化。请核对后再整理。')
+      if(draft?.data.layoutId!==plan.layoutId) throw new LayoutError('目录结构已更新，请重新探查。')
+      layout=history.pop()
+    } else {
+      layout=compileLayout(draft,plan,old,previous?.layoutHash)
+      // A named case in a scoped correction cannot silently become a
+      // cohort-wide rule. Compare locally, without exposing names to tools.
+      if(requestText && (plan.roleRules?.length || plan.maskCodes?.length)) {
+        const level=old?.caseLevel || layout.caseLevel
+        const names=new Set(draft.groups.find(g=>g.level===level)?.names)
+        if(previous) for(const c of previous.data.cases) names.add(c.id.split('/')[level>0?level-1:0])
+        const named=requestText.match(/[A-Za-z0-9]+(?:[-_.][A-Za-z0-9]+)*/g)?.filter(w=>names.has(w))??[]
+        if(named.length && (plan.maskCodes?.length || plan.roleRules?.some(r=>!named.includes(r.folder) ||
+            (level>0 && level!==r.level))))
+          throw new LayoutError('用户指定了病例范围，请同时传入对应的目录层和目录名，不能扩大到整批。')
+      }
+      if(old && previous.layoutHash===draft.hash && JSON.stringify(layout)!==JSON.stringify(old))
+        history.push(old)
+    }
     if (layout.splitOrder && !plan.splitOrder && previous?.config.layout?.splitOrder) {
       const names=groups=>groups?.find(g=>g.level===layout.splitLevel)?.names
       if(JSON.stringify(names(previous.groups))!==JSON.stringify(names(draft.groups)))
@@ -314,7 +367,7 @@ export function createCatalog(engine, safeRoot, demo) {
     check(!maskFor || required.includes(maskFor),'原标注目标不在必需序列中，请明确新目标或先取消检查要求。')
     check(!labelColumn || manifest,'指定病例表字段时需要明确名单文件。')
     return scan({sessionId,root:draft.root,required,maskFor,manifest,labelColumn,signal},
-      {layout,expectedLayoutHash:draft.hash,groups:draft.groups},previous)
+      {layout,expectedLayoutHash:draft.hash,groups:draft.groups,history:history.slice(-12)},previous)
   }
   async function scan({sessionId, root, required=[], maskFor='', manifest='', labelColumn='', signal}, execution, previous) {
     check(sessionId && !busy.has(sessionId), '本会话已有检查在进行。')
@@ -336,8 +389,13 @@ export function createCatalog(engine, safeRoot, demo) {
       signal?.throwIfAborted()
       const {data,previews,reviews}=preparePreviews(scanResult)
       const config = {source:isDemo?'demo':'local', title:isDemo?'内置合成示例':path.basename(root), required, maskFor, manifest:data.manifestName||manifest, labelColumn}
-      for (const c of data.cases) c.sequences=sequenceChecks(c)
+      for (const c of data.cases) {
+        if(layout?.pendingLevel && received(c))c.issues.push({code:'pending_directory',
+          message:'第 '+layout.pendingLevel+' 层目录含义待确认，暂不跨目录配对。请在对话中说明各目录用途。'})
+        c.sequences=sequenceChecks(c)
+      }
       annotateInventory(data.cases,layout,execution?.groups)
+      for(const c of data.cases)c.status=status(c)
       if(layout)config.layout=layout
       const byCase = new Map(data.cases.map(c=>[c.id,directoryForCase(c,layout)]).filter(([,v])=>v))
       const directories = directoryCounts(data.cases,byCase)
@@ -348,6 +406,7 @@ export function createCatalog(engine, safeRoot, demo) {
       const coverage = count(inventory).modalityCounts
       const observed = inventory.length<5 ? [] : Object.keys(coverage).filter(m=>coverage[m]>=inventory.length*.8).sort()
       const b = {root, config, data, previews, reviews, byCase, directories, groups:execution?.groups, rows:data.cases, filters:[],
+        layoutHash:execution?.expectedLayoutHash,history:execution?.history,
         steps:[], invalidatedFilters:[], manual:{}, rules:{required,maskFor,manifest,labelColumn},
         revision:randomUUID(), token:randomUUID(), totals, observed,
         missingObserved:observed.length ? inventory.filter(c=>!covered(c,observed)).length : 0}
@@ -370,7 +429,8 @@ export function createCatalog(engine, safeRoot, demo) {
     const {data,previews}=preparePreviews({cases:[updated]})
     // The case reviewer does not evaluate cohort-wide duplicates or the case table.
     const reconciled={...row,...data.cases[0]}
-    reconciled.issues.push(...row.issues.filter(i=>['missing_label','extra_case','duplicate_source_id','split_overlap'].includes(i.code)))
+    reconciled.issues.push(...row.issues.filter(i=>['missing_label','unmatched_table','extra_case','duplicate_source_id','split_overlap','pending_directory'].includes(i.code)))
+    reconciled.status=status(reconciled)
     reconciled.sequences=sequenceChecks(reconciled)
     assessCase(reconciled)
     for(const image of row.images) b.previews.delete(image.path)
@@ -533,7 +593,13 @@ export function createCatalog(engine, safeRoot, demo) {
       b.exportRequest=undefined
       return true
     }
-    if (method==='sessionReport') {
+    // A chat filter changes revision, not token. Read the latest committed
+    // rows and conditions together, never export the browser's cached view.
+    if(method==='sessionExportSnapshot') {
+      check(!busy.has(sessionId) && p.token===b.token && typeof p.revision==='string' && !!p.revision,
+        '清单已变化或正在更新，请刷新后再导出。')
+    }
+    if (method==='sessionReport' || method==='sessionExportSnapshot') {
       return {revision:b.revision, config:b.config, filters:b.filters, token:b.token,sidecars:b.data.sidecars,
         totals:b.totals, filteredTotals:count(b.rows), total:b.data.cases.length, fileCount:b.data.fileCount,
         requirementChecks:requirementChecks(b),invalidatedFilters:b.invalidatedFilters,
@@ -551,7 +617,8 @@ export function createCatalog(engine, safeRoot, demo) {
         emptyMasks:b.data.cases.filter(c=>has(c,'empty_mask')).length,
         missingLabels:b.data.cases.filter(c=>has(c,'missing_label')).length,
         labelFields:b.data.labelFields, warnings:b.data.warnings, expectedCount:b.data.expectedCount,
-        received:b.data.cases.filter(c=>!c.absent && !has(c,'unclassified')).length,
+        received:b.data.cases.filter(received).length,
+        receivedCoverage:b.data.labelFields.map((_,j)=>b.data.cases.filter(c=>received(c)&&c.tableLabels?.[j]).length),
         coverage:b.data.labelFields.map((_,j)=>b.data.cases.filter(c=>c.tableLabels?.[j]).length)}
     }
     if (method==='sessionFilter') {

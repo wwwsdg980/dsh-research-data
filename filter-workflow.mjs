@@ -1,19 +1,21 @@
 // All actions replay against the session inventory. No filesystem or model calls.
 import {sequences} from './layout-plan.mjs'
-import {phaseNames,splitNames} from './research-checks.mjs'
+import {phaseNames,splitNames,knownNiftiImage} from './research-checks.mjs'
 
 export class FilterError extends Error {}
 function check(ok,message='筛选条件无效，请核对后重试。') {
   if (!ok) throw new FilterError(message)
 }
 
-const missing = new Set(['absent_case','missing_modality','missing_mask','missing_label'])
+const missing = new Set(['absent_case','missing_modality','missing_mask','missing_label','unmatched_table'])
 export const has = (c,code) => c.issues.some(i=>i.code===code)
 export const onlyZero = c => has(c,'zero_byte') && !c.images.length && !c.masks.length && !c.fileProblems?.invalidDicom
-export const status = c => !c.issues.length ? 'pass' : c.issues.some(i=>missing.has(i.code)) ? 'miss' : 'review'
+export const status = c => c.issues.some(i=>missing.has(i.code)) ? 'miss' :
+  c.issues.some(i=>i.code!=='dicom_inventory') ? 'review' : 'pass'
+export const received = c => !c.absent && !has(c,'unclassified')
 export const labeled = c => !!c.tableLabels?.length && c.tableLabels.every(Boolean)
 export const covered = (c,required) => required.length>0 && !c.absent && !has(c,'unclassified') &&
-  required.every(m=>c.images.some(i=>i.format==='NIfTI' && !i.maskCandidate && i.modality===m))
+  required.every(m=>c.images.some(i=>knownNiftiImage(i) && i.modality===m))
 export const inventoryCase = c => !c.absent && !has(c,'unclassified') &&
   (c.images.some(i=>i.format==='NIfTI') || c.masks.length>0)
 
@@ -28,7 +30,8 @@ const issues={
   invalid_dicom:'DICOM 序列头异常',zero_byte:'零字节文件',zero_only:'仅零字节',volume_limit:'超出读取上限',
   grid_mismatch:'网格不符',unmatched_mask:'标注未配对',ambiguous_mask:'配对待定',
   multiple_images:'多套影像',multiple_masks:'多份标注',unknown_modality:'模态待定',unclassified:'未分组',
-  dicom_inventory:'有 DICOM 序列',dicom_overlay:'DICOM 可叠加 Mask',missing_label:'缺病例表标签',
+  dicom_inventory:'有 DICOM 序列',dicom_overlay:'DICOM 可叠加 Mask',missing_label:'病例表字段未填',
+  unmatched_table:'未匹配病例表记录',unknown_role:'文件用途待确认',
   has_label:'病例表标签已填',has_mask:'有标注',complete_modalities:'必需序列齐全',mask_foreground:'标注有前景',
   usable_mask:'可叠加标注',missing_observed:'缺常见序列',duplicate_source_id:'编号重复',crop_candidate:'疑似裁剪',
   has_directory_label:'有目录标签',missing_directory_label:'缺目录标签'
@@ -73,7 +76,7 @@ function unavailableReason(b,f) {
     return unavailable.required
   if (issue==='missing_mask' && !b.config.maskFor) return unavailable.maskFor
   if (['absent_case','extra_case'].includes(issue) && !b.data.isRoster) return unavailable.roster
-  if (['missing_label','has_label'].includes(issue) && !fields.length) return unavailable.labels
+  if (['missing_label','has_label','unmatched_table'].includes(issue) && !fields.length) return unavailable.labels
   if (f.fields) {
     if (!fields.length) return unavailable.fields
     if (fields.filter(name=>name===f.fields[0]).length!==1) return unavailable.field
@@ -186,7 +189,7 @@ function same(a,b) {
 }
 
 const opposite=[
-  ['missing_label','has_label'],['has_directory_label','missing_directory_label'],
+  ['missing_label','has_label','unmatched_table'],['has_directory_label','missing_directory_label'],
   ['missing_modality','complete_modalities'],['absent_case','extra_case'],['has_mask','no_mask']
 ]
 function conflicts(a,b) {
@@ -237,8 +240,10 @@ function labelFor(f,redact=false,headers=[]) {
 
 function issueMatches(c,code,b) {
   switch (code) {
-    case 'no_mask': return c.images.some(i=>i.format==='NIfTI' && !i.maskCandidate) && !c.masks.length && !c.images.some(i=>i.maskCandidate)
+    case 'no_mask': return c.images.some(knownNiftiImage) && !c.masks.length && !c.images.some(i=>i.maskCandidate || i.roleUnknown)
     case 'mask_candidate': return c.images.some(i=>i.maskCandidate)
+    case 'unknown_role': return c.images.some(i=>i.roleUnknown&&!i.maskCandidate)
+    case 'dicom_inventory': return c.images.some(i=>i.format==='DICOM')
     case 'sidecar': return !!c.sidecarCount
     case 'identity_conflict': return !!c.identityConflict
     case 'split_overlap': return !!c.splitOverlap
@@ -250,7 +255,11 @@ function issueMatches(c,code,b) {
     case 'zero_only': return onlyZero(c)
     case 'has_directory_label': return !!b.byCase.get(c.id)
     case 'missing_directory_label': return !b.byCase.get(c.id)
+    // Explicit rosters can include expected cases that have not arrived.
+    // Preserve that table view separately from received-only coverage.
     case 'has_label': return labeled(c)
+    case 'missing_label': return received(c) && !!c.tableLabels?.length && !labeled(c)
+    case 'unmatched_table': return received(c) && !c.tableLabels?.length
     case 'complete_modalities': return covered(c,b.config.required)
     case 'missing_observed': return inventoryCase(c) && !covered(c,b.observed)
     case 'mask_foreground': return c.masks.some(m=>m.labels?.length)
@@ -322,7 +331,7 @@ function exclusion(c,f,b) {
   }
   if (f.modality) {
     if (c.absent) return reasons.missing
-    const images=c.images.filter(i=>i.format==='NIfTI' && !i.maskCandidate)
+    const images=c.images.filter(knownNiftiImage)
     if (!images.length && !c.masks.length) return reasons.noNifti
     return images.some(i=>i.modality===f.modality) ? reasons.hasImage : null
   }

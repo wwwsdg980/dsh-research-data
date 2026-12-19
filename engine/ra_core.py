@@ -35,11 +35,15 @@ PHASES = {word: phase for phase, terms in {
     "plain": ("平扫", "平扫期", "plain", "noncontrast"),
     "delayed": ("延迟", "延迟期", "delayed"),
 }.items() for word in terms}
-CASE_PATTERN = re.compile(r"^(?:(?:case|subject|patient|sub)[-_]?[a-z0-9]+|[a-z]{0,5}\d+)$", re.I)
-CASE_PREFIX = re.compile(r"^((?:sub|subject|patient|case)[-_]?[a-z0-9]+|[a-z]{0,5}\d+)(?=[-_. ]|$)", re.I)
+_CASE = r"(?:(?:case|subject|patient|sub)[-_]?[a-z0-9]+|(?:[a-z]{1,12}[-_.]?)?\d+)"
+CASE_PATTERN = re.compile(rf"^{_CASE}$", re.I)
+CASE_PREFIX = re.compile(rf"^({_CASE})(?=[-_. ]|$)", re.I)
+_ID_IN_FILENAME = re.compile(rf"(?:^|[-_. ])({_CASE})(?=[-_. ]|$)", re.I)
 CENTER_PATTERN = re.compile(r"^(?:(?:center|centre|site|hospital|institution)[-_ ]?.*|(?:中心|医院|院区).*)$", re.I)
-TIMEPOINT = re.compile(r"^(?:(?:ses|session|visit|tp|timepoint)[-_]?[a-z0-9]+|术前|术后|preop|postop|"
-                       r"preoperative|postoperative)$", re.I)
+_VISIT = (r"(?:(?:session|ses|visit|tp|timepoint)[-_]?[a-z0-9]+|术前|术后|"
+          r"(?:pre|post)[-_]?op(?:erative)?|(?:19|20)\d{2}[-_.]?(?:0[1-9]|1[0-2])[-_.]?(?:0[1-9]|[12]\d|3[01]))")
+TIMEPOINT = re.compile(rf"^{_VISIT}$", re.I)
+_VISIT_IN_FILENAME = re.compile(rf"(?:^|[-_. ])({_VISIT})(?=[-_. ]|$)", re.I)
 NIFTI_SUFFIX = (".nii", ".nii.gz")
 UID_FOLDER = re.compile(r"[012](?:\.[0-9]+){3,}")
 
@@ -103,7 +107,37 @@ def tokens(stem: str) -> list[str]:
     return [t for t in re.split(r"[_\-. ]+", stem.casefold()) if t]
 
 
-def acquisition(rel, series_description=""):
+def file_visits(stem):
+    """Separate study dates and visits even when recorded only in a filename."""
+    return tuple(visit_key(m[1]) for m in _VISIT_IN_FILENAME.finditer(stem))
+
+
+def visit_key(value):
+    return re.sub(r'[-_.]', '', value.casefold())
+
+
+def file_subjects(stem, aliases=ALIASES):
+    """Keep explicit IDs even after a sequence name. Slice/version numbers alone are ambiguous."""
+    return {m[1].casefold() for m in _ID_IN_FILENAME.finditer(stem)
+            if not m[1].isdigit() and not TIMEPOINT.fullmatch(m[1])
+            and not modality(m[1], aliases=aliases)}
+
+
+def filename_id(stem, aliases=ALIASES, mask_tokens=MASK_TOKENS, extra=()):
+    """Retain the entire identifier up to a known file role, sequence or visit."""
+    boundary = _VISIT_IN_FILENAME.search(stem)
+    prefix = stem[:boundary.start()] if boundary else stem
+    for part in re.finditer(r"[^-_. ]+", prefix):
+        term = part[0].casefold()
+        if (term in COLLECTION or term in mask_tokens or term in PHASES or
+                term in {"volume", "original", "raw", "restored", "scan"} or
+                modality(term, extra, aliases)):
+            prefix = prefix[:part.start()].rstrip("-_. ")
+            break
+    return prefix
+
+
+def acquisition(rel, series_description="", *, mapped=()):
     """Resolve a named phase, without treating it as a modality or a patient ID."""
     path = PurePosixPath(rel)
     words = [p.casefold() for p in path.parent.parts]
@@ -112,7 +146,7 @@ def acquisition(rel, series_description=""):
     if series_description:
         description = re.sub(r"portal[ _-]+venous", "portal", series_description, flags=re.I)
         words.extend(tokens(description))
-    phases = {PHASES[w] for w in words if w in PHASES}
+    phases = {PHASES[w] for w in words if w in PHASES}.union(mapped)
     if len(phases) > 1:
         return "conflict"
     return next(iter(phases), "")
@@ -171,9 +205,10 @@ def describe(rel: str, extra=(), *, aliases=ALIASES, mask_tokens=MASK_TOKENS):
                    and CASE_PATTERN.fullmatch(path[1]) and not TIMEPOINT.fullmatch(path[1]))
     visits = [d for d in path if TIMEPOINT.fullmatch(d)]
     path = [d for d in path if d not in visits]
-    idx = 1 if class_child else next((i for i, d in enumerate(path) if CASE_PATTERN.fullmatch(d)), None)
-    prefix = CASE_PREFIX.match(stem)
-    case_hint = prefix[1] if prefix and not modality(prefix[1], extra, aliases) else ""
+    idx = 1 if class_child else next((i for i, d in enumerate(path)
+                                     if CASE_PATTERN.fullmatch(d) and not CENTER_PATTERN.fullmatch(d)), None)
+    first = filename_id(stem, aliases, mask_tokens, extra)
+    case_hint = first if CASE_PATTERN.fullmatch(first) and not modality(first, extra, aliases) else ""
     if idx is not None:
         group = path[:idx + 1]
         if case_hint and case_hint.casefold() != group[-1].casefold():
@@ -186,7 +221,6 @@ def describe(rel: str, extra=(), *, aliases=ALIASES, mask_tokens=MASK_TOKENS):
             group = path[:2] if CENTER_PATTERN.fullmatch(path[0]) else path[:1]
         else:
             # Flat collections can still be matched by an explicit non-modality stem.
-            first = re.split(r"[_\-. ]+", stem)[0]
             group = [first] if (first and first.casefold() not in COLLECTION
                                 and first.casefold() not in mask_tokens and not modality(first, extra, aliases)) else []
     return "/".join(group + visits) if group else "未分组", mod, is_mask, key

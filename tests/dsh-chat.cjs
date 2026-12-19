@@ -153,6 +153,11 @@ const mock=http.createServer(async(req,res)=>{
       if(name&&last?.role==='user'&&!calls[current]&&tools.includes(name)){
         calls[current]=name
         call=request(name,args)
+      } else if(last?.role==='tool'&&turns[current].organize&&!turns[current].organized){
+        const profile=JSON.parse(last.content)
+        assert.ok(profile.layoutId && tools.includes('organize_imaging_data'))
+        turns[current].organized=true
+        call=request('organize_imaging_data',{...turns[current].organize(profile),layoutId:profile.layoutId})
       } else if(last?.role==='tool'&&turns[current].reset&&!turns[current].resetSent){
         const {layoutId}=JSON.parse(last.content)
         assert.ok(layoutId && tools.includes('organize_imaging_data'))
@@ -271,6 +276,7 @@ async function go(){
       }
       assert.ok(results[i],'Expected a tool response')
       assert.doesNotMatch(results[i].replace(/"dualPhase(?:Groups|Studies)"\s*:/g,''),/P00\d|nii\.gz|[\\/]示例|alpha|beta|siteA|资料（2/i)
+      assert.ok(!results[i].startsWith('Error:'),clean(results[i]))
       const summary=JSON.parse(results[i])
       assert.equal(summary.total,total)
       if(i===0)assert.deepEqual([summary.received,summary.completeModalities,summary.tableLabels],[8,7,8])
@@ -278,6 +284,17 @@ async function go(){
       if(i===0)assert.deepEqual([summary.pass,summary.miss,summary.review],[3,3,3])
       console.log('Turn',firstRequest.filter(Boolean).length,turns[i]===layout?'probe_imaging_layout → organize_imaging_data':name,summary.shown,'/',summary.total)
       return summary
+    }
+    if(process.argv.includes('--rapid')){
+      await ask(0)
+      await checkRapidExports(page,ask)
+      assert.deepEqual(hashFiles(),original)
+      return
+    }
+    if(process.argv.includes('--corrections')){
+      await require('./dsh-corrections.cjs')({page,ask,turns,send,results,firstRequest,run,target,root,workspace,downloadCsv,hashFiles})
+      assert.deepEqual(hashFiles(),original)
+      return
     }
     if(fresh||dicom){
       // The first message in a brand-new conversation must work without
@@ -345,7 +362,7 @@ async function go(){
       await pane.getByText(/11\.5 mm/).waitFor()
       assert.equal(await pane.locator('.inspector button[role=switch]').isDisabled(),true)
       await choose('P007')
-      await pane.getByText(/outcome 缺失/).waitFor()
+      await pane.getByText(/outcome 未填写/).waitFor()
       assert.equal(await pane.locator('.rd-masks button').count(),0)
       await choose('P006')
       assert.equal(await pane.locator('.rd-sequences button').count(),3)
@@ -366,6 +383,7 @@ async function go(){
         await send('/imaging '+args)
         await pane.getByText('当前 '+n+' / 9 组',{exact:true}).waitFor()
       }
+      await pane.locator('.rd-breakdown > summary').click()
       await pane.getByText(/未指定必需序列/).waitFor()
       assert.equal(await pane.getByText(/没有应收名单/).count(),0)
       await send('/imaging 缺标签')
@@ -396,6 +414,88 @@ async function go(){
       await page.screenshot({path:path.join(run,'failed.png')})
     }
   }finally{await browser?.close();server?.kill();mock.closeAllConnections();mock.close()}
+}
+async function checkRapidExports(page,ask) {
+  const pane=page.locator('.rd-report')
+  const button=pane.getByText('导出当前',{exact:true})
+  const pending=['P004','P005','P006'], missing=['P003','P007','P009']
+  const before=['P001','P002','P003','P008'], after=['P001','P002','P003','P006','P008']
+  const downloads=[]
+  page.on('download',d=>downloads.push(d))
+  await pane.getByText('当前 9 / 9 组',{exact:true}).waitFor()
+  await page.waitForFunction(()=>document.querySelector('.rd-report')?.getBoundingClientRect().right<=window.innerWidth+1)
+  await page.screenshot({path:path.join(run,'inventory-064.png')})
+  for(const delay of [0,100,500,1500]){
+    const check=async(label,ids,stage)=>{
+      // Do not wait for the sidebar poll before downloading. In the zero
+      // delay case click in the browser immediately after the reply.
+      const event=page.waitForEvent('download')
+      const n=downloads.length
+      if(delay)await page.waitForTimeout(delay)
+      await button.evaluate(el=>el.click())
+      const filename=path.join(run,'rapid-'+delay+'-'+stage+'.csv')
+      await (await event).saveAs(filename)
+      const [header,...rows]=fs.readFileSync(filename,'utf8').trim().split(/\r?\n/).map(line=>
+        Array.from(line.matchAll(/"((?:[^"]|"")*)"/g),m=>m[1].replaceAll('""','"')))
+      const column=name=>rows.map(row=>row[header.indexOf(name)])
+      assert.deepEqual(column('研究编号'),ids)
+      assert.deepEqual(column('当前条件'),ids.map(()=>label))
+      assert.deepEqual(column('当前候选组数'),ids.map(()=>String(ids.length)))
+      assert.deepEqual(column('人工指定对应'),ids.map(id=>stage==='confirm'&&id==='P006'?
+        'P006/T2_mask.nii.gz → P006/T2_b.nii.gz':''))
+      await pane.locator('.rd-chip').getByText(label,{exact:true}).waitFor()
+      assert.deepEqual(await pane.locator('.rd-case strong').allTextContents(),ids)
+      assert.equal(downloads.length,n+1)
+    }
+    for(const [args,label,ids,stage] of [
+      [{status:'miss'},'有缺项',missing,'missing'],
+      [{status:'review'},'待复核',pending,'review'],
+      [{paired:['T2']},'T2 配对',before,'pair']
+    ]){
+      const i=turns.push({name:'filter_imaging_data',args:{action:'replace',...args},
+        prompt:'重新从整批筛选，只保留'+label+'的组。',shown:ids.length,
+        reply:'已更新清单，第 '+(turns.length+1)+' 轮共有 '+ids.length+' 组。'})-1
+      await ask(i)
+      await check(label,ids,stage)
+    }
+    await pane.locator('.rd-next button').filter({hasText:'P006'}).click()
+    await pane.locator('.rd-excluded #rd-choose').selectOption('P006/T2_b.nii.gz')
+    await pane.locator('.rd-excluded .rd-manual .accent').click()
+    await pane.locator('.inspector .undo').waitFor()
+    await pane.getByText('返回',{exact:true}).click()
+    await check('T2 配对',after,'confirm')
+    await pane.locator('.rd-case').filter({hasText:'P006'}).click()
+    await pane.locator('.rd-sequences button').filter({hasText:'T2_b'}).click()
+    await pane.locator('.inspector .undo').click()
+    await button.waitFor()
+    await check('T2 配对',before,'undo')
+    console.log('PASS rapid CSV after filters, equal-count replacement, confirmation and undo at',delay,'ms')
+  }
+  assert.equal(downloads.length,20)
+  // The original incident was a non-empty selection becoming empty.
+  // Single phases remain eligible, but no conversion links the two phases
+  // to the same exam. Never emit the old CSV while the sidebar catches up.
+  const source=require('./fixtures/review.cjs')(workspace)(4)
+  const initial=hashFiles(source)
+  await ask(turns.push({name:'probe_imaging_layout',args:{},organize:()=>({caseLevel:1,labelLevel:0}),
+    prompt:'请整理 '+source+' 这个文件夹里的影像，在右侧展示。',reply:'已盘点三组。',
+    shown:3,total:3})-1)
+  await pane.getByText('当前 3 / 3 组',{exact:true}).waitFor()
+  await ask(turns.push({name:'filter_imaging_data',args:{phase:'arterial_paired'},
+    prompt:'只保留动脉期配对的。',reply:'动脉期有三组配对。',shown:3,total:3})-1)
+  const arterial=await downloadCsv(page,'arterial.csv')
+  assert.deepEqual(arterial.match(/(?<=^")P00\d/gm),['P001','P002','P003'])
+  assert.equal(arterial.match(/"动脉期配对"/g)?.length,3)
+  await pane.locator('.rd-chip span').filter({hasText:'动脉期配对'}).waitFor()
+  await ask(turns.push({name:'filter_imaging_data',args:{phase:'dual_paired'},
+    prompt:'改为只保留同次检查双期均配对的。',reply:'同次检查的双期配对为零组。',shown:0,total:3})-1)
+  await button.evaluate(el=>el.click())
+  await pane.getByText('当前 0 / 3 组',{exact:true}).waitFor()
+  assert.equal(await button.isDisabled(),true)
+  await page.waitForTimeout(1500)
+  assert.equal(downloads.length,21)
+  assert.deepEqual(hashFiles(source),initial)
+  console.log('PASS 04 same IDs with new condition, then empty selection suppresses stale CSV')
 }
 async function checkWorkflow(page,ask) {
   const pane=page.locator('.rd-report')
@@ -668,7 +768,9 @@ async function checkDicom(page,ask){
   const pane=page.locator('.rd-report')
   await pane.getByText('当前 2 / 2 组',{exact:true}).waitFor()
   assert.deepEqual((await pane.locator('.rd-case strong').allTextContents()).sort(),[ctCase,emptyCase])
+  await pane.locator('.rd-breakdown > summary').click()
   await pane.getByText(/零字节 2 个（DICOM 1，NIfTI 1）/).waitFor()
+  await pane.locator('.rd-breakdown > summary').click()
   const paired=pane.getByRole('button',{name:/DICOM 可叠加 Mask/})
   await paired.click()
   await pane.getByText('当前 1 / 2 组',{exact:true}).waitFor()

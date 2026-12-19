@@ -41,16 +41,23 @@ function folderIn(text) {
 // Leave the model free to compare alternatives without ever publishing one.
 function scopeForReport(text) {
   const current={kind:'current'}
-  const hypothetical=/如果|假如|假设|(?<!主)要是|倘若|若是|会剩|会有多少|能剩|先算|模拟|预估|不改|别改|先不动|先别动|what if/i
+  const hypothetical=/如果|假如|假设|(?<!主)要是|倘若|若是|会剩|会有多少|能剩|先算|模拟|预估|what if/i
+  // Protect an instruction to leave the list untouched. Preserving the
+  // remainder of a dataset is compatible with a scoped correction.
+  const freeze=/(?:不改|别改|先不动|先别动)(?:变|动)?(?:当前|现有|右侧|右栏|实际|原有)?(?:清单|筛选|结果|数据集)|^(?:请|先)?(?:不改|别改|先不动|先别动)(?:[。，,！]|$)/
   const apply=/应用|采用|照办|按.{0,8}(?:来|执行|更新|筛)|落实|生效|确认执行|执行刚才/
-  if(hypothetical.test(text) || /试算/.test(text)&&!apply.test(text) ||
+  if(hypothetical.test(text) || freeze.test(text) || /试算/.test(text)&&!apply.test(text) ||
       /(?:不要求|不算|拿掉|去掉|少了|不考虑|放宽|去除|不限制|不看|取消).*(?:呢|多少|几组|几例|[?？])/.test(text))
     return {...current,readOnly:true,simulation:true}
   if(/只(?:查询|读|问)|保持(?:现有|当前)(?:清单|筛选)/.test(text))return {...current,readOnly:true}
-  // A question about the existing report cannot silently trigger a rescan.
-  if(!/导出|下载|导成|另存|再加|增加|筛出|只看|只留|只显示|再要求|改为|改成|重新|纠正|更正|清除|移除|恢复全部/.test(text) &&
-      !apply.test(text) && /多少|几个|几组|几例|有哪些|哪些|是什么|什么原因|为什么|纳入|入选|入围|算上|算进|是否|用了什么|还剩|剩下几/.test(text))
-    return {...current,readOnly:true}
+  // Keep a bare question read-only but let the model calculate an alternative.
+  // An instruction followed by a request for the count is still an instruction.
+  const change=/导出|下载|导成|另存|再加|增加|筛出|筛一下|选出|保留|只看|只留|只显示|再要求|改为|改成|重新|纠正|更正|清除|移除|恢复全部|算作|认作|指定为/
+  if(!change.test(text) && !apply.test(text)) {
+    if(/用了哪些筛选|什么原因|为什么|是否已|已[经]?纳入/.test(text))return {...current,readOnly:true}
+    if(/多少|几个|几组|几例|有哪些|哪些|是什么|纳入|入选|入围|算上|算进|是否|用了什么|还剩|剩下几|[?？]/.test(text))
+      return {...current,readOnly:true,simulation:true}
+  }
   return current
 }
 
@@ -72,6 +79,7 @@ export function imagingIntent(message,stage) {
   const explicit=/imaging-curation|影像整理技能|影像插件/i.test(text)
   if(!stage)return explicit?{kind:'current'}:undefined
   if(!example && !domain.test(text) && !context.test(text) &&
+     !/平扫|动脉|静脉|门脉|延迟期|用途|撤销|纠正|保留|代表|分别是|算作|未匹配/.test(text) &&
      !/^(?:就|那|好[的，, ]*)?(?:按|照|应用|采纳|采用|确认执行|继续|对[，,。]|不对|算上|还有几|没错|是的|不是|结果呢|假如|假设|如果)/.test(text))return
   return stage==='draft'?{kind:'draft'}:scopeForReport(text)
 }
@@ -148,9 +156,9 @@ export function registerImagingTurns(ctx,catalog) {
     // still bind its permissions to this report and the user's read-only scope.
     if(!intent && stage==='report' && message.source?.kind==='user'){
       const text=message.content.filter(b=>b.type==='text').map(b=>b.text).join('\n')
-      if(folderIn(text)===undefined)scopes.set(agent.session,{turn,intent:scopeForReport(text)})
+      if(folderIn(text)===undefined)scopes.set(agent.session,{turn,intent:{...scopeForReport(text),text}})
     }
-    if(intent)arm(agent,turn,intent)
+    if(intent)arm(agent,turn,{...intent,text:message.content.filter(b=>b.type==='text').map(b=>b.text).join('\n')})
   })
   ctx.on('agent/pre-step',async ({agent,turn,messages,signal},next)=>{
     const decision=await next()
@@ -162,7 +170,10 @@ export function registerImagingTurns(ctx,catalog) {
     const skill=await ctx.skills.get(skillName,{scope:agent,signal,cwd:ctx.workingDirectory.get(agent.session)})
     signal.throwIfAborted()
     if(skill?.provider!=='research-data-imaging')throw new Error('未能加载影像插件的内置技能，请检查同名技能或插件安装。')
-    const content=skill.content+(state.simulation?
+    // DSH retains skill invocations in the transcript. Repeating the entire
+    // onboarding guide can force compaction between a probe and organization.
+    const guidance=state.kind==='current' ? skill.content.split('<!-- full-guide -->',1)[0] : skill.content
+    const content=guidance+(state.simulation?
       '\n本轮只读。假设改变条件时必须用 simulate_imaging_data 试算，查询当前或上次试算用 describe_imaging_data。不能应用或导出。':
       state.readOnly?'\n本轮仅查询已有清单，调用 describe_imaging_data({})。禁止改变条件、重新盘点或请求导出。':'')
     return {...decision,messages:[...decision.messages,instructions(content,state.kind)]}

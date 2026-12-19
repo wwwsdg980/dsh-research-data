@@ -1,18 +1,17 @@
-"""Bounded local checks for uncertain NIfTI roles and study attribution."""
+"""Bounded local checks for uncertain NIfTI roles."""
 import math
 from pathlib import PurePosixPath
 
 import numpy as np
 
-from ra_core import acquisition, open_volume, tokens
+from ra_core import open_volume, series_variant, tokens
 
 
 _CANDIDATE_WORDS = {"瘤体", "病灶", "肿瘤", "瘤周", "tumor", "tumour", "lesion",
                     "contour", "轮廓", "靶区"}
 
 
-def tag_phase(row):
-    phase = acquisition(row["path"], row.get("seriesDescription", ""))
+def tag_phase(row, phase):
     if phase == "conflict":
         row["phaseConflict"] = True
     elif phase:
@@ -21,66 +20,64 @@ def tag_phase(row):
 
 def candidate_name(row):
     """Only flag a role for review. Never use it to auto-grant an overlay."""
-    if _CANDIDATE_WORDS.intersection(tokens(PurePosixPath(row["path"]).name)):
+    if row.get('roleConfirmed'):
+        return
+    words = tokens(PurePosixPath(row["path"]).name)
+    image_terms = {"image", "img", "原图", "图像", "影像", "volume", "raw", "original"}
+    if _CANDIDATE_WORDS.intersection(words):
         row.update(maskCandidate=True, candidateBasis="name")
+    elif ((not row.get("modality") and not image_terms.intersection(words))
+          or {"aux", "auxiliary", "辅助", "辅助卷"}.intersection(words)):
+        row["roleUnknown"] = True
 
 
 def candidate_check(row):
-    if row.get("maskCandidate"):
-        return True
-    image_terms = {"image", "img", "原图", "图像", "影像", "volume"}
-    return (row.get("phase") and not row.get("modality")
-            and not image_terms.intersection(tokens(PurePosixPath(row["path"]).name)))
+    return row.get("maskCandidate") or (row.get("roleUnknown") and not series_variant(row["path"]))
 
 
-def _binary_count(pixels):
-    if (pixels.dtype.kind not in "iu" or pixels.min() < 0 or pixels.max() > 1):
-        return None
-    return int(np.count_nonzero(pixels))
+def _binary_evidence(row, chunks):
+    """Detect zero plus at most one label across the volume, independent of storage dtype."""
+    label, count = 0, 0
+    for part in chunks:
+        high = float(part.max())
+        if (not high.is_integer() or high > 65535 or part.min() < 0
+                or (label and high and label != high)):
+            return
+        if high:
+            if np.any((part != 0) & (part != high)):
+                return
+            label = int(high)
+            count += int(np.count_nonzero(part))
+    row.update(maskCandidate=True, candidateBasis="both" if row.get("maskCandidate") else "binary",
+               candidateLabels=[label] if count else [], candidateNonzero=count)
 
 
-def _add_evidence(row, count):
-    if count is not None and (count or row.get("maskCandidate")):
-        row.update(maskCandidate=True, candidateBasis="both" if row.get("maskCandidate") else "binary",
-                   candidateLabels=[1] if count else [], candidateNonzero=count)
+def _chunks(vol, stream, offset):
+    dtype = vol.header.get_data_dtype()
+    slope, intercept = vol.header.get_slope_inter()
+    stream.seek(offset)
+    buffer = np.empty(2 * 1024**2 // dtype.itemsize, dtype=dtype)
+    remaining = math.prod(vol.shape)
+    while remaining:
+        part = buffer[:remaining]
+        if stream.readinto(part) != part.nbytes:
+            raise ValueError("候选标注像素数据不完整。")
+        if slope is not None and (slope != 1 or intercept != 0):
+            part = part.astype(np.float64) * slope + intercept
+        yield part
+        remaining -= part.size
+    stream.read(1)
 
 
 def assess_pixels(row, pixels):
     if candidate_check(row):
-        _add_evidence(row, _binary_count(pixels))
+        flat = pixels.ravel(order='K')
+        _binary_evidence(row, (flat[i:i+500000] for i in range(0, flat.size, 500000)))
 
 
 def check_large_candidate(row, path):
-    """Only classify integer 0/1 candidates. Never lift the full-volume preview limit."""
+    """Collect hints without lifting the full-volume preview limit."""
     if not candidate_check(row):
         return
     with open_volume(path, 512 * 1024**2, 2 * 1024**3) as (vol, stream, offset):
-        dtype = vol.header.get_data_dtype()
-        if dtype.kind not in 'iu' or vol.header.get_slope_inter() not in ((None, None), (1, 0)):
-            return
-        stream.seek(offset)
-        buffer = np.empty(2 * 1024**2 // dtype.itemsize, dtype=dtype)
-        remaining = math.prod(vol.shape)
-        count = 0
-        while remaining:
-            part = buffer[:remaining]
-            if stream.readinto(part) != part.nbytes:
-                raise ValueError("候选标注像素数据不完整。")
-            foreground = _binary_count(part)
-            if foreground is None:
-                return
-            count += foreground
-            remaining -= part.size
-        stream.read(1)
-        _add_evidence(row, count)
-
-
-def assign_studies(case, by_folder):
-    """Only propagate study evidence within an unambiguous source folder."""
-    for row in case["images"] + case["masks"]:
-        if row.get("format") == "DICOM":
-            continue
-        series = by_folder.get(PurePosixPath(row["path"]).parent, ())
-        keys = {item.get("studyKey") for item in series}
-        if len(keys) == 1 and None not in keys and not case.get("identityConflict"):
-            row["studyKey"] = next(iter(keys))
+        _binary_evidence(row, _chunks(vol, stream, offset))
