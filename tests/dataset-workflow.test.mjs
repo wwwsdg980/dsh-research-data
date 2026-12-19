@@ -33,6 +33,9 @@ function start(t){
     return {ops,rpc,report,
       scan:(extra={})=>cat.scan({sessionId,...rules,...extra}),
       describe:()=>cat.describe({sessionId}),
+      simulate:(filter,action='add')=>cat.simulate({sessionId,filter,action}),
+      pending:()=>cat.describe({sessionId,includeSimulation:true}).pendingSimulation,
+      apply:()=>cat.filter({sessionId,applySimulation:true}),
       askExport:()=>cat.requestExport({sessionId}),
       edit:(filter,action='add')=>cat.filter({sessionId,action,filter}),
       click:async(filter,action='add')=>rpc('sessionFilter',{revision:(await report()).revision,filter,action}),
@@ -46,6 +49,91 @@ function start(t){
       }}
   }
 }
+
+test('a trial leaves the pane, export request and review guards unchanged until explicit application',async t=>{
+  const a=start(t)('what-if')
+  await a.scan()
+  a.edit({images:['T1','T2'],fields:['结局'],paired:['T2']})
+  assert.equal(a.askExport().shown,3)
+  const before=structuredClone(await a.report())
+  const current=a.describe()
+  assert.equal(a.pending(),null)
+  const simulated=a.simulate({images:['T1']},'remove')
+  assert.deepEqual([simulated.simulation,simulated.currentShown,simulated.shown],[true,3,4])
+  assert.deepEqual(simulated.steps.map(s=>s.label),['有 T2 影像','结局已填写','T2 配对'])
+  assert.deepEqual(simulated.steps.map(s=>s.remaining),[8,7,4])
+  assert.deepEqual(a.pending(),{shown:4,steps:simulated.steps})
+  assert.equal(simulated.exportRequested,undefined)
+  assert.doesNotMatch(JSON.stringify(simulated),/P00\d|\.nii|removed|token|revision|what-if|expected\.csv/)
+  assert.ok(before.exportRequest)
+  assert.deepEqual(await a.report(),before)
+  assert.deepEqual(a.describe(),current)
+  assert.deepEqual(ids(before),['P001','P002','P008'])
+  const applied=a.apply()
+  const after=await a.report()
+  assert.deepEqual(applied.steps,simulated.steps)
+  assert.deepEqual(ids(after),['P001','P002','P003','P008'])
+  assert.deepEqual(after.filters,before.filters.slice(1))
+  assert.deepEqual(after.config,before.config)
+  assert.notEqual(after.revision,before.revision)
+  assert.equal(after.exportRequest,undefined)
+  assert.equal(a.pending(),null)
+  assert.throws(a.apply,/试算/)
+  assert.deepEqual(a.ops,['scan'])
+})
+
+test('hypotheses branch from the live batch and only the newest same-session revision is applicable',async t=>{
+  const session=start(t),a=session('what-if-a'),b=session('what-if-b')
+  await Promise.all([a.scan(),b.scan()])
+  a.edit({paired:['T2']})
+  assert.equal(a.simulate({images:['T1']}).shown,3)
+  assert.throws(b.apply,/试算/)
+  assert.equal(b.simulate({status:'review'}).shown,3)
+  assert.equal(a.simulate({status:'miss'},'replace').shown,3)
+  assert.equal(a.simulate({},'clear').shown,9)
+  assert.deepEqual(a.pending(),{shown:9,steps:[]})
+  assert.equal(a.simulate({status:'miss'}).shown,1)
+  assert.deepEqual(ids(await a.report()),['P001','P002','P003','P008'])
+  assert.equal(a.apply().shown,1)
+  assert.deepEqual(ids(await a.report()),['P003'])
+  assert.equal(b.apply().shown,3)
+  assert.deepEqual(ids(await b.report()),['P004','P005','P006'])
+  for (const update of [()=>a.click({},'clear'),()=>a.askExport(),()=>a.reinterpret(),()=>a.scan()]) {
+    a.simulate({images:['T1']})
+    await update()
+    const latest=await a.report()
+    assert.equal(a.pending(),null)
+    assert.throws(a.apply,/试算/)
+    assert.deepEqual(await a.report(),latest)
+  }
+  a.simulate({status:'miss'})
+  assert.throws(()=>a.simulate({paired:['T1']},'remove'),/未找到/)
+  assert.throws(a.apply,/试算/)
+  assert.equal(a.simulate({paired:['T1']}).shown,0)
+  assert.equal(a.apply().shown,0)
+})
+
+test('manual confirmation and undo invalidate proposals without leaking hypothetical counts into the real case list',async t=>{
+  const a=start(t)('what-if-review')
+  await a.scan()
+  a.edit({images:['T1','T2'],fields:['结局'],paired:['T2']})
+  const {token,revision}=await a.report()
+  assert.equal(a.simulate({images:['T1']},'remove').shown,4)
+  await a.rpc('sessionReview',{reviewId:'P006',token,revision,mask,image})
+  assert.throws(a.apply,/试算/)
+  const confirmed=structuredClone(await a.report())
+  assert.deepEqual(ids(confirmed),['P001','P002','P006','P008'])
+  assert.equal(confirmed.manual[mask],image)
+  const hypothetical=a.simulate({status:'miss'},'replace')
+  assert.deepEqual(hypothetical.lastReview,{action:'confirm',included:false})
+  assert.deepEqual(a.describe().lastReview,{action:'confirm',included:true})
+  assert.equal(a.simulate({images:['T1']},'remove').shown,5)
+  assert.deepEqual(await a.report(),confirmed)
+  await a.review({image:''})
+  assert.throws(a.apply,/试算/)
+  assert.deepEqual(ids(await a.report()),['P001','P002','P008'])
+  assert.deepEqual(a.ops,['scan','review','review'])
+})
 
 test('research conditions, individual removal and local/Agent steps agree in either order without scans',async t=>{
   const a=start(t)('A')

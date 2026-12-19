@@ -3,8 +3,8 @@ import path from 'node:path'
 import {randomUUID} from 'node:crypto'
 import {createDraft,compileLayout,LayoutError,sequences} from './layout-plan.mjs'
 
-import {applyFilters, replayFilters, reconcileFilters, publicSteps, publicInvalidations,
-  has, onlyZero, status, labeled, covered, inventoryCase} from './filter-workflow.mjs'
+import {applyFilters, replayFilters, reconcileFilters, publicSteps, publicInvalidations, FilterError,
+  has, onlyZero, status, labeled, covered, inventoryCase, knownField} from './filter-workflow.mjs'
 
 const known = new Set(sequences)
 // Mirror the engine's DICOM Modality allowlist. Never use a free-text
@@ -129,8 +129,19 @@ function fileCount(value=0) {
   return value
 }
 
+// One terminal state per Mask. Other counters mix file and group totals and
+// may overlap, so never add them up to infer the number of ambiguous files.
+const maskLabels={ok:'NIfTI可叠加',dicom:'DICOM网格匹配',empty:'空标注',ambiguous:'配对待定',
+  unmatched:'未配对',limit:'超限',invalid:'无法核验'}
+export const maskCategories=[...Object.values(maskLabels),'尺寸不同','同尺寸空间不一致','其他']
+function maskCategory(m) {
+  if (m.state==='grid') return m.gridReason==='shape'?'尺寸不同':
+    m.gridReason==='coordinates'?'同尺寸空间不一致':'其他'
+  return Object.hasOwn(maskLabels,m.state)?maskLabels[m.state]:'其他'
+}
+
 function count(cases) {
-  const r = {pass:0, miss:0, review:0, images:0, masks:0, maskCases:0, usableMaskCases:0,
+  const r = {pass:0, miss:0, review:0, images:0, masks:0, maskCheckCounts:{}, maskCases:0, usableMaskCases:0,
     dicomSeries:0, dicomFiles:0, dicomCases:0, dicomModalities:{},
     dicomPreviewableSeries:0, dicomOverlayMasks:0, dicomOverlayCases:0,
     emptyDicom:0, emptyNifti:0, zeroByteCases:0, zeroOnlyCases:0, invalidDicom:0, invalidDicomCases:0,
@@ -175,6 +186,8 @@ function count(cases) {
       ['zeroByteCases','zero_byte'],['invalidDicomCases','invalid_dicom'],
       ['duplicateGroups','duplicate_source_id']]) if (has(c,code)) r[key]++
     for (const m of c.masks) {
+      const category=maskCategory(m)
+      r.maskCheckCounts[category]=(r.maskCheckCounts[category]||0)+1
       if (m.state==='ok') r.usableMasks++
       if (m.state==='grid') r.gridFailures++
       if (m.gridReason==='shape') r.shapeFailures++
@@ -210,6 +223,14 @@ function requirementChecks(b) {
 
 function summarize(b) {
   const r = count(b.rows)
+  const labels=b.data.labelFields.map(knownField)
+  // Never pass a user-defined header or value, or combine ambiguous aliases.
+  const fieldCoverage={}
+  for(const [i,name] of labels.entries()) {
+    if(name && labels.indexOf(name)===labels.lastIndexOf(name))
+      fieldCoverage[name]=b.rows.filter(row=>row.tableLabels?.[i]).length
+  }
+  if(Object.keys(fieldCoverage).length)r.fieldCoverage=fieldCoverage
   const classes = b.config.useDirectoryLabels ? directoryCounts(b.rows,b.byCase) : null
   const {pass,miss,review,pairedCounts}=b.totals
   return {...r, total:b.data.cases.length, shown:b.rows.length, files:b.data.fileCount,
@@ -228,6 +249,9 @@ function summarize(b) {
 
 export function createCatalog(engine, safeRoot, demo) {
   const batches = new Map(), busy = new Map(), drafts = new Map()
+  // Every revision gets a new batch object. Store only the normalized proposal
+  // against that exact revision, outside the live report and export state.
+  const simulations = new WeakMap()
   function draftFor(id) {
     const draft=drafts.get(id)
     if (draft && Date.now()>=draft.expires) drafts.delete(id)
@@ -270,9 +294,9 @@ export function createCatalog(engine, safeRoot, demo) {
     signal?.throwIfAborted()
     check(!busy.has(sessionId),'正在更新清单，请稍后再试。')
     const draft=draftFor(sessionId)
-    const layout=compileLayout(draft,plan)
     const prior=batches.get(sessionId)
-    const previous=prior?.root===draft.root ? prior : undefined
+    const previous=prior?.root===draft?.root ? prior : undefined
+    const layout=compileLayout(draft,plan,previous?.config.layout)
     const saved=previous?.rules
     // Reinterpreting names is independent of the protocol and the temporary cohort.
     // Retain the original manifest *argument*, not an auto-discovered label-only table.
@@ -416,12 +440,31 @@ export function createCatalog(engine, safeRoot, demo) {
       return {revision:next.revision,token:next.token}
     } finally {busy.delete(sessionId)}
   }
-  function filter({sessionId, signal, ...request}) {
+  function filterSource(sessionId,signal) {
     signal?.throwIfAborted()
     check(!draftFor(sessionId),'请先完成当前目录的结构整理。')
     check(!busy.has(sessionId), '正在更新清单，请稍后筛选。')
-    const b=current(sessionId)
-    const updated={...b,...applyFilters(b,request),revision:randomUUID(),exportRequest:undefined}
+    return current(sessionId)
+  }
+  function simulate({sessionId,signal,...request}) {
+    const b=filterSource(sessionId,signal)
+    simulations.delete(b)
+    const preview=applyFilters(b,request)
+    const result=summarize({...b,...preview})
+    simulations.set(b,preview.filters)
+    return {...result,simulation:true,currentShown:b.rows.length}
+  }
+  function filter({sessionId, signal, applySimulation, ...request}) {
+    const b=filterSource(sessionId,signal)
+    let selection
+    if(applySimulation!==undefined) {
+      if(applySimulation!==true || Object.keys(request).length)
+        throw new FilterError('应用试算时请勿同时指定其他筛选条件。')
+      const proposal=simulations.get(b)
+      if(!proposal) throw new FilterError('当前清单没有可用的试算，可能已更新。请重新试算并由用户确认后再应用。')
+      selection=replayFilters(b,proposal)
+    } else selection=applyFilters(b,request)
+    const updated={...b,...selection,revision:randomUUID(),exportRequest:undefined}
     commit(sessionId,updated)
     return summarize(updated)
   }
@@ -432,11 +475,18 @@ export function createCatalog(engine, safeRoot, demo) {
     commit(sessionId,{...b,revision:randomUUID(),exportRequest:randomUUID(),exportUntil:Date.now()+60000})
     return {...summary,exportRequested:true}
   }
-  function describe({sessionId,signal}) {
+  function describe({sessionId,signal,includeSimulation=false}) {
     signal?.throwIfAborted()
     if(draftFor(sessionId))throw new LayoutError('已读取目录结构，请先用 probe_imaging_layout 空参数获取结构，再用 organize_imaging_data 整理。')
     check(!busy.has(sessionId),'正在更新清单，请稍后查询。')
-    return summarize(current(sessionId))
+    const b=current(sessionId)
+    const result=summarize(b)
+    if(includeSimulation) {
+      const proposal=simulations.get(b)
+      const preview=proposal && replayFilters(b,proposal)
+      result.pendingSimulation=preview ? {shown:preview.rows.length,steps:publicSteps({...b,...preview})} : null
+    }
+    return result
   }
   async function rpc(method, p, signal) {
     const {sessionId} = p
@@ -529,5 +579,5 @@ export function createCatalog(engine, safeRoot, demo) {
   function stage(id) {
     return draftFor(id) ? 'draft' : batches.has(id) ? 'report' : undefined
   }
-  return {scan,filter,describe,requestExport,probe,activeRoot,organize,stage,rpc,close:()=>{batches.clear();drafts.clear()}}
+  return {scan,filter,simulate,describe,requestExport,probe,activeRoot,organize,stage,rpc,close:()=>{batches.clear();drafts.clear()}}
 }

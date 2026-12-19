@@ -1,8 +1,8 @@
 import {lstat, realpath} from 'node:fs/promises'
 import path from 'node:path'
 import {fileURLToPath} from 'node:url'
-import {dicomModalities} from './catalog.mjs'
-import {FilterError,sanitizeSteps,sanitizeInvalidations} from './filter-workflow.mjs'
+import {dicomModalities,maskCategories} from './catalog.mjs'
+import {FilterError,fieldLabels,sanitizeSteps,sanitizeInvalidations} from './filter-workflow.mjs'
 import {LayoutError,publicProfile,profileSchema,sequences as modalities} from './layout-plan.mjs'
 
 export const toolInject = ['tools', 'workingDirectory', 'workspaceRegistry']
@@ -149,6 +149,8 @@ const filterParams = {
   query: {type:'string', description:'用户已明确给出的研究编号或编号片段。'},
   refine: {type:'boolean', description:'兼容旧调用，true 追加，false 从整批替换。优先使用 action。'}
 }
+const writeFilterParams = {...filterParams,
+  applySimulation:{type:'boolean',description:'仅在后续用户明确要求应用最近试算时单独传 true。不能同时传其他参数。'}}
 function validateArgs(args, params) {
   check(args && typeof args === 'object' && !Array.isArray(args) &&
     [Object.prototype, null].includes(Object.getPrototypeOf(args)), '参数应为 JSON 对象。')
@@ -199,9 +201,13 @@ function scanRules(args, inherit=false) {
     ...(args.clearRequirements ? {clearRequirements:true} : {})}
 }
 // Both the native tool and local shortcuts use the same action semantics.
-export function filterRules(args) {
-  validateArgs(args,filterParams)
-  const {action,refine,index,...filter} = args
+export function filterRules(args,params=filterParams) {
+  validateArgs(args,params)
+  const {action,refine,index,applySimulation,...filter} = args
+  if(applySimulation){
+    check(Object.keys(args).length===1,'应用试算时请勿同时指定其他筛选条件。')
+    return {applySimulation:true}
+  }
   check(action===undefined || refine===undefined || action===(refine?'add':'replace'),
     '筛选操作不一致，请只指定 action。')
   const requestedAll=filter.status==='all'
@@ -247,6 +253,7 @@ const schema = {
   type:'object', additionalProperties:false, required:counts,
   properties:{
     ...countFields([...counts, ...optionalCounts]),
+    maskCheckCounts:countMapSchema(maskCategories),fieldCoverage:countMapSchema(fieldLabels),
     tableLabels:{oneOf:[{type:'integer'}, {type:'null'}]},
     dicomModalities:countMapSchema(dicomModalities),
     modalityCounts:countMapSchema(modalities),
@@ -267,6 +274,11 @@ const schema = {
     exportRequested:{type:'boolean'},reviewReset:{type:'boolean'}
   }
 }
+const simulationSchema={...schema,required:[...counts,'steps','simulation','currentShown'],
+  properties:{...schema.properties,simulation:{type:'boolean',enum:[true]},currentShown:{type:'integer'}}}
+const describeSchema={...schema,properties:{...schema.properties,pendingSimulation:{oneOf:[{type:'null'},
+  {type:'object',additionalProperties:false,required:['shown','steps'],
+    properties:{shown:{type:'integer'},steps:schema.properties.steps}}]}}}
 function count(value) {
   check(Number.isSafeInteger(value) && value >= 0, '检查统计不可用，请在右侧面板重试。')
   return value
@@ -278,13 +290,21 @@ function countMap(source, allowed, read = count) {
 }
 // The canonical tool value can also reach programmatic callers. Whitelist
 // aggregate fields here, before rendering, not just in the chat display.
-function summary(result) {
+function summary(result,{simulation=false,includeSimulation=false}={}) {
   const output = Object.fromEntries(counts.map(k => [k, count(result[k])]))
   for (const key of optionalCounts) {
     if (Object.hasOwn(result, key)) output[key] = count(result[key])
   }
   for (const key of ['hasManifest', 'hasRequirements', 'hasDirectoryLabels','exportRequested','reviewReset']) {
     if (typeof result[key] === 'boolean') output[key] = result[key]
+  }
+  if (Object.hasOwn(result,'maskCheckCounts')) {
+    output.maskCheckCounts=countMap(result.maskCheckCounts,maskCategories)
+    check(Object.values(output.maskCheckCounts).reduce((n,v)=>n+v,0)===output.masks,'标注统计不可用，请核对清单。')
+  }
+  if (Object.hasOwn(result,'fieldCoverage')) {
+    output.fieldCoverage=countMap(result.fieldCoverage,fieldLabels)
+    check(Object.values(output.fieldCoverage).every(n=>n<=output.shown),'字段统计不可用，请核对清单。')
   }
   if (Object.hasOwn(result, 'tableLabels')) {
     output.tableLabels = result.tableLabels === null ? null : count(result.tableLabels)
@@ -305,6 +325,17 @@ function summary(result) {
   if (Object.hasOwn(result,'steps')) {
     try {output.steps=sanitizeSteps(result.steps,output)}
     catch {throw new RequestError('筛选统计不可用，请在右侧核对清单。')}
+  }
+  if (simulation) {
+    check(result.simulation===true && count(result.currentShown)<=output.total && output.steps && !output.exportRequested,
+      '试算统计不可用，请重新试算。')
+    output.simulation=true
+    output.currentShown=result.currentShown
+  }
+  if (includeSimulation) {
+    const pending=result.pendingSimulation
+    output.pendingSimulation=pending===null ? null : {
+      shown:count(pending?.shown),steps:sanitizeSteps(pending.steps,{total:output.total,shown:pending.shown})}
   }
   if (Object.hasOwn(result,'invalidatedFilters')) output.invalidatedFilters=sanitizeInvalidations(result.invalidatedFilters)
   if (Object.hasOwn(result,'requirementChecks')) {
@@ -334,6 +365,7 @@ const meaning = 'total 和 files 是整批组数和文件数，shown 是当前�
   '当前筛选中，dicomSeries、dicomFiles、dicomCases 分别是读头成功的 DICOM 序列套数、文件数、涉及组数。dicomModalities 按已识别模态统计套数。dicomPreviewableSeries 是可逐层预览的套数，dicomOverlayMasks 和 dicomOverlayCases 是几何核对通过的 Mask 份数和涉及组数（筛选 dicom_overlay）。像素按需解码，不能据此断言完整性或标注正确。' +
   'emptyDicom、emptyNifti 是零字节文件数，zeroByteCases 是涉及组数，zeroOnlyCases 是支持的文件全部为零字节的组数（筛选 zero_only）。received 按目录计，包含这些组。invalidDicom 为非空 DICOM 读头失败数，invalidDicomCases 是序列头异常组数。' +
   'overLimitImages、overLimitMasks 和 overLimitCases 是超过单体积内存上限而未核验的影像数、标注数与涉及组数（筛选 volume_limit），不能视为损坏。' +
+  '逐份标注只按 maskCheckCounts 报告，每份只归一类。gridFailures 为网格异常总份数，已经包含尺寸不同和同尺寸空间不一致，gridMismatch 是涉及组数，不可叠加。fieldCoverage 是当前清单各已识别字段的填写组数，不是字段值。' +
   'pairedCounts 按序列统计当前范围内明确对应且可叠加的候选组数，未确认标签语义和身份。shapeFailures 为尺寸不同、coordinateFailures 为同尺寸空间校验失败的 Mask 文件数。' +
   'cropCandidates 为尺寸不同中疑似裁剪的文件数，cropGroups 为涉及组数。仅供人工复核，不能作为通过。' +
   'received 为实收编号组，completeModalities 为所需序列均检出的组数，images 是 NIfTI 影像文件数，modalityCounts 按组计。maskCases 有标注，usableMaskCases 至少有一份可叠加，' +
@@ -351,30 +383,41 @@ const failures = {
   organize_imaging_data:'整理未完成。请核对层级、编号冲突和目录变动。需要重新探查时，仅对用户明确给出的目录调用 probe_imaging_layout。',
   describe_imaging_data:'当前会话没有可用的影像清单。请向用户确认要整理的目录，再调用 probe_imaging_layout。',
   filter_imaging_data:'当前会话无法筛选。请通过 describe_imaging_data 核对当前清单和筛选条件。',
+  simulate_imaging_data:'当前会话无法试算。请通过 describe_imaging_data 核对当前清单和筛选条件。',
   inspect_imaging_data:'影像检查未完成。请停止检查，让用户核对目录、检查要求、名单和 Python 环境。'
 }
 
 // Native DSH ToolDefinition uses standard JSON Schema. Keep runtime argument
 // validation here so a linked plugin needs no imports from the host's packages.
 export function registerTools(ctx, manager, turns) {
-  function register(name, description, params, run, {required=params.path?['path']:[],profile=false}={}) {
+  function register(name, description, params, run, {required=params.path?['path']:[],profile=false,output=schema}={}) {
+    const simulation=name==='simulate_imaging_data'
     const definition={
-      name, description:description + (profile?'':meaning) + imagingOnly,
+      name, description:description + (profile||simulation?'':meaning) + imagingOnly,
       parameters:{type:'object', properties:params, additionalProperties:false,
         ...(required.length ? {required} : {})},
-      output:{schema:profile?profileSchema:schema, render:(_args, value) => [{type:'text', text:JSON.stringify(value)}]},
+      output:{schema:profile?profileSchema:output, render:(_args, value) => [{type:'text', text:JSON.stringify(value)}]},
       async execute(args, exec) {
         let turn
         try {
           const session = localSession(ctx, exec.agent, exec.signal)
           check(!exec.host, '请在本机会话中使用「影像数据集盘点」。')
-          if (params===filterParams) args=filterRules(args)
-          else validateArgs(args, params)
-          check(required.every(k=>Object.hasOwn(args,k)),'请补齐工具的必填参数。')
           turn=turns?.current(session)
           check(!turn?.denied,'本轮未获目录授权。请停止操作。')
-          if(turn?.readOnly)check(name==='describe_imaging_data'&&!args.exportCurrent,
-            '本轮仅查询当前清单，请调用 describe_imaging_data({})。')
+          if(turn?.readOnly) {
+            const query=name==='describe_imaging_data' && !args?.exportCurrent
+            check(query || (simulation && turn.simulation),
+              turn.simulation?'本轮只读试算，不能修改、导出或重新整理清单。':'本轮仅查询当前清单，请调用 describe_imaging_data({})。')
+          }
+          // Even if the model recognized a hypothetical in an unrestricted
+          // conversation, applying its result requires a later user turn.
+          if(turn && simulation) {
+            turn.readOnly=true
+            turn.simulation=true
+          }
+          if (params===filterParams || params===writeFilterParams) args=filterRules(args,params)
+          else validateArgs(args, params)
+          check(required.every(k=>Object.hasOwn(args,k)),'请补齐工具的必填参数。')
           if(turn && ['current','draft'].includes(turn.kind) && params.path)
             check(!args.path?.trim(),'请传空对象 {} 继续处理当前目录，不能切换到用户未提供的路径。')
           if(turn?.target && params.path){
@@ -397,7 +440,7 @@ export function registerTools(ctx, manager, turns) {
           exec.signal.throwIfAborted()
           if(turn && profile)turn.layoutId=result.layoutId
           if(turn && (name==='organize_imaging_data'||name==='inspect_imaging_data'))turn.published=true
-          return profile ? publicProfile(result) : summary(result)
+          return profile ? publicProfile(result) : summary(result,{simulation,includeSimulation:args.includeSimulation})
         } catch (err) {
           exec.signal.throwIfAborted()
           if(turn && err instanceof AccessDenied)turn.denied=true
@@ -412,7 +455,7 @@ export function registerTools(ctx, manager, turns) {
   }
   register('inspect_imaging_data',
     '用于内置示例或用户明确要求按默认命名规则直接盘点的影像目录。初次整理新目录优先调用 probe_imaging_layout。' +
-    '按固定文件名发现唯一病例表。不要猜测用户要求的序列、标注目标或名单。' +
+    '按固定文件名发现唯一病例表。用户只要求盘点时仅传 path。仅用户明确提出检查标准时才设置必需序列、标注目标、应收名单或核对列。' +
     '若是在 /imaging 后询问现有清单，请调用 describe_imaging_data。' +
     '内置示例仅传 path=demo 时按 T1、T2、T2 标注和 expected.csv 检查。工作区外只用用户明确给出的本机绝对路径。若未授权，告知用户并停止，不要操作电脑或运行其他命令。',
     scanParams, async (args, exec, sessionId) => {
@@ -422,17 +465,30 @@ export function registerTools(ctx, manager, turns) {
     })
   register('describe_imaging_data',
     '盘点后或右栏人工复查后，查询当前条件、各步排除原因、剩余组数、标注配对或整批概况用 {}，不重扫也不改变筛选。' +
+    '若追问上次试算，可传 includeSimulation=true。pendingSimulation 为最近未应用的试算，null 表示没有可用试算。外层始终是实际清单。' +
     '仅在用户明确要求导出当前结果时传 exportCurrent=true。exportRequested=true 表示已请求本机右栏下载 CSV，请用户查看下载提示。若未下载可在右栏点「导出当前」。不能宣称文件已保存。明细仅在本机查看。',
-    {exportCurrent:{type:'boolean',description:'仅用户明确要求时，在右栏请求下载当前候选清单。无路径参数。'}},
-    (args,exec,sessionId)=>args.exportCurrent
-      ? manager.requestExport({sessionId,signal:exec.signal})
-      : manager.describe({sessionId,signal:exec.signal}))
+    {exportCurrent:{type:'boolean',description:'仅用户明确要求时，在右栏请求下载当前候选清单。无路径参数。'},
+      includeSimulation:{type:'boolean',description:'另附本会话最近一次试算数量和步骤，不能和导出同时使用。'}},
+    (args,exec,sessionId)=>{
+      check(!args.exportCurrent||!args.includeSimulation,'试算不能直接导出，请先确认并应用后再导出。')
+      return args.exportCurrent
+        ? manager.requestExport({sessionId,signal:exec.signal})
+        : manager.describe({sessionId,signal:exec.signal,...(args.includeSimulation?{includeSimulation:true}:{})})
+    },{output:describeSchema})
   register('filter_imaging_data',
-    '在同一会话按研究条件筛选并更新右栏，不重扫。默认追加取交集。例子是 images=["T1","T2"],paired=["T2"],fields=["结局"]，仅要求 T2 配对。' +
+    '仅用户明确要求实际筛选时更新右栏，不重扫。假设性问题调用 simulate_imaging_data。用户后续明确要求应用上次试算时单独传 applySimulation=true，不重建条件。' +
+    '默认追加取交集。例子是 images=["T1","T2"],paired=["T2"],fields=["结局"]，仅要求 T2 配对。' +
     '保留其他条件去掉 T1 影像用 action=remove,images=["T1"]。从整批改筛用 replace，清空全部用 clear。只查询条件或解释原因用 describe_imaging_data。' +
     'complete_modalities 为必需序列均有，usable_mask 至少一个可叠加标注，mask_foreground 有非零标注，missing_observed 缺本批常见序列。',
-    filterParams, (args, exec, sessionId) =>
+    writeFilterParams, (args, exec, sessionId) =>
       manager.filter({sessionId, ...args, signal:exec.signal}))
+  register('simulate_imaging_data',
+    '只读试算假设条件，不改变右栏、导出范围、检查要求和人工确认。每次从实际清单试算，筛选参数同 filter_imaging_data。' +
+    '例如「如果不要求 T1，还剩多少组」用 action=remove,images=["T1"]。不确定原条件时先调用 describe_imaging_data({})。' +
+    'simulation=true 时 currentShown 是实际候选数，shown、steps 和各项筛选统计是试算结果，batch 是整批统计。' +
+    '回复时明确区分试算与实际数量。仅后续用户明确要求时才调用 filter_imaging_data({applySimulation:true}) 应用最近一次有效试算。',
+    filterParams, (args,exec,sessionId)=>manager.simulate({sessionId,...args,signal:exec.signal}),
+    {output:simulationSchema})
   register('probe_imaging_layout',
     '首次整理新的科研影像目录、理解分类数据、重新解释目录结构时先使用。只读获取脱敏层级、模板和词码，不读像素。' +
     'DICOM 的切片、序列和 UID 目录都不能当作病例。混合目录仅按 NIfTI 结构判断命名规则。' +
@@ -454,6 +510,7 @@ export function registerTools(ctx, manager, turns) {
   const {required,maskFor,manifest,labelColumn}=scanParams
   register('organize_imaging_data',
     '依据 probe_imaging_layout 返回的结构和用户要求执行一次只读整理，在右栏显示病例、标签、模态、Mask 和异常。' +
+    '新目录默认按实际资料盘点。除非用户明确指定，省略 required、maskFor、manifest、labelColumn，不能把文件中出现的序列或标注当成必需标准。' +
     '示例 SITE/HGG/CASE/T2_MASK.nii 对应 caseLevel=3、labelLevel=2、sequenceLevel=0。' +
     '同一目录重新解释时省略的检查要求和名单沿用原设置。仅用户要求取消课题检查时传 clearRequirements=true。临时筛选请用 filter_imaging_data。' +
     '仅使用本次词码处理用户确认的非标准命名。此工具不接受路径、代码或正则。规则变化请重新探查。',

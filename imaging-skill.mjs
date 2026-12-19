@@ -4,7 +4,7 @@ import {fileURLToPath} from 'node:url'
 const resource = new URL('./skills/imaging-curation/SKILL.md',import.meta.url)
 const entry = {
   name:'imaging-curation',provider:'research-data-imaging',source:'bundled',
-  description:'在 DSH 中理解科研影像目录和命名，按病例、分类标签、序列与 Mask 建立本地只读清单，并用对话复核和筛选。',
+  description:'理解和纠正科研影像目录、病例、序列、标注和标签，在右栏盘点。支持查询、假设试算、明确筛选、复核后追问及导出。',
   invocation:{modelInvocable:true,userInvocable:true},
   resourceBase:{kind:'directory',path:fileURLToPath(new URL('.',resource))}
 }

@@ -35,7 +35,8 @@ const sequenceLabels={
 }
 const fieldNames={outcome:'结局',结局:'结局',group:'分组',分组:'分组',组别:'分组',
   label:'标签',标签:'标签',class:'分类',分类:'分类',分型:'分型'}
-const knownField = field => Object.hasOwn(fieldNames,field.toLowerCase()) ? fieldNames[field.toLowerCase()] : undefined
+export const fieldLabels=[...new Set(Object.values(fieldNames))]
+export const knownField = field => Object.hasOwn(fieldNames,field.toLowerCase()) ? fieldNames[field.toLowerCase()] : undefined
 const validText = (s,max) => typeof s==='string' && s.trim().length>0 && s.length<=max &&
   !/[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/.test(s)
 const plain = value => value && typeof value==='object' && [null,Object.prototype].includes(Object.getPrototypeOf(value))

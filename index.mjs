@@ -141,7 +141,8 @@ export function createService(ctx,engine=worker()){
       check(choices&&typeof choices==='object'&&!Array.isArray(choices)&&Object.entries(choices).every(([k,v])=>
           typeof v==='string' && [k,v].every(a=>a.length<1024&&!/[:\0]/.test(a)&&!path.isAbsolute(a)&&!a.split(/[\\/]/).includes('..'))),'配对选择无效。')
       const root=await rootFor(source,sub)
-      const {data,previews}=preparePreviews(await engine.run({op:'scan',root,required,maskFor,manifest,choices},signal))
+      const {data,previews}=preparePreviews(await engine.run({op:'scan',root,required,maskFor,manifest,choices,
+        discover:source!=='demo' && !Object.hasOwn(p,'manifest')},signal))
       const token=remember(scans,{root,source,sub,previews})
       return {...data,token}
     }

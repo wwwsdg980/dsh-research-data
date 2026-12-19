@@ -163,3 +163,17 @@ test('reorganizing preserves the order of remaining study filters and the curren
   await slash('全部')
   assert.equal((await describe()).manualCount,1)
 })
+
+test('overview separates table-field coverage and mutually exclusive Mask checks from group counts',async t=>{
+  const {call,filter,report}=fixture(t)
+  const overview=await call('inspect_imaging_data',{path:'demo'})
+  assert.deepEqual(overview.fieldCoverage,{分组:9,结局:8})
+  assert.deepEqual(overview.maskCheckCounts,{NIfTI可叠加:4,空标注:1,同尺寸空间不一致:1,配对待定:1})
+  assert.deepEqual([overview.gridMismatch,overview.gridFailures,overview.shapeFailures,overview.coordinateFailures],[1,1,0,1])
+  const trial=await call('simulate_imaging_data',{paired:['T2']})
+  assert.deepEqual(trial.fieldCoverage,{分组:4,结局:4})
+  assert.deepEqual(trial.maskCheckCounts,{NIfTI可叠加:4})
+  assert.equal((await report()).cases.length,9)
+  const actual=await filter({paired:['T2']})
+  assert.deepEqual(actual.maskCheckCounts,trial.maskCheckCounts)
+})

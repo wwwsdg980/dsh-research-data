@@ -6,7 +6,6 @@ window.__ModuleLoader__.load({
     const css = CSS_PLACEHOLDER
     const pluginTitle = '影像数据集盘点'
     const demo = {source:'demo',title:'内置合成示例',required:['T1','T2'],maskFor:'T2',manifest:'expected.csv',sub:''}
-    const known = ['T1','T1C','T2','T2F','T1CE','FLAIR','DWI','ADC','CT','PET']
     const paths = {
       stack:'M3 7l9-4 9 4-9 4-9-4Zm0 5 9 4 9-4M3 17l9 4 9-4',
       folder:'M3 18V6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Zm0-8h18',
@@ -15,7 +14,6 @@ window.__ModuleLoader__.load({
       check:'m5 12 4 4L19 6', warn:'M12 8v5m0 3v.3M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18',
       cross:'m6 6 12 12M6 18 18 6', search:'M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 1 0 0-13m5 11.5L21 21',
       back:'m15 6-6 6 6 6', next:'m9 6 6 6-6 6', copy:'M9 9h11v12H9zM15 6V3H4v12h2',
-      settings:'M3 7h4m4 0h10M3 17h10m4 0h4M7 5h4v4H7zM13 15h4v4h-4z',
       list:'M5 5h14v15H5zm4 5h6m-6 5h6', down:'m6 9 6 6 6-6'
     }
     function Icon({n='stack',size=16}){return <svg aria-hidden="true" width={size} height={size} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={paths[n]}/></svg>}
@@ -63,7 +61,7 @@ window.__ModuleLoader__.load({
       const lines=[['研究编号','清点结果','待办详情','应收模态','标注目标',dicom?'NIfTI 影像（相对路径）':'实收影像（相对路径）','标注 → 影像','标注检查','人工指定对应','批次提示','Mask 非零标签值',...(d.labelFields||[]).map(f=>f+' 填写情况')]]
       if(d.totals)lines[0].push(cfg.useDirectoryLabels?'病例标签（'+directoryTitle(cfg.layout?.labelLevel)+'）':'目录分组（未核实）','当前条件','整批组数','当前候选组数','筛选过程',
         ...sequences.flatMap(m=>['影像数','标注数','唯一影像可读','标注非零体素数','有标注','标注非空','空间一致','配对候选'].map(name=>m+' '+name)),'人工复核意见')
-      for(const row of d.cases)lines.push([row.id,label(row),row.issues.map(x=>x.message).join(' | '),cfg.required.join('、'),cfg.maskFor,
+      for(const row of d.cases)lines.push([row.id,label(row),row.issues.map(x=>x.message).join(' | '),cfg.required?.join('、'),cfg.maskFor,
         row.images.filter(m=>!isDicom(m)).map(m=>m.path).join(' | '),row.masks.map(m=>m.path+' → '+(maskTarget(m)||'未指定')).join(' | '),
           row.masks.map(m=>m.cropOffset?'疑似裁剪，待核偏移 '+m.cropOffset.join(','):maskStatus(m)).join(' | '),row.masks.filter(m=>choices[m.path]).map(m=>m.path+' → '+choices[m.path]).join(' | '),d.warnings.join(' | '),
         row.masks.map(m=>(m.labels||[]).join('、')||'—').join(' | '),...(d.labelFields||[]).map((_,j)=>!row.tableLabels?'不在名单':row.tableLabels[j]?'已填':'缺失')])
@@ -93,53 +91,53 @@ window.__ModuleLoader__.load({
       el.download=pluginTitle+'_'+(cfg.source==='demo'?'合成示例_':'')+new Date().toISOString().slice(0,10)+'.csv'
       document.body.append(el);el.click();el.remove();setTimeout(()=>URL.revokeObjectURL(el.href),30000)
     }
-    function Options({call,config,close,submit,busy,err}){
-      const [c,set]=state(config), [sources,update]=state({items:[]}), [error,fail]=state('')
-      const change=x=>set(v=>({...v,...x}))
+    function DirectoryPicker({call,close,submit,busy,err}){
+      const [sources,update]=state(null),[error,fail]=state(''),[picking,setPicking]=state(false)
+      const [source,choose]=state(''),[sub,setSub]=state('')
+      const workspace=sources?.items.find(w=>w.id===source)
+      const locked=busy||picking
       effect(()=>{call('sources').then(update).catch(e=>fail(fmt(e)))},[])
+      // A local directory never inherits the demo's roster or study requirements.
+      const inventory=(dir,relative='')=>submit({source:dir.id,title:dir.title,sub:relative})
       async function browse(){
+        setPicking(true)
         try{
           fail('')
           const dir=await call('pick')
-          if(!dir)return
-          update(s=>({...s,items:[...s.items,dir]}))
-          set({source:dir.id,title:dir.title,sub:'',required:[],maskFor:'',manifest:''})
+          if(dir)await inventory(dir)
         }catch(e){fail(fmt(e))}
+        finally{setPicking(false)}
       }
-      function choose(e){
-        const id=e.target.value
-        if(id==='demo')return set(demo)
-        set({source:id,title:sources.items.find(x=>x.id===id)?.title,sub:'',required:[],maskFor:'',manifest:''})
-      }
-      const isDemo=c.source==='demo'
-      const mods=[...new Set([...known,...c.required])]
-      return <div className="veil" onKeyDown={e=>e.key==='Escape'&&!busy&&close()}>
-        <section role="dialog" aria-modal="true" aria-label="设置检查" className="dialog">
-          <div className="between"><h2>选择数据与检查要求</h2><button disabled={busy} onClick={close} aria-label="关闭设置"><Icon n="cross"/></button></div>
-          <div className="note">在本机读取文件，不移动、重命名或修改原件。</div>
-          <label htmlFor="rd-src">数据来源</label>
-          <div className="row">
-            <select id="rd-src" value={c.source} onChange={choose}>
-              <option value="demo">内置合成示例</option>
-              {sources.items.map(w=><option key={w.id} value={w.id}>{w.title} · {w.path}</option>)}
-              {!isDemo&&!sources.items.some(w=>w.id===c.source)&&<option value={c.source}>{c.title}</option>}
-            </select>
-            {sources.native&&<button onClick={browse}><Icon n="folder"/>选文件夹</button>}
-          </div>
-          {!isDemo?<><label htmlFor="rd-sub">工作区内的子目录（可选）</label>
-            <input id="rd-sub" placeholder="例如 影像/第一批，留空扫描所选目录" value={c.sub} onChange={e=>change({sub:e.target.value})}/></>
-            :<p className="note">示例含 8 组模拟 MR 和 9 个应收编号。要检查自己的资料，请选数据工作区或先在 DSH 添加工作区。</p>}
-          <label>必需的 NIfTI 序列</label>
-          <div className="chips">{mods.map(m=><button key={m} aria-pressed={c.required.includes(m)} onClick={()=>change({required:c.required.includes(m)?c.required.filter(x=>x!==m):[...c.required,m],maskFor:m===c.maskFor?'':c.maskFor})}>{c.required.includes(m)&&<Icon n="check" size={13}/>}{m}</button>)}</div>
-          <div className="note">可多选，留空只盘点。必需序列按 NIfTI 核对，DICOM 单独统计。</div>
-          <div className="cols"><div><label htmlFor="rd-mask">需要标注的序列</label><select id="rd-mask" value={c.maskFor} onChange={e=>change({maskFor:e.target.value})}>
-            <option value="">不强制要求</option>{c.required.map(m=><option value={m} key={m}>{m} · Mask</option>)}</select></div>
-            <div><label htmlFor="rd-name">应收名单文件名（可选）</label><input id="rd-name" value={c.manifest} onChange={e=>change({manifest:e.target.value})} placeholder="例如 expected.csv"/></div></div>
-          <p className="note">名单放在数据目录第一层。支持 CSV / XLSX 首表，编号列名为 case_id 或研究编号。没有名单时无法发现整例缺失。</p>
-          {(error||err)&&<p className="error" role="alert">{error||err}</p>}
-          <div className="row foot"><button onClick={close} disabled={busy}>取消</button><button className="accent" onClick={()=>submit({...c,sub:c.sub.trim(),manifest:c.manifest.trim()})} disabled={busy}>{busy?'正在检查…':'开始检查'}</button></div>
-        </section>
-      </div>
+      const form=<form className="dialog" aria-labelledby="rd-pick-title" onSubmit={e=>{
+        e.preventDefault()
+        if(workspace&&!locked)inventory(workspace,sub.trim())
+      }}>
+        <div className="between">
+          <h2 id="rd-pick-title">选择影像目录</h2>
+          {close&&<button type="button" disabled={locked} onClick={close} aria-label="取消"><Icon n="cross"/></button>}
+        </div>
+        <p className="note">只读盘点影像、标注和可识别的病例表。课题要求可在会话中说明。</p>
+        {sources?.native&&<button type="button" className="accent rd-pick" disabled={locked} onClick={browse}><Icon n="folder"/>选文件夹并盘点</button>}
+        {!!sources?.items.length&&<>
+          <label htmlFor="rd-src">{sources.native?'或选择 DSH 工作区':'DSH 工作区'}</label>
+          <select id="rd-src" value={source} disabled={locked} onChange={e=>{choose(e.target.value);setSub('')}}>
+            <option value="" disabled>请选择数据所在的工作区</option>
+            {sources.items.map(w=><option key={w.id} value={w.id}>{w.title} · {w.path}</option>)}
+          </select>
+          {workspace&&<>
+            <label htmlFor="rd-sub">工作区内的子目录（可选）</label>
+            <input id="rd-sub" disabled={locked} placeholder="例如 影像/第一批，留空盘点整个工作区" value={sub} onChange={e=>setSub(e.target.value)}/>
+          </>}
+        </>}
+        {sources&&!sources.native&&!sources.items.length&&<p className="hint">请先在 DSH 添加数据工作区，再打开本页。</p>}
+        {(error||err)&&<p className="error" role="alert">{error||err}</p>}
+        <div className="row foot">
+          <button type="button" disabled={locked} onClick={()=>submit(demo)}>试用合成示例</button>
+          {busy?<span role="status">正在盘点…</span>:!!sources?.items.length&&<button type="submit" className="accent" disabled={locked||!workspace}>开始盘点</button>}
+        </div>
+      </form>
+      return close?<div className="veil" role="dialog" aria-modal="true" aria-labelledby="rd-pick-title"
+        onKeyDown={e=>e.key==='Escape'&&!locked&&close()}>{form}</div>:form
     }
     // Remount on series, mask or crop changes. Keep the requested slice
     // separate from the last response so a late frame can never be mislabelled.
@@ -320,7 +318,7 @@ window.__ModuleLoader__.load({
     }
 
     function Page({call}){
-      const [cfg,setConfig]=state(demo),[data,save]=state(null),[manual,record]=state({})
+      const [cfg,setConfig]=state(null),[data,save]=state(null),[manual,record]=state({})
       const [busy,spin]=state(false),[error,fail]=state(''),[dialog,open]=state(false),[notice,notify]=state('')
       const [filter,filterBy]=state('all'),[query,search]=state(''),[selected,focus]=state(''),[onRight,go]=state(false)
       const last=ref(0),life=ref(null)
@@ -337,13 +335,16 @@ window.__ModuleLoader__.load({
         }catch(e){if(n===last.current)fail(fmt(e))}
         finally{if(n===last.current)spin(false)}
       }
-      effect(()=>{run(demo);return()=>{last.current++;clearTimeout(life.current)}},[])
+      effect(()=>()=>{last.current++;clearTimeout(life.current)},[])
       const assign=(mask,image)=>{
         const next={...manual};if(image)next[mask]=image;else delete next[mask]
         run(cfg,next,true)
       }
       const select=k=>{focus(k);go(true)}
       const counts=data?summaries(data):{}
+      // Columns describe what is present. Never use them as a missing-data rule.
+      const detected=[...new Set((data?.cases||[]).flatMap(r=>r.images.map(i=>i.modality||'未知')))].sort()
+      const columns=detected.length<=4?detected:[]
       const rows=(data?.cases||[]).filter(r=>(filter==='all'||group(r)===filter)&&r.id.toLowerCase().includes(query.trim().toLowerCase()))
       const at=Math.max(0,rows.findIndex(r=>r.id===selected))
       const current=rows[at]
@@ -360,22 +361,21 @@ window.__ModuleLoader__.load({
         <style>{css}</style>
         <div className={'rd-frame '+(onRight?'right':'')}>
           <header><div className="row brand"><span className="logo"><Icon size={23}/></span><div><h1>{pluginTitle}</h1><div className="strap">IMAGING DATASET INVENTORY</div></div></div>
-            <div className="row buttons">
+            {data&&<div className="row buttons">
              <button onClick={()=>{fail('');open(true)}} disabled={busy}><Icon n="folder"/>选择数据</button>
-             <button className="accent" onClick={()=>exportList(data,cfg,manual)} disabled={busy||!data?.cases.length}><Icon n="upload"/>导出清单</button>
-            </div>
+             <button className="accent" onClick={()=>exportList(data,cfg,manual)} disabled={busy||!data.cases.length}><Icon n="upload"/>导出清单</button>
+            </div>}
           </header>
           <div className="note rd-independent">独立复核页 · 本页的人工指定仅在这里生效，导出包含整批数据。要让对话使用复核结果，请在该会话右侧的「影像清单」中操作。</div>
-          <div className="source between">
+          {data&&<div className="source between">
             <div className="row small"><span className="sourceLabel">{cfg.source==='demo'?'合成示例':'本地只读'}</span>
             {cfg.source!=='demo'&&<strong title={cfg.title}>{cfg.title}{cfg.sub?'/'+cfg.sub:''}</strong>}
-            <span>{data?.fileCount??'—'} 个文件</span><i/>
-            <span>{data?.expectedCount!=null?'应收 '+data.expectedCount+' 组':'无应收名单'}</span><i/>
-            <span>{cfg.required.join(' + ')||'只读盘点'}{cfg.maskFor?' · '+cfg.maskFor+' 标注':''}</span></div>
-            <div className="row"><button title="重新扫描当前目录，保留本页人工选择" disabled={busy} onClick={()=>run(cfg,manual,true)} aria-label="重新扫描"><Icon n="reload"/></button>
-            <button disabled={busy} onClick={()=>{fail('');open(true)}}><Icon n="settings"/>检查要求</button></div>
-          </div>
-          {error&&!dialog&&<div role="alert" className="error">{error}</div>}
+            <span>{data.fileCount} 个文件</span><i/>
+            {!!detected.length&&<span title={detected.join('、')}>{detected.length} 种序列</span>}
+            <span>{data.expectedCount!=null?'应收 '+data.expectedCount+' 组':'未核对应收名单'}</span></div>
+            <button title="重新扫描当前目录，保留本页人工选择" disabled={busy} onClick={()=>run(cfg,manual,true)} aria-label="重新扫描"><Icon n="reload"/></button>
+          </div>}
+          {error&&data&&!dialog&&<div role="alert" className="error">{error}</div>}
           {data?.warnings?.length>0&&<div className="hint">{data.warnings.join(' ')}</div>}
           {data&&<main>
             <section className="box roster">
@@ -385,12 +385,12 @@ window.__ModuleLoader__.load({
                 <div className="q"><Icon n="search"/><input placeholder="查编号" type="search" value={query} onChange={e=>{search(e.target.value);focus('');go(false)}}/></div>
               </div>
               <div className="scroller">
-                <table><thead><tr><th>研究编号</th>{cfg.required.length?cfg.required.map(m=><th key={m}>{m}</th>):<th>影像</th>}<th>Mask</th><th>检查结果</th><th/></tr></thead>
+                <table><thead><tr><th>研究编号</th>{columns.length?columns.map(m=><th key={m}>{m}</th>):<th>影像</th>}<th>Mask</th><th>检查结果</th><th/></tr></thead>
                 <tbody>{rows.map(r=><tr key={r.id} tabIndex={0} aria-selected={r===current} onClick={()=>select(r.id)} onKeyDown={e=>{if(e.key==='Enter')select(r.id)}}>
                   <td title={r.id}>{r.id}</td>
-                  {cfg.required.length?cfg.required.map(m=>{
-                    const imgs=r.images.filter(i=>i.format==='NIfTI'&&i.modality===m)
-                    return <td key={m} title={imgs.map(i=>i.path).join(' , ')||'未检出'}>{!imgs.length?<span className="dash">—</span>:imgs.some(i=>!i.shape.length)?<span className="multi"><Icon n="warn"/></span>:imgs.length>1?<span className="multi">{imgs.length} 套</span>:<Icon n="check"/>}</td>
+                  {columns.length?columns.map(m=>{
+                    const imgs=r.images.filter(i=>(i.modality||'未知')===m)
+                    return <td key={m} title={imgs.map(i=>i.path).join(' , ')||'未检出'}>{!imgs.length?<span className="dash">—</span>:imgs.some(i=>!isDicom(i)&&!i.shape?.length)?<span className="multi"><Icon n="warn"/></span>:imgs.length>1?<span className="multi">{imgs.length} 套</span>:<Icon n="check"/>}</td>
                   }):<td>{r.images.length}</td>}
                   <td>{!r.masks.length?<span className="dash">—</span>:r.masks.some(m=>m.state!=='ok'&&m.state!=='dicom')?<span className="multi"><Icon n="warn"/></span>:<Icon n="check"/>}</td>
                   <td><span className={'tag '+group(r)}>{label(r)}</span></td><td><Icon n="next" size={13}/></td>
@@ -401,9 +401,9 @@ window.__ModuleLoader__.load({
             </section>
             {current?<Detail key={data.token+current.id} r={current} labelFields={data.labelFields} token={data.token} call={call} manual={manual} busy={busy} assign={assign} move={step=>select(rows[at+step].id)} at={at} total={rows.length} focusTable={()=>go(false)}/>:<div className="box empty">选择病例查看原图与标注</div>}
           </main>}
-          {busy&&!dialog&&<div className="toast" role="status">正在整理并核对文件…</div>}
+          {busy&&data&&!dialog&&<div className="toast" role="status">正在整理并核对文件…</div>}
           {notice&&!busy&&<div className="toast" role="status">{notice}</div>}
-          {dialog&&<Options config={cfg} busy={busy} err={error} call={call} close={()=>{open(false);fail('')}} submit={c=>run(c)}/>}
+          {(!data||dialog)&&<DirectoryPicker busy={busy} err={error} call={call} close={dialog?()=>{open(false);fail('')}:null} submit={c=>run(c)}/>}
         </div>
       </div>
     }

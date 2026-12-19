@@ -38,7 +38,7 @@ test('binds one literal path from the direct request, preserving study names and
 test('no tool context, passive paths, code requests or unrelated chat can activate the shortcut',()=>{
   for(const kind of ['skill-invocation','runtime-context','tool','system'])
     assert.equal(imagingIntent(message(prompt,kind)),undefined)
-  for(const text of [directory,'整理一下聊天记录','请整理 D:\\今年 的发票','请整理 https://example.org/a 的数据',
+  for(const text of [directory,'这批影像在 '+directory,'整理一下聊天记录','请整理 D:\\今年 的发票','请整理 https://example.org/a 的数据',
     '不要真的打开 D:\\数据，只是想问怎么整理影像呢','帮我写一个用于整理影像的 Python 脚本，放在 D:\\临时',
     '这个函数完整的实现是什么','你有多少个工具？','给我一句简短的早安问候。']){
     assert.equal(imagingIntent(message(text),'report'),undefined,text)
@@ -187,4 +187,55 @@ test('remote and subagent contexts are not routed as local imaging sessions',()=
     f.start(agent,prompt)
     assert.equal(f.turns.current(agent.session),undefined)
   }
+})
+
+test('synonyms, corrections and short replies use the active dataset without preselecting a filter',()=>{
+  for(const text of ['第二层其实是分组','K1 是 T2，K2 是 Mask','用这批做个清点','就按刚才的来。','按这个来',
+    '那剩下几个？','导出来','刚才确认那例算上了没？','重新整理当前目录，明确清除课题检查要求。',
+    '那只留有结局的','查查 T2','把候选清单存成 CSV','少了 T1 的有几例？']){
+    assert.equal(imagingIntent(message(text),'report')?.kind,'current',text)
+    assert.equal(request(text),undefined)
+  }
+  for(const text of ['第一层是分类，第二层才是病例','K1 是 T2','对，继续']) {
+    assert.equal(imagingIntent(message(text),'draft')?.kind,'draft')
+  }
+  for(const text of ['帮我看看','帮我梳理','请清点','帮我过一遍']){
+    assert.deepEqual(request(text+' "'+directory+'"'),{kind:'open',target:directory})
+  }
+  for (const text of ['帮我写封邮件','刚才的代码怎么优化','下载视频','把照片整理一下','这个函数的返回值是什么？'])
+    assert.equal(imagingIntent(message(text),'report'),undefined,text)
+})
+
+test('a hypothetical can only describe and simulate, applying it needs a later user turn',async()=>{
+  const f=fixture(), a=f.agent('what-if')
+  f.setStage('report')
+  for(const text of ['如果不要求 T1，还剩多少组？','假如不再检查结局呢？','要是放宽 T2 配对条件呢？',
+    '去掉 T1 的话会剩多少？','先别改清单，试算仅保留影像的情况','T1 不算呢？','如果拿掉 T1 呢？']){
+    const batch=f.start(a,text)
+    assert.deepEqual(a.ctx.tools.getAll().map(x=>x.name).sort(),['describe_imaging_data','simulate_imaging_data'],text)
+    assert.match((await f.step(batch)).messages.at(-1).content[0].text,/本轮只读/)
+    assert.ok(f.guard(f.exec(a,'filter_imaging_data')))
+    await assert.rejects(f.call(a,'filter_imaging_data',{applySimulation:true}),/只读试算/)
+    await assert.rejects(f.call(a,'describe_imaging_data',{exportCurrent:true}),/只读试算/)
+    f.finish(a)
+  }
+  for(const text of ['就按刚才的来','应用上次试算','把试算结果应用到右侧清单']){
+    f.start(a,text,2)
+    assert.equal(f.guard(f.exec(a,'filter_imaging_data')),undefined)
+    f.finish(a,2)
+  }
+})
+
+test('even late model discovery of a what-if keeps other tools out and cannot publish',async()=>{
+  const f=fixture(), a=f.agent('late')
+  f.setStage('report')
+  f.start(a,'倘若少一项会如何？')
+  assert.equal(f.turns.current(a.session),undefined)
+  const pre=f.listeners['tools/pre-execute']
+  const denied=await pre(f.exec(a,'filter_imaging_data',{action:'clear'}),()=>assert.fail())
+  assert.equal(denied.kind,'deny')
+  assert.ok(f.guard(f.exec(a,'pwsh')))
+  assert.equal(f.guard(f.exec(a,'simulate_imaging_data')),undefined)
+  f.finish(a)
+  assert.equal(f.guard(f.exec(a,'pwsh')),undefined)
 })

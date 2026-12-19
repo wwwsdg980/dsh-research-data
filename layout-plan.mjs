@@ -56,10 +56,22 @@ export function createDraft(root, snapshot) {
   return {data,root,dictionary,hash:snapshot.layoutHash,expires:Date.now()+15*60*1000}
 }
 
-export function compileLayout(draft, args) {
+export function compileLayout(draft, args, previousLayout) {
   check(draft && draft.data.layoutId===args.layoutId && Date.now()<draft.expires,
     '结构摘要已经过期或不属于本会话。请重新探查结构。')
-  const {caseLevel,labelLevel,sequenceLevel=0,aliases=[],maskCodes=[]}=args
+  // Codes are local to one probe. Re-bind prior words to the fresh dictionary
+  // and run the same role and conflict checks as explicit mappings below.
+  function currentCode(term,role) {
+    const token=draft.data.tokens.find(t=>draft.dictionary.get(t.code)===term)
+    check(token && (token.hint==='unknown'||token.hint===role),role==='mask'
+      ? '原有标注词无法沿用。请核对本次词码并重新指定 maskCodes，确认清除时传空数组。'
+      : '原有序列别名无法沿用。请核对本次词码并重新指定 aliases，确认清除时传空数组。')
+    return token.code
+  }
+  const {caseLevel,labelLevel,sequenceLevel=previousLayout?.sequenceLevel??0,
+    aliases=Object.entries(previousLayout?.aliases??{}).map(([term,modality])=>
+      ({code:currentCode(term,modality),modality})),
+    maskCodes=(previousLayout?.maskTokens??[]).map(term=>currentCode(term,'mask'))}=args
   const available=n=>Number.isInteger(n)&&n>0&&draft.data.levels.some(l=>l.level===n)
   check(caseLevel===-1||caseLevel===0||available(caseLevel),'病例层级不在当前结构中。')
   const uid=draft.data.levels.find(l=>l.uidHints>0&&l.uidHints===l.files&&l.files===l.directFiles)

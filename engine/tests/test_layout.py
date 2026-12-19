@@ -139,6 +139,28 @@ def test_automatic_case_with_aliases_still_checks_physical_coordinates(tmp_path)
         call(tmp_path, 'preview', layout=rules, image=image, mask=mask)
 
 
+def test_automatic_case_keeps_unknown_acquisitions_separate_after_mask_correction(tmp_path):
+    rules = dict(caseLevel=0, labelLevel=0, sequenceLevel=0, maskTokens=['勾点'])
+    # Identical names and grids in two acquisition directories are insufficient
+    # evidence to pair one acquisition's mask with the other acquisition's image.
+    images, masks = {}, {}
+    for phase in ('采集甲', '采集乙'):
+        images[phase] = put(tmp_path, f'P001/{phase}/image.nii.gz')
+        masks[phase] = put(tmp_path, f'P001/{phase}/image_勾点.nii.gz')
+    case, = call(tmp_path, layout=rules)['cases']
+    assert case['id'] == 'P001' and len(case['masks']) == 2
+    assert all(not i['modality'] for i in case['images'])
+    for phase, path in masks.items():
+        roi = next(m for m in case['masks'] if m['path'] == path)
+        assert roi['state'] == 'ok' and roi['image'] == images[phase]
+        assert roi['eligible'] == [images[phase]]
+        assert call(tmp_path, 'preview', layout=rules, image=images[phase], mask=path)['overlay']
+    with pytest.raises(ValueError, match='分组'):
+        call(tmp_path, 'preview', layout=rules, image=images['采集乙'], mask=masks['采集甲'])
+    with pytest.raises(ValueError, match='人工对应'):
+        call(tmp_path, layout=rules, choices={masks['采集甲']: images['采集乙']})
+
+
 @pytest.mark.parametrize(('image','mask'), [
     ('HGG/P001/T2.nii', 'HGG/P002/T2_mask.nii'),
     ('HGG/alpha/T2.nii', 'HGG/beta/T2_mask.nii'),

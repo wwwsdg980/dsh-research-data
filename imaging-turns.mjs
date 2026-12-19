@@ -2,20 +2,21 @@ import {randomUUID} from 'node:crypto'
 
 const skillName='imaging-curation'
 const blocked='本轮只允许影像插件处理数据。禁止使用终端、电脑操作、其他技能或文件工具。若无法继续，请停下并向用户说明。'
-const imaging=/影像|病例|模态|标注|病人|患者|序列|分割|imaging-curation|dicom|dcm|nifti|mask|\.nii\b|\b(?:MRI|CT|T1C?|T2F?|FLAIR|HGG|LGG|ROI|ADC|DWI|T1CE|cases?)\b/i
-// Only interpret elliptical follow-ups while this session has an active batch.
-const cohort=/筛选条件|研究条件|筛选过程|排除.{0,12}(?:原因|哪些|数据|多少)|为什么.{0,12}排除|(?:增加|再加|要求|去掉|删掉|移除|取消|保留|清除|清空|恢复|撤销).{0,18}(?:结局|已填|字段|条件|配对|要求|全部|网格|影像|分组|T[12]|outcome)|(?:导出|下载).{0,16}(?:当前|清单|结果|筛选|数据|候选|确认|复核|csv)|(?:这批|当前|刚才|其中|这些|候选).{0,12}(?:数据|清单|样本|复核|入组|候选|符合|几组|多少)|结局.{0,8}(?:填写|已填|完整|信息)|^(?:恢复全部|取消筛选|显示全部|全部恢复)[。！]?$/i
-const organize=/整理|梳理|盘点|归组|归档|检查|清点|汇总|分类|统计|organize|inventory/i
-const follow=/只看|只显示|仅保留|筛选|筛出|恢复全部|待复核|缺项|缺标签|有标签|配对|网格|裁剪|叠加|重新分组|缺少|齐全|完整|有多少|多少组|有几个|几例|^全部[。！]?$/i
-const unrelated=/照片|发票|文档|账单|账本|财务|报表|代码|脚本|源码|音乐|视频|PDF|Excel|Word|\.xlsx?\b|\.csv\b/i
-const skip=/(?:先别|不要|不用|不需要|暂不|禁止)(?:真的|帮我|实际|直接)?(?:整理|扫描|检查|读取|盘点|调用|打开)|(?:写|修改|调试|实现|开发).{0,40}(?:脚本|代码|程序|插件)|只是想问|如何使用/i
+// Gate access to the plugin, never translate prose to filter parameters here.
+// In an active session terse references and corrections have the same tools
+// as a full request. Unrelated conversations keep DSH's normal tool view.
+const domain=/影像|病例|模态|标注|患者|序列|分割|影像插件|imaging-curation|dicom|dcm|nifti|mask|\.nii\b|\b(?:MRI|CT|T1C?|T2F?|FLAIR|HGG|LGG|ROI|ADC|DWI|T1CE|cases?)\b/i
+const context=/这批|这组|这份|数据集|清单|当前目录|课题|右栏|右侧|配对|标签|条件|字段|结局|分组|筛选|缺项|零字节|0\s*(?:字节|KB)|空文件|空目录|复核|底图|网格|叠加|候选|试算|排除|入组|导出|下载|导成|[一二三四五六七八九十\d]层|K\d+|CSV|outcome|第几组|几组|多少组|几例|多少例|还剩|剩下|刚才|上次|上一条|按这|照这|沿用|恢复全部|^全部[。！]?$/i
+const requestToInspect=/整理|梳理|盘点|清点|归组|归档|核对|检查|清查|汇总|统计|看看|看下|看一下|分析|展示|导入|打开|加载|列出|读取|查查|过一遍|有什么|有哪些|有多少|什么情况|inventory|organize/i
+const unrelated=/照片|发票|账单|财务|邮件|天气|笑话|问候|聊天记录|文档|源码|代码|脚本|音乐|视频|PDF|Word/i
+const skip=/(?:先别|不要|不用|不需要|暂不|禁止)(?:真的|帮我|实际|直接)?(?:整理|扫描|检查|读取|盘点|调用|打开)|只是想问怎么|如何使用/i
 
 // Require a clear prose boundary. Don't split on a comma in a folder name,
 // a space in a study name or "的" in "我的数据". Quotes take precedence.
 const boundaries=[
   /[。！？]/,
-  /[，,；;](?=\s*(?:请|帮|我|分析|整理|盘点|梳理|看|在|并|展示|检查|按|只|不|然后|把|统计|右|判断|第))/,
-  /\s+(?=这个|该目录|这批|里面|里的|下的|内的|中的|的(?:影像|病例|数据|文件|目录)|帮我|请|整理|梳理|盘点|检查|在右|并在|看看|中有|右侧|右栏|显示|展示|保留|按默认)/,
+  /[，,；;](?=\s*(?:请|帮|我|分析|整理|盘点|梳理|看|在|并|展示|检查|按|只|不|然后|把|统计|右|判断|第|查|过|核对|读取|导入))/,
+  /\s+(?=这个|该目录|这批|里面|里的|下的|内的|中的|的(?:影像|病例|数据|文件|目录|发票|账单|照片|源码|代码|文档)|帮我|请|整理|梳理|盘点|检查|在右|并在|看看|中有|右侧|右栏|显示|展示|保留|按默认)/,
   /这个(?:文件夹|目录|路径)|请?帮我(?:整理|检查|盘点|梳理)|(?:里面|下面|[下内里中])的(?:所有)?(?:数据|影像|病例)/
 ]
 function folderIn(text) {
@@ -36,46 +37,51 @@ function folderIn(text) {
   return line.slice(0,offset+Math.min(leaf.length,...cuts)).trimEnd()
 }
 
+// These are safety boundaries, not a parser for the requested operation.
+// Leave the model free to compare alternatives without ever publishing one.
+function scopeForReport(text) {
+  const current={kind:'current'}
+  const hypothetical=/如果|假如|假设|(?<!主)要是|倘若|若是|会剩|会有多少|能剩|先算|模拟|预估|不改|别改|先不动|先别动|what if/i
+  const apply=/应用|采用|照办|按.{0,8}(?:来|执行|更新|筛)|落实|生效|确认执行|执行刚才/
+  if(hypothetical.test(text) || /试算/.test(text)&&!apply.test(text) ||
+      /(?:不要求|不算|拿掉|去掉|少了|不考虑|放宽|去除|不限制|不看|取消).*(?:呢|多少|几组|几例|[?？])/.test(text))
+    return {...current,readOnly:true,simulation:true}
+  if(/只(?:查询|读|问)|保持(?:现有|当前)(?:清单|筛选)/.test(text))return {...current,readOnly:true}
+  // A question about the existing report cannot silently trigger a rescan.
+  if(!/导出|下载|导成|另存|再加|增加|筛出|只看|只留|只显示|再要求|改为|改成|重新|纠正|更正|清除|移除|恢复全部/.test(text) &&
+      !apply.test(text) && /多少|几个|几组|几例|有哪些|哪些|是什么|什么原因|为什么|纳入|入选|入围|算上|算进|是否|用了什么|还剩|剩下几/.test(text))
+    return {...current,readOnly:true}
+  return current
+}
+
 export function imagingIntent(message,stage) {
   if(message?.source?.kind!=='user')return
   const text=message.content.filter(b=>b.type==='text').map(b=>b.text).join('\n').trim()
   if(!text || /^(?:\/imaging\s|\x60{3})|:\/\//i.test(text))return
   const target=folderIn(text)
-  const request=target?text.replace(target,' '):text
-  if(skip.test(request))return
-  const domain=imaging.test(text)
+  const request=target?text.replace(target,' ').trim():text
+  if(!request || skip.test(request) || unrelated.test(request))return
   if(target!==undefined){
-    const generic=/整理|梳理|盘点|清点/.test(request) && !unrelated.test(text)
-    const specific=domain && (organize.test(request)||/看看|查看|打开|展示|分析|有多少|列出/.test(request))
-    if(!specific&&!generic)return
+    // A dataset reference alone is not a request to open a new directory.
+    if(!requestToInspect.test(request))return
     if(!target)return {kind:'clarify'}
     return {kind:/默认(?:命名)?规则/.test(request)?'default':'open',target}
   }
-  // A reference to the built-in example in a question about current filters
-  // must not re-run inspect, which would discard the current review decisions.
-  const demo=/内置.*示例/.test(text)&&(domain||organize.test(text))
-  const query=/只(?:查询|读|查看|问)|保持(?:现有|当前)(?:清单|筛选)|(?:当前|现在|用了|有哪些|哪些).{0,16}筛选条件|筛选条件.{0,8}(?:哪些|是什么|有哪些)|排除.{0,12}(?:原因|哪些|数据|多少)|为什么.{0,12}排除|符合.{0,8}(?:研究|筛选)条件.{0,10}(?:多少|几组)|(?:人工|刚才).{0,12}(?:确认|指定|复核).{0,16}(?:纳入|入选|进了|入围)/.test(text)
-  const change=/追加|增加|删除|去掉|移除|恢复全部|清除|清空|取消|导出|下载|替换|改为|改成|再筛|筛出|只看|只显示|再要求|重新|重置|加载|切换到|打开|整理|盘点/.test(text)
-  const refer=stage==='report' && !/重新|重置|加载|切换到|打开|整理|盘点/.test(text) &&
-    (query||cohort.test(text)||follow.test(text)||/当前|刚才|现有|保持|已确认/.test(text))
-  if(demo&&!refer)return {kind:'default',target:'demo'}
-  const explicit=/imaging-curation|影像整理技能|影像插件/i.test(text) && (organize.test(text)||follow.test(text)||/结构|清单/.test(text))
-  const draft=stage==='draft' && (domain||/整理|梳理|第.{1,3}层|标签|结构|右栏|K\d+/i.test(text))
-  const report=stage==='report' && (
-    demo || cohort.test(text) || /课题检查|缺指定标注|必需序列|标注目标|(?:确认|复核|筛选|这些|清单|候选).{0,12}(?:导出|下载)/.test(text) ||
-    domain && /汇总|解释|查看|列出|分析|整理|筛|核对|多少|怎么|情况|信息|有没有|哪些|是否|没有/.test(text) ||
-    /零字节|0\s*(?:字节|KB)|空文件|空目录/i.test(text) ||
-    follow.test(text) && (domain||/待复核|缺项|缺标签|有标签|配对|网格|这批|清单|标签|之中|其中|缺[少失]|多少组|^(?:恢复)?全部[。！]?$/i.test(text)))
-  if(report && query && !change)return {kind:'current',readOnly:true}
-  if(explicit||draft||report)return {kind:stage==='draft'?'draft':'current'}
+  const example=/(?:内置|合成).{0,8}(?:示例|样例|数据集)/.test(text)
+  if(example && (!stage || /(?:打开|载入|加载|重置|重新|默认规则|切换到)/.test(text)))return {kind:'default',target:'demo'}
+  const explicit=/imaging-curation|影像整理技能|影像插件/i.test(text)
+  if(!stage)return explicit?{kind:'current'}:undefined
+  if(!example && !domain.test(text) && !context.test(text) &&
+     !/^(?:就|那|好[的，, ]*)?(?:按|照|应用|采纳|采用|确认执行|继续|对[，,。]|不对|算上|还有几|没错|是的|不是|结果呢|假如|假设|如果)/.test(text))return
+  return stage==='draft'?{kind:'draft'}:scopeForReport(text)
 }
 
 function instructions(content,kind) {
   const next={
     open:'本轮用户的目录已由插件绑定。现在调用 probe_imaging_layout({})，无需重复路径。根据结果在本轮调用 organize_imaging_data，除非用户只问结构或有关键歧义。',
     default:'用户要求内置示例或默认规则。直接调用 inspect_imaging_data。',
-    draft:'本会话已有待整理的目录结构。先调用 probe_imaging_layout({})，再依据返回的结构调用 organize_imaging_data。',
-    current:'本会话已有清单，界面可能已修改。必须调用工具获取最新数字。仅查询数量、条件、排除原因用 describe_imaging_data。修改临时条件用 filter_imaging_data，增减条件保留其余要求。仅在用户明确要求重新解释当前目录或更改课题检查要求时调用 probe_imaging_layout({}) 并整理。不得用旧消息推算结果。',
+    draft:'本会话已有待整理的目录结构。先调用 probe_imaging_layout({})，结合刚才的回答继续；仅在关键歧义已解决后调用 organize_imaging_data。',
+    current:'已有会话清单，右栏可能刚修改过。按用户语义选择查询、试算、实际筛选或导出。用户纠正目录、命名或课题要求时，从 probe_imaging_layout({}) 重新解释当前目录。只依据最新工具结果。',
     clarify:'多个目录或引号不完整。请用户指定一个明确的本机目录，本轮不调用工具。'
   }[kind]
   const text='<skill_content name="imaging-curation">\n<skill_instructions>\n'+content+
@@ -88,7 +94,7 @@ function instructions(content,kind) {
 }
 
 export function registerImagingTurns(ctx,catalog) {
-  const definitions=new Map(), active=new Map()
+  const definitions=new Map(), active=new Map(), scopes=new WeakMap()
   function release(session,turn) {
     const state=active.get(session)
     if(!state || (turn!==undefined && state.turn!==undefined && state.turn!==turn))return
@@ -101,7 +107,8 @@ export function registerImagingTurns(ctx,catalog) {
     if(previous && previous.turn===turn)return previous
     release(session)
     const allowed=[...definitions.keys()].filter(name=>intent.kind!=='clarify' &&
-      (!intent.readOnly || name==='describe_imaging_data') &&
+      (!intent.readOnly || name==='describe_imaging_data' || intent.simulation&&name==='simulate_imaging_data') &&
+      (name!=='simulate_imaging_data'||['current','fallback'].includes(intent.kind)) &&
       (name!=='inspect_imaging_data'||['default','fallback'].includes(intent.kind)))
     const state={...intent,turn,allowed}
     active.set(session,state)
@@ -134,7 +141,15 @@ export function registerImagingTurns(ctx,catalog) {
   }
   ctx.on('agent/inbox/claimed',({agent,message,turn})=>{
     if(!local(agent))return
-    const intent=imagingIntent(message,catalog.stage(agent.session.id))
+    scopes.delete(agent.session)
+    const stage=catalog.stage(agent.session.id)
+    const intent=imagingIntent(message,stage)
+    // If DSH discovers the imaging tool itself on an unrecognised follow-up,
+    // still bind its permissions to this report and the user's read-only scope.
+    if(!intent && stage==='report' && message.source?.kind==='user'){
+      const text=message.content.filter(b=>b.type==='text').map(b=>b.text).join('\n')
+      if(folderIn(text)===undefined)scopes.set(agent.session,{turn,intent:scopeForReport(text)})
+    }
     if(intent)arm(agent,turn,intent)
   })
   ctx.on('agent/pre-step',async ({agent,turn,messages,signal},next)=>{
@@ -147,7 +162,9 @@ export function registerImagingTurns(ctx,catalog) {
     const skill=await ctx.skills.get(skillName,{scope:agent,signal,cwd:ctx.workingDirectory.get(agent.session)})
     signal.throwIfAborted()
     if(skill?.provider!=='research-data-imaging')throw new Error('未能加载影像插件的内置技能，请检查同名技能或插件安装。')
-    const content=state.readOnly?skill.content+'\n本轮仅查询已有清单，调用 describe_imaging_data({})。禁止改变条件、重新盘点或请求导出。':skill.content
+    const content=skill.content+(state.simulation?
+      '\n本轮只读。假设改变条件时必须用 simulate_imaging_data 试算，查询当前或上次试算用 describe_imaging_data。不能应用或导出。':
+      state.readOnly?'\n本轮仅查询已有清单，调用 describe_imaging_data({})。禁止改变条件、重新盘点或请求导出。':'')
     return {...decision,messages:[...decision.messages,instructions(content,state.kind)]}
   })
   function denial(exec) {
@@ -162,7 +179,8 @@ export function registerImagingTurns(ctx,catalog) {
     // A model may also discover the skill without the language shortcut.
     if(local(agent)&&!active.has(agent.session)&&(definitions.has(name)||
         name==='skill'&&exec.arguments?.name===skillName)) {
-      const state=arm(agent,undefined,{kind:'fallback'})
+      const scope=scopes.get(agent.session)
+      const state=arm(agent,scope?.turn,scope?.intent??{kind:'fallback'})
       if(name==='skill')state.skillCall=exec
     }
     const denied=denial(exec)
@@ -170,9 +188,12 @@ export function registerImagingTurns(ctx,catalog) {
   },{prepend:true})
   ctx.tools.guard(denial)
   ctx.on('session/event',(session,event)=>{
-    if(event.type==='turn/end')release(session,event.data.turn)
+    if(event.type==='turn/end'){
+      if(scopes.get(session)?.turn===event.data.turn)scopes.delete(session)
+      release(session,event.data.turn)
+    }
   })
-  ctx.on('agent/disposed',({agent})=>release(agent.session),{global:true})
+  ctx.on('agent/disposed',({agent})=>{scopes.delete(agent.session);release(agent.session)},{global:true})
   ctx.effect(()=>()=>{for(const session of active.keys())release(session)})
   return {definitions,current:session=>active.get(session)}
 }
