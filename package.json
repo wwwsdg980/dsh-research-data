@@ -1,7 +1,7 @@
 {
   "name": "dsh-research-data",
   "version": "0.5.0",
-  "description": "影像数据检查 · 按病例整理序列、核对缺项、复核标注并导出清单",
+  "description": "影像数据集盘点 · 按研究编号整理影像和分割标注，对照课题名单核对缺项，按研究条件筛选并导出清单。",
   "private": true,
   "license": "MIT",
   "author": "wwwsdg980",
@@ -15,7 +15,8 @@
     ".": "./index.mjs",
     "./client": "./client.js",
     "./package.json": "./package.json",
-    "./icon": "./icon.svg"
+    "./icon": "./icon.svg",
+    "./locale/*.json": "./locale/*.json"
   },
   "files": [
     "index.mjs",
@@ -32,6 +33,7 @@
     "engine/*.py",
     "demo-data",
     "icon.svg",
+    "locale/*.json",
     "requirements.txt",
     "README.md",
     "LICENSE",

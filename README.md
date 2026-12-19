@@ -1,8 +1,8 @@
-# DSH Research Data · 影像数据检查
+# 影像数据集盘点 · Imaging Dataset Inventory
 
 **收到一批科研影像，哪些资料要补交？如果这次只分析 T2，哪些影像和标注能配对？**
 
-DSH Research Data 是为医学影像研究者开发的 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 插件。它把影像目录、分割标注（Mask）和课题名单整理成一份本地只读清单。研究者可以查到每个编号对应的文件，Agent 可以在同一会话里沿用清单，按新的研究条件继续筛选。
+「影像数据集盘点」是为医学影像研究者开发的 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 插件。它把影像目录、分割标注（Mask）和课题名单整理成一份本地只读清单。研究者可以查到每个编号对应的文件，Agent 可以在同一会话里沿用清单，按新的研究条件继续筛选。
 
 [Windows 安装](#windows-快速开始) · [试用合成示例](#试用合成示例) · [查看导出的 CSV](./docs/t2-review.csv) · [产品设计](./docs/产品与交互.md) · [使用指南](./docs/使用指南.md)
 
@@ -52,7 +52,7 @@ DSH Research Data 是为医学影像研究者开发的 [DeepSeek Harness](https:
    (Get-Location).Path
    ```
 
-2. 在 DSH 左栏打开 **插件 → 添加插件**（或「安装第三方插件」），把最后一行输出的完整目录路径粘贴到包名框，点击「安装」和「立即启用」。按提示重启，安装后请保留该目录。
+2. 在 DSH 左栏打开 **插件 → 添加插件**（或「安装第三方插件」），把最后一行输出的完整目录路径粘贴到包名框，点击「安装」和「立即启用」。按提示重启，安装后请保留该目录。插件显示为「影像数据集盘点」，安装包名为 `dsh-research-data`。
 3. 新建标准模式会话，输入 `/imaging 示例`。右栏显示「应收 9 组」即可开始。若右栏已关闭，点击会话右上角的「影像清单」图标。
 
 [浏览器试用、安装排错和开发测试](./docs/使用指南.md)

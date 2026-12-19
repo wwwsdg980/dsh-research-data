@@ -144,7 +144,7 @@ const mock=http.createServer(async(req,res)=>{
     const data=JSON.parse(Buffer.concat(bytes))
     const tools=(data.tools||[]).map(t=>t.function?.name)
     const {name,args,reply,prompt}=turns[current]
-    let call,content='影像资料检查'
+    let call,content='核对 T2 标注'
     const id=++serial
     if(tools.length){
       firstRequest[current]??=requestFacts(data.messages,tools,prompt)

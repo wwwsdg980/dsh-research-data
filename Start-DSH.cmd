@@ -24,7 +24,7 @@ set "npm_config_offline=true"
 if not exist "%DSH_HOME%" mkdir "%DSH_HOME%"
 if not exist "%DSH_HOME%" goto fail
 pushd "%DSH_HOME%" || goto fail
-echo Setting up local Research Agent demo...
+echo Setting up local Imaging Dataset Inventory demo...
 call "%DSHCLI%" plugin --profile web add "%PLUGIN%"
 if errorlevel 1 goto failedpop
 if /i "%~1"=="--verify" (

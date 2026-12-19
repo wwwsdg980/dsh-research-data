@@ -39,8 +39,9 @@ async function go(){
     const find=t=>page.getByText(t,{exact:true})
     try{ await find('继续').click({timeout:2300}) }catch{}
     try{ await find('开始使用').waitFor({timeout:2000});await page.keyboard.press('Escape');await find('开始使用').waitFor({state:'hidden',timeout:1200}) }catch{}
-    await page.getByText('影像数据检查',{exact:true}).first().click()
+    await page.getByText('影像数据集盘点',{exact:true}).first().click()
     const scope=page.locator('.rd-root')
+    await scope.getByRole('heading',{name:'影像数据集盘点',exact:true}).waitFor()
     await scope.locator('tbody tr').first().waitFor()
     await scope.locator('img.overlay').waitFor()
     await page.screenshot({path:'dsh-main.png'})

@@ -4,6 +4,7 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const {useState: state, useEffect: effect, useRef: ref} = React
     const css = CSS_PLACEHOLDER
+    const pluginTitle = '影像数据集盘点'
     const demo = {source:'demo',title:'内置合成示例',required:['T1','T2'],maskFor:'T2',manifest:'expected.csv',sub:''}
     const known = ['T1','T1C','T2','T2F','T1CE','FLAIR','DWI','ADC','CT','PET']
     const paths = {
@@ -85,7 +86,7 @@ window.__ModuleLoader__.load({
       const blob=new Blob(['\uFEFF'+lines.map(l=>l.map(csvCell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'})
       const el=document.createElement('a')
       el.href=URL.createObjectURL(blob)
-      el.download='影像检查_'+(cfg.source==='demo'?'合成示例_':'')+new Date().toISOString().slice(0,10)+'.csv'
+      el.download=pluginTitle+'_'+(cfg.source==='demo'?'合成示例_':'')+new Date().toISOString().slice(0,10)+'.csv'
       document.body.append(el);el.click();el.remove();setTimeout(()=>URL.revokeObjectURL(el.href),30000)
     }
     function Options({call,config,close,submit,busy,err}){
@@ -321,7 +322,7 @@ window.__ModuleLoader__.load({
       return <div className="rd-root">
         <style>{css}</style>
         <div className={'rd-frame '+(onRight?'right':'')}>
-          <header><div className="row brand"><span className="logo"><Icon size={23}/></span><div><h1>影像数据检查</h1><div className="strap">RESEARCH AGENT　/　DATA</div></div></div>
+          <header><div className="row brand"><span className="logo"><Icon size={23}/></span><div><h1>{pluginTitle}</h1><div className="strap">IMAGING DATASET INVENTORY</div></div></div>
             <div className="row buttons">
              <button onClick={()=>{fail('');open(true)}} disabled={busy}><Icon n="folder"/>选择数据</button>
              <button className="accent" onClick={()=>exportList(data,cfg,manual)} disabled={busy||!data?.cases.length}><Icon n="upload"/>导出清单</button>
@@ -380,7 +381,7 @@ window.__ModuleLoader__.load({
         const id='research-data'
         registerSession(ctx,call,Report)
         ctx.slots.inject('main',()=>ctx.slots.register({name:'main',key:id},()=> <Page call={call}/>))
-        ctx.slots.inject('sidebar.panellist',()=>ctx.slots.register({name:'sidebar.panellist',id,order:28,label:()=>'影像数据检查'},()=> <Icon size={18}/>))
+        ctx.slots.inject('sidebar.panellist',()=>ctx.slots.register({name:'sidebar.panellist',id,order:28,label:()=>pluginTitle},()=> <Icon size={18}/>))
       }
     }
   }

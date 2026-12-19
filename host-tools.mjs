@@ -27,8 +27,8 @@ export function localSession(ctx, agent, signal) {
   signal.throwIfAborted()
   const session = agent?.session
   check(typeof session?.id === 'string' && session.id && session.header?.origin !== 'subagent',
-    '请在当前 DSH 主会话使用影像数据检查。')
-  check(!ctx.workingDirectory.host?.(session), '影像数据检查只支持本机工作区。')
+    '请在当前 DSH 主会话使用「影像数据集盘点」。')
+  check(!ctx.workingDirectory.host?.(session), '「影像数据集盘点」只支持本机工作区。')
   return session
 }
 function inside(base, target) {
@@ -274,7 +274,7 @@ export function registerTools(ctx, manager, turns) {
         let turn
         try {
           const session = localSession(ctx, exec.agent, exec.signal)
-          check(!exec.host, '请在本机会话中使用影像数据检查。')
+          check(!exec.host, '请在本机会话中使用「影像数据集盘点」。')
           validateArgs(args, params)
           check(required.every(k=>Object.hasOwn(args,k)),'请补齐工具的必填参数。')
           turn=turns?.current(session)

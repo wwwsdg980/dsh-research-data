@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Imaging Dataset Inventory",
+    "description": "Group medical images and segmentation masks by study ID, check for missing data against a roster, and export filtered lists."
+  }
+}
