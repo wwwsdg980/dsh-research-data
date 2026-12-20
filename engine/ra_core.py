@@ -23,6 +23,8 @@ MAX_DATA_BYTES = 256 * 1024**2
 MASK_TOKENS = {"mask", "masks", "seg", "segmentation", "segmentations", "label",
                "labels", "roi", "rois", "dseg", "labelstr", "annotation", "annotations",
                "勾画", "标注", "分割", "掩膜"}
+CANDIDATE_WORDS = {"瘤体", "病灶", "肿瘤", "瘤周", "tumor", "tumour", "lesion",
+                   "contour", "轮廓", "靶区"}
 COLLECTION = MASK_TOKENS | {"image", "images", "img", "imgs", "imagestr", "imagests",
                             "scans", "dicom", "nifti", "影像", "图像", "原图"}
 MODALITIES = {"T1", "T1C", "T1CE", "T2", "T2F", "FLAIR", "DWI", "ADC", "CT",
@@ -107,6 +109,16 @@ def tokens(stem: str) -> list[str]:
     return [t for t in re.split(r"[_\-. ]+", stem.casefold()) if t]
 
 
+def role_word(term):
+    """Only a complete distance-qualified ROI token can match the general term."""
+    return "瘤周" if re.fullmatch(r"瘤周[0-9]+(?:mm|毫米)", term) else term
+
+
+def role_words(stem):
+    words = set(tokens(stem))
+    return words | {role_word(word) for word in words}
+
+
 def file_visits(stem):
     """Separate study dates and visits even when recorded only in a filename."""
     return tuple(visit_key(m[1]) for m in _VISIT_IN_FILENAME.finditer(stem))
@@ -129,7 +141,8 @@ def filename_id(stem, aliases=ALIASES, mask_tokens=MASK_TOKENS, extra=()):
     prefix = stem[:boundary.start()] if boundary else stem
     for part in re.finditer(r"[^-_. ]+", prefix):
         term = part[0].casefold()
-        if (term in COLLECTION or term in mask_tokens or term in PHASES or
+        if (term in COLLECTION or term in mask_tokens or role_word(term) in mask_tokens or term in PHASES or
+                (part.start() and part.end() == len(prefix) and role_word(term) in CANDIDATE_WORDS) or
                 term in {"volume", "original", "raw", "restored", "scan"} or
                 modality(term, extra, aliases)):
             prefix = prefix[:part.start()].rstrip("-_. ")
@@ -189,9 +202,10 @@ def describe(rel: str, extra=(), *, aliases=ALIASES, mask_tokens=MASK_TOKENS):
     stem = re.sub(r"\.(nii(?:\.gz)?|dcm|dicom)$", "", parts[-1], flags=re.I)
     names = tokens(stem)
     folders = parts[:-1]
-    is_mask = bool(set(names) & mask_tokens) or any(
+    mask_words = {t for t in names if t in mask_tokens or role_word(t) in mask_tokens}
+    is_mask = bool(mask_words) or any(
         d.casefold() in mask_tokens for d in folders)
-    key = "_".join(t for t in names if t not in mask_tokens | {"restored"})
+    key = "_".join(t for t in names if t not in mask_words | {"restored"})
     mod = modality(stem, extra, aliases)
     if not mod:
         mod = next((m for d in reversed(folders) if (m := modality(d, extra, aliases))), "")

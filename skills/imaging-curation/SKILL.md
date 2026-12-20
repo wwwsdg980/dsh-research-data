@@ -27,6 +27,7 @@ description: 理解和纠正科研影像目录、病例、序列、标注和标�
 5. 组织、器官、病灶名称和二值分布只能提示用途。遇到用途未明、标注候选或病例下反复出现的未知目录，先盘点再主动问一个关键问题。可问「每个病例下的三种子目录分别代表什么？」。不编造原词或让用户解释代号。未获确认时省略用途和期相规则。非标准序列别名用 aliases。
    - 病例下反复出现同一组陌生子目录时，未解释前先按 caseLevel=0、labelLevel=0、sequenceLevel=0 自动盘点，询问子目录含义。用户解释后重新探查并调用整理工具，用 phaseRules 逐项传 level、用户给出的原名 folder 和期相 phase（plain 平扫、arterial 动脉、venous 静脉、portal 门脉、delayed 延迟）。不能按词码顺序猜原名。目录纠正不证明同次检查。
    - 用户限定某些文件时，用 roleRules 指定用户提供的文件名用词 word 或本次唯一匹配候选的 code，role 取 mask 或 image。保留用户指定的 phase、目录 level 和 folder，多项取交集。仅确认动脉期的某词时用 phase=arterial，禁止把这个词加入全局 maskCodes。不能表达范围时保留待确认。用工具返回的文件和候选数核对结果。
+   - 瘤周候选可能包含多种距离。用户指定某种距离时保留完整 word，如「瘤周5mm」。只在确认全部瘤周文件时使用通用词「瘤周」或 PERITUMOR。
    - 撤销刚才的语义纠正时，重新探查，整理时只传 layoutId、原 caseLevel、原 labelLevel 和 undoCorrection=true。只撤销特定规则可在相同范围传 auto。右栏手工指定影像的撤销在原复核处进行。
 6. 用户纠正层级、分组、划分或文件用途时，重新探查同目录后调整，不改研究要求。训练、验证、测试分别对应 train、validation、test。标准命名只传 splitLevel。若用户明确指定了非标准目录顺序，按右栏顺序传 splitOrder。改为数据划分时使用 labelLevel=0 取消错认的疾病标签，取消已有划分用 splitLevel=0。未修改的序列层、别名和标注词省略，明确清除时传 0 或空数组。
 同一目录只修改归组方式时，省略 `required`、`maskFor`、`manifest`、`labelColumn`，保留原课题要求和名单。取消整套课题要求传 `clearRequirements=true`，仅取消指定标注要求传 `clearMaskFor=true`。恢复全部仅清除临时筛选。新目录不带入之前的要求和人工指定。若返回 `reviewReset=true`，提醒用户在右栏重新确认。
@@ -51,7 +52,8 @@ description: 理解和纠正科研影像目录、病例、序列、标注和标�
 - 病例号为文件名前缀时使用 `caseLevel=-1`，保留完整编号。已有标准布局需要保留引擎的自动分组时使用 0。
 - DICOM 目录末层 UID 是序列编号样式。对 CASE/UID 布局用 caseLevel=1、labelLevel=0、sequenceLevel=0，继续调用整理工具。工具会按 DICOM 头的序列标识清点，同层 NIfTI 标注另计。即使有零字节文件也要完成其余数据的盘点。
 - DICOM 文件数、序列套数、模态种类、涉及病例组数分别说明。用 dicomModalities 报告 CT、MR 等模态，不能把序列数当作模态数。原始序列描述只在右栏可见。不能根据目录名或序列号猜测增强期相、像素完整性或空间配对。报告零字节文件数和涉及的组数，不能把零字节标注当成无前景。
-- 询问 DICOM 阅片时，区分支持逐层预览的套数 dicomPreviewableSeries、与 DICOM 几何一致的标注份数 dicomOverlayMasks 和涉及的病例组数 dicomOverlayCases。按「能叠加 Mask 的 DICOM 病例」筛选时用 issue=dicom_overlay。右栏选病例和序列，在图上滚轮翻片，点击标注切换。文件头核对通过不能证明像素完整或解剖对齐。
+- DICOM 阅片分别报可预览套数 dicomPreviewableSeries、已确认用途的叠加份数与组数 dicomOverlayMasks / dicomOverlayCases，以及用途待确认的试叠加份数与组数 dicomCandidateOverlays / dicomCandidateGroups。正式标注筛选用 issue=dicom_overlay，候选试叠加用 issue=dicom_candidate。正式标注为零而存在候选时，提示点「查看叠加」切换序列和候选，向用户核实用途。不能把试叠加算作科研配对。
+- 盘点会自动按完整编号匹配第一层符合条件的 CSV。先看 tableMatched、tableFilled 和实收字段覆盖。二值 label 仅在本机右栏展示，不猜测分组含义，不用姓名或行序拼表。
 - 仅解释结构时可以停在探查。需要整理时，以本地执行返回的计数为准，模板中的出现次数不能替代真实病例数。
 
 ## 连续筛选和研究条件

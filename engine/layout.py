@@ -4,7 +4,8 @@ from pathlib import PurePosixPath
 
 from ra_core import (ALIASES, CASE_PATTERN, CASE_PREFIX, COLLECTION, MASK_TOKENS,
                      MODALITIES, PHASES, TIMEPOINT, acquisition, describe, file_subjects, file_visits,
-                     filename_id, folder_series_identity, modality, series_scope, series_variant, tokens, visit_key)
+                     filename_id, folder_series_identity, modality, role_words, series_scope, series_variant,
+                     tokens, visit_key)
 
 
 def series_case(parent, rules=None):
@@ -128,7 +129,7 @@ class Layout:
         if not self.roles:
             return []
         path = PurePosixPath(rel)
-        words = tokens(re.sub(r'\.nii(?:\.gz)?$', '', path.name, flags=re.I))
+        words = role_words(re.sub(r'\.nii(?:\.gz)?$', '', path.name, flags=re.I))
         folders, phase = set(enumerate(path.parent.parts, 1)), self.phase(rel)
         return [r for r in self.roles if r[1] in words and (not r[0] or r[0] in folders)
                 and (not r[2] or r[2] == phase)]

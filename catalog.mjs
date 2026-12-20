@@ -23,7 +23,7 @@ export function preparePreviews(scan) {
   const cases=scan.cases.map(({reviewSource,...c})=>{
     if(reviewSource) reviews.set(c.id,reviewSource)
     const local=new Map()
-    const images=c.images.map(({stackKey,...image})=>{
+    const images=c.images.map(({stackKey,dicomKey,...image})=>{
       if (image.format==='DICOM') {
         image.previewable=image.previewable===true && digest(stackKey)
         if (!image.previewable) return image
@@ -31,6 +31,18 @@ export function preparePreviews(scan) {
       local.set(image.path,{id:c.id,stackKey:image.format==='DICOM'?stackKey:'',masks:new Map()})
       return image
     })
+    function grantOverlay(row,key) {
+      const target=local.get(row.dicomImage)
+      if (target?.stackKey && digest(key)) target.masks.set(row.path,{dicomKey:key})
+      else delete row.dicomImage
+    }
+    // A candidate often precedes its stack. Resolve grants only after indexing
+    // every series in this case. Never promote a trial overlay to a study or Mask.
+    for (const [i,image] of images.entries()) {
+      if (image.format==='NIfTI' && image.maskCandidate && image.candidateNonzero>0)
+        grantOverlay(image,c.images[i].dicomKey)
+      else delete image.dicomImage
+    }
     const masks=c.masks.map(({dicomKey,...mask})=>{
       const nifti=local.get(mask.image)
       if (nifti && !nifti.stackKey) {
@@ -40,9 +52,7 @@ export function preparePreviews(scan) {
       }
       // A folder hint alone never authorizes an overlay. A valid DICOM
       // pairing is independent of the mask's NIfTI status (including limit).
-      const dicom=local.get(mask.dicomImage)
-      if (dicom?.stackKey && digest(dicomKey)) dicom.masks.set(mask.path,{dicomKey})
-      else delete mask.dicomImage
+      grantOverlay(mask,dicomKey)
       return mask
     })
     for (const [image,grant] of local) previews.set(image,grant)
@@ -154,6 +164,7 @@ function count(cases) {
   const r = {pass:0, miss:0, review:0, images:0, masks:0, maskCheckCounts:{}, maskCases:0, usableMaskCases:0,
     dicomSeries:0, dicomFiles:0, dicomCases:0, dicomModalities:{},
     dicomPreviewableSeries:0, dicomOverlayMasks:0, dicomOverlayCases:0,
+    dicomCandidateOverlays:0, dicomCandidateGroups:0,
     emptyDicom:0, emptyNifti:0, zeroByteCases:0, zeroOnlyCases:0, invalidDicom:0, invalidDicomCases:0,
     overLimitMasks:0, overLimitImages:0, overLimitCases:0,
     labelCases:0, tableLabels:0, tableMatched:0, tableUnmatched:0, tableBlank:0, tableFilled:0,
@@ -182,6 +193,9 @@ function count(cases) {
       if (dicomModalities.includes(m)) r.dicomModalities[m]=(r.dicomModalities[m]||0)+1
     }
     if (dicom) r.dicomCases++
+    const candidates=c.images.filter(i=>i.maskCandidate && i.dicomImage).length
+    if(candidates) r.dicomCandidateGroups++
+    r.dicomCandidateOverlays+=candidates
     const overlays=c.masks.filter(m=>m.dicomImage).length
     if(overlays) r.dicomOverlayCases++
     r.dicomOverlayMasks+=overlays
@@ -341,6 +355,10 @@ export function createCatalog(engine, safeRoot, demo) {
       // A named case in a scoped correction cannot silently become a
       // cohort-wide rule. Compare locally, without exposing names to tools.
       if(requestText && (plan.roleRules?.length || plan.maskCodes?.length)) {
+        if(/瘤周[0-9]+(?:mm|毫米)/i.test(requestText) &&
+            (plan.maskCodes?.some(k=>draft.dictionary.get(k)==='瘤周') ||
+             plan.roleRules?.some(r=>r.word==='瘤周'||r.concept==='PERITUMOR'||draft.dictionary.get(r.code)==='瘤周')))
+          throw new LayoutError('用户指定了瘤周距离，请用完整文件名词限定范围，不能扩大到全部瘤周文件。')
         const level=old?.caseLevel || layout.caseLevel
         const names=new Set(draft.groups.find(g=>g.level===level)?.names)
         if(previous) for(const c of previous.data.cases) names.add(c.id.split('/')[level>0?level-1:0])
@@ -618,6 +636,16 @@ export function createCatalog(engine, safeRoot, demo) {
         missingLabels:b.data.cases.filter(c=>has(c,'missing_label')).length,
         labelFields:b.data.labelFields, warnings:b.data.warnings, expectedCount:b.data.expectedCount,
         received:b.data.cases.filter(received).length,
+        // Only the local pane receives the distribution, and only for
+        // columns already checked as binary across the whole table.
+        binaryLabels:b.data.labelFields.map((_,j)=>{
+          const counts=[0,0]
+          for (const c of b.data.cases) {
+            const value=c.tableValues?.[j]
+            if (received(c) && c.tableLabels?.[j] && (value==='0'||value==='1')) counts[Number(value)]++
+          }
+          return counts[0]+counts[1] ? counts : null
+        }),
         receivedCoverage:b.data.labelFields.map((_,j)=>b.data.cases.filter(c=>received(c)&&c.tableLabels?.[j]).length),
         coverage:b.data.labelFields.map((_,j)=>b.data.cases.filter(c=>c.tableLabels?.[j]).length)}
     }
@@ -633,7 +661,7 @@ export function createCatalog(engine, safeRoot, demo) {
       if (p.paired) return filter({sessionId,filter:{paired:p.paired},signal})
       if (['HGG','LGG'].includes(p.status)) return filter({sessionId,filter:{folderGroup:p.status},signal})
       if (['missing_observed','duplicate_source_id','grid_mismatch','crop_candidate','usable_mask','invalid_image',
-        'unmatched_mask','missing_directory_label','zero_byte','zero_only','volume_limit','invalid_dicom','dicom_inventory','dicom_overlay'].includes(p.status))
+        'unmatched_mask','missing_directory_label','zero_byte','zero_only','volume_limit','invalid_dicom','dicom_inventory','dicom_overlay','dicom_candidate'].includes(p.status))
         return filter({sessionId,filter:{issue:p.status},signal})
       check(['pass','miss','review','all'].includes(p.status),'清单已更新，请重试。')
       return filter({sessionId,filter:{status:p.status},signal})

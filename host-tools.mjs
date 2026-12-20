@@ -12,7 +12,7 @@ const demo = fileURLToPath(new URL('./demo-data', import.meta.url))
 const issues = ['missing_modality', 'missing_mask', 'absent_case', 'extra_case', 'no_mask',
   'empty_mask', 'invalid_mask', 'invalid_image', 'invalid_dicom', 'zero_byte', 'zero_only', 'volume_limit', 'grid_mismatch',
   'unmatched_mask', 'ambiguous_mask', 'multiple_images', 'multiple_masks',
-  'unknown_modality', 'unclassified', 'dicom_inventory', 'dicom_overlay', 'missing_label', 'has_label', 'has_mask',
+  'unknown_modality', 'unclassified', 'dicom_inventory', 'dicom_overlay', 'dicom_candidate', 'missing_label', 'has_label', 'has_mask',
   'complete_modalities','mask_foreground','usable_mask','missing_observed','duplicate_source_id','crop_candidate',
   'has_directory_label','missing_directory_label','mask_candidate','unknown_role','identity_conflict','sidecar','split_overlap','unmatched_table',
   'usable_image','verified_pair','repeated_patient','pending_study']
@@ -276,6 +276,7 @@ const counts = ['total', 'shown', 'pass', 'miss', 'review']
 const optionalCounts = [...researchFields,...sidecarFields,'files', 'received', 'completeModalities', 'unclassified', 'images','directoryLabels','directoryClasses','manualCount',
   'dicomSeries','dicomFiles','dicomCases','emptyDicom','emptyNifti','zeroByteCases','zeroOnlyCases','invalidDicom','invalidDicomCases',
   'dicomPreviewableSeries','dicomOverlayMasks','dicomOverlayCases','overLimitMasks','overLimitImages','overLimitCases',
+  'dicomCandidateOverlays','dicomCandidateGroups',
   'masks', 'maskCases', 'usableMaskCases', 'labelCases', 'inventoryGroups', 'imageErrors',
   'tableMatched','tableUnmatched','tableFilled','tableBlank','pendingLevel','branchesPerCase',
   'maskErrors', 'emptyMasks', 'gridMismatch', 'unmatchedMask', 'unknownSeries', 'completeObserved',
@@ -410,6 +411,7 @@ const meaning = 'total 和 files 是整批组数和文件数，shown 是当前�
   'files 已剔除辅助文件，sidecarNifti、sidecarDicom 是影像扩展名下另行排除的疑似辅助文件，sidecarFolders 按一级目录计。' +
   'dicomPatients 是可区分的患者编号数，dicomStudies 是已核实的检查数，均非目录数。mixedCandidateGroups、niftiOnlyCandidateGroups、dicomOnlyCandidateGroups 按扩展名，mixedGroups、niftiOnlyGroups、dicomOnlyGroups 剔除辅助文件后统计。sidecarOnlyGroups 是只有辅助文件的组数，phaseConflicts 是期相线索冲突组数。' +
   'niftiHeaders 为头可读份数，readableNifti 为读取通过份数，均含标注和疑似标注。maskCandidates 是尚未确认用途的文件，不计入 images 和 masks，candidateNamed 和 candidateBinary 是其中按名称和二值内容提示的重叠计数。' +
+  'dicomCandidateOverlays 和 dicomCandidateGroups 为可在右栏随对应 DICOM 试叠加的疑似标注份数和组数（筛选 dicom_candidate）。请区分试叠加和已确认标注，不能因 masks 为零就说没有可叠加文件。' +
   'usableImageGroups 有用途明确并通过检查的底图，DICOM 能预览不代表可入选。unknownRoles 为其他用途未明文件。confirmedPairGroups 至少一份非空且空间核对通过。dualPhaseStudies 是同次检查动静脉期均有底图的检查数，dualPhaseGroups 是涉及组数，pairedPhaseGroups 还需同次分别配对。pendingStudyGroups 不能确认同次，separateStudyGroups 分属不同检查。' +
   'splitOverlapGroups 是训练验证测试间编号重叠风险组数，splitUnknown 表示未定划分，repeatedPatientGroups 是同一患者编号跨组的组数。distinctShapes、distinctSpacings 按可用底图统计不同尺寸、间距数量。不能宣称已能训练或提取组学。' +
   'pendingLevel 表示该层目录含义待定，每例子目录数只看 branchesPerCase，不能由文件组合推算。询问各目录含义。batch 中的 pass、miss、review、pairedCounts 始终按整批统计，外层同名字段按当前筛选统计。查询整批无需清空筛选。' +
@@ -522,7 +524,7 @@ export function registerTools(ctx, manager, turns) {
   }
   register('inspect_imaging_data',
     '用于内置示例或用户明确要求按默认命名规则直接盘点的影像目录。初次整理新目录优先调用 probe_imaging_layout。' +
-    '按固定文件名发现唯一病例表。用户只要求盘点时仅传 path。仅用户明确提出检查标准时才设置必需序列、标注目标、应收名单或核对列。' +
+    '自动核对常用表名，或按编号精确关联根目录 CSV 标签表。用户只要求盘点时仅传 path。仅用户明确提出检查标准时才设置必需序列、标注目标、应收名单或核对列。' +
     '若是在 /imaging 后询问现有清单，请调用 describe_imaging_data。' +
     '内置示例仅传 path=demo 时按 T1、T2、T2 标注和 expected.csv 检查。工作区外只用用户明确给出的本机绝对路径。若未授权，告知用户并停止，不要操作电脑或运行其他命令。',
     scanParams, async (args, exec, sessionId) => {

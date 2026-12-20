@@ -39,8 +39,11 @@
 .rd-report .rd-removed>div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr) auto;align-items:center;gap:8px;padding:6px 0;overflow-wrap:anywhere}
 .rd-report .rd-review{font-size:12px;height:26px;padding:0 8px;background:var(--light);color:var(--teal);border-color:#b8ded4}
 .rd-report .rd-origin{font-size:12px;color:#71501c;background:#fff6e6;border-radius:8px;padding:7px 10px}
-.rd-report .rd-trial-toggle[aria-checked=true] i{background:#c58523}
-.rd-report .viewer .rd-trial-label{padding:3px 6px;color:#ffe6a7;background:#643800e6;border:1px solid #efb957;border-radius:5px;font-size:12px;font-weight:600}
+.rd-root .rd-trial-toggle[aria-checked=true] i{background:#c58523}
+.rd-root .viewer :is(.rd-trial-label,.rd-candidate-label){padding:3px 6px;color:#ffe6a7;background:#643800e6;border:1px solid #efb957;border-radius:5px;font-size:12px;font-weight:600}
+.rd-root .rd-local-label,.rd-report .rd-case small.rd-local-label{display:block;color:#365f90;font-size:12px;font-weight:600}
+.rd-report .rd-masks button.rd-overlay-candidate{color:#895514;border:1px dashed #e8cea1}
+.rd-report .rd-masks button.rd-overlay-candidate[aria-pressed=true]{background:#fff5db;border-color:#d99d46}
 .rd-report .rd-removed>div+div{border-top:1px solid var(--bd)}
 .rd-report .rd-conditions{padding:10px 14px}
 .rd-report .rd-research>*+*{border-top:1px solid var(--bd)}
@@ -142,7 +145,7 @@
 .rd-report .rd-readout .rd-current{flex:1 1 100px;font-size:12px}
 .rd-report .rd-readout .viewer{height:clamp(200px,min(49vh,60cqw),680px)}
 .rd-report .rd-masks{margin:10px;padding:12px}
-.rd-report .inspector .rd-masks{margin:0;padding:0;border:none;box-shadow:none;max-height:125px;overflow:auto}
+.rd-report .inspector .rd-masks{margin:0;padding:0;border:none;box-shadow:none;max-height:170px;overflow:auto}
 .rd-report .inspector .rd-masks h2{font-size:12px;margin:0 0 5px}
 .rd-report .inspector .rd-masks button{min-height:30px;padding:5px 8px}
 .rd-report .rd-unbound{font-size:12px;margin:10px;padding:12px;overflow-wrap:anywhere;color:var(--muted)}

@@ -1,5 +1,5 @@
     const buckets={all:'全部',pass:'未见异常',miss:'有缺项',review:'待复核'}
-    Object.assign(title,{complete_modalities:'必需序列均有',mask_foreground:'Mask 有前景',usable_mask:'有可叠加标注',dicom_overlay:'DICOM 可叠加 Mask',
+    Object.assign(title,{complete_modalities:'必需序列均有',mask_foreground:'Mask 有前景',usable_mask:'有可叠加标注',dicom_overlay:'DICOM 可叠加 Mask',dicom_candidate:'DICOM 可试叠加',
       duplicate_source_id:'编号重复',missing_observed:'缺常见序列',crop_candidate:'疑似裁剪',
       has_directory_label:'有目录标签',missing_directory_label:'缺目录标签'})
     function filterLabel(f){
@@ -251,7 +251,10 @@
     function SeriesList({row:r,image,dicom,select,missing}){
       const studies=studiesOf(r)
       const sections=new Map()
-      for(const item of r.images){
+      // Verified overlay candidates are selectable inside their DICOM
+      // series, rather than repeated as standalone base-image sequences.
+      const sources=r.images.filter(i=>!isCandidateOverlay(i))
+      for(const item of sources){
         const key=item.studyKey||''
         if(!sections.has(key))sections.set(key,new Map())
         const group=sections.get(key)
@@ -259,17 +262,19 @@
         if(!group.has(phase))group.set(phase,[])
         group.get(phase).push(item)
       }
-      const hasPhase=r.images.some(phaseTitle)
+      const hasPhase=sources.some(phaseTitle)
       const nav=ref(null)
       effect(()=>{nav.current?.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest',inline:'nearest'})},[image])
       function button(s){
         const selected=s===image
         const name=short(s.path).replace(/\.nii(\.gz)?$/i,'')
+        const layers=isDicom(s)&&[r.masks.some(m=>m.dicomImage===s.path)&&'可叠加 Mask',
+          r.images.some(i=>isCandidateOverlay(i)&&i.dicomImage===s.path)&&'有候选层'].filter(Boolean).join(' · ')
         return isDicom(s)?<button key={s.path} className="rd-series" title={[s.seriesDescription,s.path].filter(Boolean).join(' · ')} aria-pressed={selected} onClick={()=>select(s)}>
           <strong>{s.modality||'DICOM'} · 第 {dicom.indexOf(s)+1} 套</strong>
           {!!s.seriesDescription&&<span className="rd-series-description">{s.seriesDescription}</span>}
           <small>{s.seriesNumber?'序列 '+s.seriesNumber:'DICOM'} · {s.fileCount} 个文件</small>
-          <small>{r.masks.some(m=>m.dicomImage===s.path)?'可叠加 Mask':s.previewable?'可预览':'仅序列头'}</small>
+          <small title={layers}>{layers||(s.previewable?'可预览':'仅序列头')}</small>
         </button>:<button key={s.path} className={unknownRole(s)?'rd-candidate':''} title={s.path} aria-pressed={selected} onClick={()=>select(s)}>
           <strong>{seriesTitle(s)}</strong>
           <small>{name===s.modality?'NIfTI':name}</small>
@@ -277,7 +282,7 @@
         </button>
       }
       return <div className="rd-sequences" ref={nav}>
-        <h2>{hasPhase?'期相与序列':dicom.length?'序列':'模态'} <small>{r.images.length}</small></h2>
+        <h2>{hasPhase?'期相与序列':dicom.length?'序列':'模态'} <small>{sources.length}</small></h2>
         {[...sections].map(([study,group])=><React.Fragment key={study}>
           {sections.size>1&&<div className="rd-study">{studyTitle(studies,{studyKey:study})}</div>}
           {[...group].map(([phase,items])=><React.Fragment key={phase}>
@@ -301,8 +306,8 @@
         ||r.images.find(i=>i.path===linked)||r.images.find(i=>i.format==='NIfTI')||r.images[0]
       const dicom=r.images.filter(isDicom)
       const dicomIndex=dicom.indexOf(image)
-      const bound=r.masks.filter(m=>image&&maskTarget(m)===image.path)
-      const nearby=r.masks.filter(m=>!maskTarget(m)&&m.dicomFolderHint&&m.dicomFolderHint===image?.path)
+      const bound=image?overlaysFor(r,image.path):[]
+      const nearby=isDicom(image)?nearbyFor(r,image.path):[]
       const pending=r.id==='未分组'?[]:r.masks.filter(needsPairing)
       const unbound=r.masks.filter(m=>!maskTarget(m)&&!m.dicomFolderHint&&!pending.includes(m))
       const applicable=pending.filter(m=>!unknownRole(image)&&(!m.studyKey||m.studyKey===image?.studyKey)&&
@@ -331,11 +336,12 @@
       const relevant=new Set([image?.path,...bound.map(m=>m.path)])
       const issues=r.issues.filter(i=>!i.file||relevant.has(i.file)||i.code==='zero_byte'||i.code==='invalid_dicom')
       const selectedMask=(selected?.id===r.id&&bound.find(m=>m.path===selected.mask))||bound[0]
-      const maskPicker=image&&(!isDicom(image)||!!bound.length)&&<section className="box rd-masks"><h2>{image.modality||'当前序列'} Mask <small>{bound.length}</small></h2>
+      const hasCandidates=bound.some(m=>m.maskCandidate)
+      const maskPicker=image&&(!isDicom(image)||!!bound.length)&&<section className="box rd-masks"><h2>{image.modality||'当前序列'} {hasCandidates?'叠加层':'Mask'} <small>{bound.length}</small></h2>
         {!bound.length&&<p className="note">当前序列没有已配对的 Mask</p>}
-        {bound.map(m=><button key={m.path} title={m.path}
+        {bound.map(m=><button key={m.path} title={m.path} className={m.maskCandidate?'rd-overlay-candidate':''}
           aria-pressed={m===selectedMask} onClick={()=>setSeries({id:r.id,path:image.path,mask:m.path})}>
-          <span>{short(m.path)}</span><small>{m.cropOffset?'疑似裁剪':maskStatus(m)}{m.labels?.length?' · 非零值 '+m.labels.slice(0,12).join('、')+(m.labels.length>12?' 等 '+m.labels.length+' 种':''):''}</small>
+          <span>{short(m.path)}</span><small>{m.maskCandidate?'候选 · 用途待确认':m.cropOffset?'疑似裁剪':maskStatus(m)}{m.labels?.length?' · 非零值 '+m.labels.slice(0,12).join('、')+(m.labels.length>12?' 等 '+m.labels.length+' 种':''):''}</small>
         </button>)}
       </section>
       const missing=data.config.required.filter(m=>!r.images.some(i=>!unknownRole(i)&&!i.phaseConflict&&i.format==='NIfTI'&&i.modality===m))
@@ -349,7 +355,7 @@
           <h2>病例 <small>{data.cases.length}</small></h2>
           <input type="search" aria-label="搜索病例" placeholder="查编号" value={query} onChange={e=>search(e.target.value)}/>
           {list.map(({item,i})=><button key={item.id} title={item.id+' · '+label(item)} aria-pressed={chosen===i} onClick={()=>pick(i)}>
-            <i className={'rd-dot '+group(item)}/><span>{item.id}{patientId(item)&&<small>{patientId(item)}</small>}</span></button>)}
+            <i className={'rd-dot '+group(item)}/><span>{item.id}{patientId(item)&&<small>{patientId(item)}</small>}<LocalLabels row={item} fields={data.labelFields}/></span></button>)}
           {!list.length&&<p className="note">未找到编号</p>}
           {list.length<options.length&&<p className="note">输入编号查找其他病例</p>}
         </div>}
@@ -361,7 +367,7 @@
             token={data.token} manual={data.manual||{}} labelFields={data.labelFields} total={data.cases.length} at={chosen} dicomIndex={dicomIndex}
             move={delta=>pick(chosen+delta)} focusTable={()=>pick(null)} call={preview}/>
           {!isDicom(image)&&!unknownRole(image)&&!trial&&maskPicker}
-          {!!nearby.length&&<section className="box rd-unbound"><h2>本序列同目录的 Mask · {nearby.length} 份</h2>
+          {!!nearby.length&&<section className="box rd-unbound"><h2>本序列无法叠加 · {nearby.length} 份</h2>
             {nearby.map(m=><div key={m.path}><b>{short(m.path)}</b>
               <p>{m.dicomReason||'仅在相同目录下，未验证空间对应关系，不能叠加。'}</p>
               {m.labels?.length?' · 非零值 '+m.labels.slice(0,12).join('、'):''}
@@ -505,6 +511,11 @@
           <button disabled={busy} onClick={e=>inspectRemoved({...item,label:step.label},e.currentTarget)}>复核 {item.id}</button>
         </div>
       }
+      const example=d.cases.findIndex(r=>r.images.some(isCandidateOverlay))
+      if(example>=0)return <div className="rd-next">
+        <span>当前 {d.filteredTotals.dicomCandidateGroups} 组可在 DICOM 上试叠加，标注用途待确认。</span>
+        <button disabled={busy} onClick={()=>pick(example)}>查看叠加</button>
+      </div>
       const row=d.cases.find(r=>group(r)==='review'||r.phaseChecks?.pendingStudy)||d.cases.find(r=>group(r)==='miss')
       if(!row)return null
       const reason=row.identityConflict?'编号冲突，需核对资料归属。':row.splitOverlap?studyRisks(row):
@@ -539,7 +550,8 @@
         ['identity_conflict','编号冲突',t.identityConflicts],['repeated_patient','患者编号重复',t.repeatedPatientGroups],
         ['split_overlap','跨集合重复',t.splitOverlapGroups],['pending_study','双期检查待核',t.pendingStudyGroups],
         ['zero_byte','零字节文件',t.zeroByteCases],['zero_only','仅零字节',t.zeroOnlyCases],['invalid_dicom','序列头异常',t.invalidDicomCases],['dicom_inventory','有 DICOM 序列',t.dicomCases],
-        ['dicom_overlay','DICOM 可叠加 Mask',t.dicomOverlayCases],['volume_limit','整卷未检查',t.overLimitCases],
+        ['dicom_overlay','DICOM 可叠加 Mask',t.dicomOverlayCases],['dicom_candidate','DICOM 可试叠加',t.dicomCandidateGroups],
+        ['volume_limit','整卷未检查',t.overLimitCases],
         ['crop_candidate','疑似裁剪',t.cropGroups],
         ['missing_observed','缺常见序列',d.missingObserved],['duplicate_source_id','编号重复',t.duplicateGroups],
         ['invalid_image','影像异常',t.imageErrors],['grid_mismatch','网格不符',t.gridMismatch],['unmatched_mask','未配对',t.unmatchedMask]].filter(a=>a[2])
@@ -565,6 +577,7 @@
           {!!labelFields.length&&<div className="rd-fact rd-table"><b>病例表</b><span>
             匹配 {t.tableMatched} 组 · 未匹配 {t.tableUnmatched} 组 · 匹配后字段未填 {t.tableBlank} 组
             <br/>{labelFields.map((f,j)=>f+' 已填 '+(d.receivedCoverage||d.coverage)[j]+'/'+d.received).join('　')}（按实收）
+            {d.binaryLabels?.map((counts,j)=>counts&&<React.Fragment key={j}><br/>{labelFields[j]} 0 有 {counts[0]} 组 · 1 有 {counts[1]} 组</React.Fragment>)}
           </span></div>}
           <details className="rd-breakdown">
           <summary>文件、检查与归组依据 <span>{d.fileCount} 个文件</span></summary>
@@ -576,7 +589,8 @@
           {!!t.dicomSeries&&<div className="rd-fact"><b>DICOM</b><span>
             {t.dicomPatients} 个患者编号 · {t.dicomStudies} 次检查 · {t.dicomSeries} 套序列
             <br/>{t.dicomFiles} 个文件读头成功 · {dicom.map(([k,v])=>k+' '+v+' 套').join('　')}
-            <br/>{t.dicomPreviewableSeries||0} 套支持逐层预览 · {t.dicomOverlayMasks||0} 份 Mask 可叠加
+            <br/>{t.dicomPreviewableSeries||0} 套支持逐层预览 · 已确认用途的 Mask 可叠加 {t.dicomOverlayMasks||0} 份
+            {!!t.dicomCandidateOverlays&&<><br/>{t.dicomCandidateGroups} 组有候选叠加，共 {t.dicomCandidateOverlays} 份。用途待确认，未计入配对。</>}
           </span></div>}
           {!!(t.images||t.masks||t.maskCandidates||t.unknownRoles)&&<div className="rd-fact"><b>NIfTI</b><span>
             读头成功 {t.niftiHeaders} 份 · 整卷可读 {t.readableNifti} 份 · 影像文件 {t.images} 份
@@ -644,18 +658,19 @@
             const seq=[...new Set(r.images.filter(img=>!isDicom(img)&&!unknownRole(img)).map(img=>img.modality||'NIfTI'))]
             const series=r.images.filter(isDicom)
             const candidates=r.images.filter(unknownRole)
+            const trials=candidates.filter(isCandidateOverlay).length
             if(series.length)seq.push('DICOM '+series.length+' 套 '+[...new Set(series.map(img=>img.modality||'未知'))].join('、'))
             const errors=fileProblemText(r.fileProblems)
             const overlays=r.masks.filter(m=>m.dicomImage).length
             const mask=!r.masks.length?(candidates.length?'':'无 Mask'):overlays?overlays+' 份 Mask 可叠加到 DICOM':
               r.masks.find(m=>m.state!=='ok')?maskStatus(r.masks.find(m=>m.state!=='ok')):'Mask 可叠加'
-            const table=r.tableLabels? r.tableLabels.every(Boolean)?'病例标签已填':'缺 '+labelFields.filter((_,j)=>!r.tableLabels[j]).join('、'):labelFields.length?'未匹配到表行':''
+            const table=r.tableLabels? r.tableLabels.every(Boolean)?labelFields.some((_,j)=>localValue(r,j)!==null)?'':'病例标签已填':'缺 '+labelFields.filter((_,j)=>!r.tableLabels[j]).join('、'):labelFields.length?'未匹配到表行':''
             const good=Object.entries(r.sequences).filter(([,v])=>v.paired).map(([m])=>m)
             const line=[splitTitle(r),studyRisks(r),r.absent?'未收到文件':seq.join(' / ')||'无可读底图',errors,
-              phaseCheck(r),r.sidecarCount&&'疑似辅助文件 '+r.sidecarCount+' 个',candidates.length&&'用途待确认 '+candidates.length+' 份',
+              phaseCheck(r),r.sidecarCount&&'疑似辅助文件 '+r.sidecarCount+' 个',candidates.length&&'用途待确认 '+candidates.length+' 份',trials&&'可试叠加 '+trials+' 份',
               !r.absent&&(r.images.length||r.masks.length)&&(good.length?'配对 '+good.join(' / '):mask),table].filter(Boolean).join(' · ')
             return <button className="rd-case" key={r.id} onClick={()=>pick(i)} disabled={busy}>
-              <span><strong title={r.id}>{r.id}</strong>{patientId(r)&&<small>PatientID {patientId(r)}</small>}<small title={line}>{line}</small></span>
+              <span><strong title={r.id}>{r.id}</strong>{patientId(r)&&<small>PatientID {patientId(r)}</small>}<LocalLabels row={r} fields={labelFields}/><small title={line}>{line}</small></span>
               {r.directoryLabel&&<span className="rd-class" title={'病例标签 · '+r.directoryLabel}>{r.directoryLabel}</span>}
               <span className={'tag '+group(r)}>{label(r)}</span><Icon n="next" size={14}/>
             </button>

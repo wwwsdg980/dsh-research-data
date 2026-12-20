@@ -30,7 +30,7 @@ const issues={
   invalid_dicom:'DICOM 序列头异常',zero_byte:'零字节文件',zero_only:'仅零字节',volume_limit:'超出读取上限',
   grid_mismatch:'网格不符',unmatched_mask:'标注未配对',ambiguous_mask:'配对待定',
   multiple_images:'多套影像',multiple_masks:'多份标注',unknown_modality:'模态待定',unclassified:'未分组',
-  dicom_inventory:'有 DICOM 序列',dicom_overlay:'DICOM 可叠加 Mask',missing_label:'病例表字段未填',
+  dicom_inventory:'有 DICOM 序列',dicom_overlay:'DICOM 可叠加 Mask',dicom_candidate:'DICOM 可试叠加',missing_label:'病例表字段未填',
   unmatched_table:'未匹配病例表记录',unknown_role:'文件用途待确认',
   has_label:'病例表标签已填',has_mask:'有标注',complete_modalities:'必需序列齐全',mask_foreground:'标注有前景',
   usable_mask:'可叠加标注',missing_observed:'缺常见序列',duplicate_source_id:'编号重复',crop_candidate:'疑似裁剪',
@@ -265,6 +265,7 @@ function issueMatches(c,code,b) {
     case 'mask_foreground': return c.masks.some(m=>m.labels?.length)
     case 'usable_mask': return c.masks.some(m=>m.state==='ok')
     case 'dicom_overlay': return c.masks.some(m=>m.dicomImage)
+    case 'dicom_candidate': return c.images.some(i=>i.maskCandidate && i.dicomImage)
     case 'crop_candidate': return c.masks.some(m=>m.cropOffset)
     default: return has(c,code)
   }

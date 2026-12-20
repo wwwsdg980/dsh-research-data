@@ -244,6 +244,39 @@ def _new_mask(rel):
     return {"path": rel, "image": "", "state": "unmatched", "shape": [], "labels": []}
 
 
+def _dicom_overlay(root, row, cid, rules, local_series):
+    """Authorize one local overlay. A candidate preview never establishes a study or a pair."""
+    rel = row["path"]
+    source = local_series.get(PurePosixPath(rel).parent)
+    if not source or cid == "未分组" or row.get("phaseConflict"):
+        return False
+    image, stack, patient = source
+    if (row.get("phase") and image.get("phase") and row["phase"] != image["phase"]):
+        return False
+    if not rules.dicom_compatible(rel, cid, stack.frames[0][1].study_date if stack else '',
+                                 patient if stack else ''):
+        return False
+    row["dicomFolderHint"] = image["path"]
+    if not stack:
+        row["dicomReason"] = image.get("previewIssue")
+    elif row["modality"] and row["modality"] != image["modality"]:
+        row["dicomReason"] = "标注与影像模态冲突。"
+    elif row.get("state") in ("invalid", "empty"):
+        row["dicomReason"] = "标注读取失败或无前景。"
+    elif row.get("maskCandidate") and not image["usable"]:
+        row["dicomReason"] = image.get("previewIssue") or "序列存在不完整切片，暂不试叠加。"
+    else:
+        bind_mask(root, stack, image["path"], row)
+        if row.get("dicomImage"):
+            if not row.get("maskCandidate"):
+                if image["usable"] and image.get("studyKey"):
+                    row["studyKey"] = image["studyKey"]
+                if row["state"] != "limit":
+                    row["state"] = "dicom"
+            return True
+    return False
+
+
 def _case_digest(root, entries):
     """Bind a review to the files and containing directories of one scanned group."""
     digest = hashlib.sha256()
@@ -395,7 +428,7 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra, *, des
                 item = items[0]
                 if (item["path"] not in conflicts and not item.get("phaseConflict") and not item.get("seriesConflict")
                         and not case.get("identityConflict")):
-                    local_series[folder] = item
+                    local_series[folder] = item, stacks.get(item["path"]), patient
     if any(problems.values()):
         case["fileProblems"] = problems
         if problems["emptyDicom"] or problems["emptyNifti"]:
@@ -415,6 +448,20 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra, *, des
     uncertain = sum(bool(r.get('maskCandidate')) for r in case["images"])
     if uncertain:
         _issue(case, "mask_candidate", f"{uncertain} 份 NIfTI 疑似标注，请确认用途。未自动作为底图或标注配对。")
+        # Name hints alone do not authorize a preview. The candidate scan has
+        # to reach the end of the data and find background plus one label.
+        # Another potential base may be in the same folder or in an "images"
+        # subfolder of the same acquisition. Don't choose between them.
+        other_bases = [im["path"] for im in case["images"]
+                       if im["format"] == "NIfTI" and not im.get("maskCandidate")]
+        base_folders = {PurePosixPath(path).parent for path in other_bases}
+        base_scopes = {scopes[path] for path in other_bases}
+        for proposal in case["images"]:
+            if (proposal.get("maskCandidate") and proposal.get("candidateNonzero")
+                    and not proposal.get("candidateCheckIncomplete")
+                    and scopes[proposal["path"]] not in base_scopes
+                    and PurePosixPath(proposal["path"]).parent not in base_folders):
+                _dicom_overlay(root, proposal, cid, pairing, local_series)
     by_mod = defaultdict(list)
     for row in images:
         by_mod[row["modality"]].append(row["path"])
@@ -459,29 +506,8 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra, *, des
             target_present = True
         if len(candidates) != 1:
             is_ambiguous = len(candidates) > 1
-            nearby = local_series.get(PurePosixPath(rel).parent)
-            stack = stacks.get(nearby["path"]) if nearby else None
-            if (not candidates and nearby and cid != "未分组" and not mask.get("phaseConflict")
-                    and pairing.dicom_compatible(rel, cid, stack.frames[0][1].study_date if stack else '',
-                                                patient if stack else '')
-                    and not (mask.get("phase") and nearby.get("phase") and mask["phase"] != nearby["phase"])):
-                mask["dicomFolderHint"] = nearby["path"]
-                if not stack:
-                    mask["dicomReason"] = nearby.get("previewIssue")
-                elif mod and mod != nearby["modality"]:
-                    mask["dicomReason"] = "标注与影像模态冲突。"
-                elif mask["state"] in ("invalid", "empty"):
-                    mask["dicomReason"] = "标注读取失败或无前景。"
-                else:
-                    bind_mask(root, stack, nearby["path"], mask)
-                    if mask.get("dicomImage"):
-                        # Study attribution belongs to a verified stack relation,
-                        # never to neighbouring NIfTI volumes in the same folder.
-                        if nearby["usable"] and nearby.get("studyKey"):
-                            mask["studyKey"] = nearby["studyKey"]
-                        if mask["state"] != "limit":
-                            mask["state"] = "dicom"
-                        continue
+            if not candidates and _dicom_overlay(root, mask, cid, pairing, local_series):
+                continue
             if mask["state"] not in {"empty", "invalid", "limit"}:
                 mask["state"] = "ambiguous" if is_ambiguous else "unmatched"
             if is_ambiguous:
@@ -658,7 +684,7 @@ def scan(root: Path, required: list[str], mask_for: str, expected: list[str] | N
     if counts["blocked"]:
         notes.append(f"已跳过 {counts['blocked']} 个链接、重解析点或不可读取的目录项，清点可能不完整。")
     if counts["ignored"]:
-        notes.append(f"有 {counts['ignored']} 个其他格式文件未检查。")
+        notes.append(f"有 {counts['ignored']} 个其他格式文件未计入影像，病例表另行核对。")
     if counts["DICOM"]:
         notes.append("DICOM 按序列头清点，打开序列时读取像素。课题必需模态仍按 NIfTI 核对。")
     if not groups:

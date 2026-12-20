@@ -32,7 +32,10 @@ const possibleMasks = new Map([
   ['轮廓','ROI'],['靶区','ROI'],['contour','ROI']
 ])
 export const maskConcepts = Object.freeze([...new Set(possibleMasks.values())])
-export const maskConcept = word=>possibleMasks.get(word)||''
+// Match the engine's full role token. Group margins for the anonymous
+// concept only. An explicit distance remains selectable as a literal word.
+const roleWord = word=>/^瘤周[0-9]+(?:mm|毫米)$/.test(word)?'瘤周':word
+export const maskConcept = word=>possibleMasks.get(roleWord(word))||''
 export const semanticSymbols = Object.freeze([...phases,...splits,...classes,...timepoints,...maskConcepts])
 
 // Unknown names require evidence in two separate cases and a local lookup.
@@ -75,7 +78,7 @@ function part(text, directory) {
   const prefix = text.match(caseId)?.[0]
   const first = prefix?.split(/[_\-.]/,1)[0]
   const id = prefix && !known.has(first) && !hints.has(first) && !time.test(prefix) ? prefix : ''
-  const words = text.slice(id.length).split(/[_\-. ]+/).filter(Boolean).map(wordOf)
+  const words = text.slice(id.length).split(/[_\-. ]+/).filter(Boolean).map(w=>wordOf(directory?w:roleWord(w)))
   if (id) words.unshift('CASE')
   return {id,words:words.length ? words : ['UNK']}
 }

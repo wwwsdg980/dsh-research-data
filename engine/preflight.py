@@ -4,11 +4,7 @@ from pathlib import PurePosixPath
 
 import numpy as np
 
-from ra_core import open_volume, series_variant, tokens
-
-
-_CANDIDATE_WORDS = {"瘤体", "病灶", "肿瘤", "瘤周", "tumor", "tumour", "lesion",
-                    "contour", "轮廓", "靶区"}
+from ra_core import CANDIDATE_WORDS, open_volume, role_words, series_variant
 
 
 def tag_phase(row, phase):
@@ -22,9 +18,9 @@ def candidate_name(row):
     """Only flag a role for review. Never use it to auto-grant an overlay."""
     if row.get('roleConfirmed'):
         return
-    words = tokens(PurePosixPath(row["path"]).name)
+    words = role_words(PurePosixPath(row["path"]).name)
     image_terms = {"image", "img", "原图", "图像", "影像", "volume", "raw", "original"}
-    if _CANDIDATE_WORDS.intersection(words):
+    if CANDIDATE_WORDS.intersection(words):
         row.update(maskCandidate=True, candidateBasis="name")
     elif ((not row.get("modality") and not image_terms.intersection(words))
           or {"aux", "auxiliary", "辅助", "辅助卷"}.intersection(words)):
@@ -37,8 +33,9 @@ def candidate_check(row):
 
 def _binary_evidence(row, chunks):
     """Detect zero plus at most one label across the volume, independent of storage dtype."""
-    label, count = 0, 0
+    label, count, total = 0, 0, 0
     for part in chunks:
+        total += part.size
         high = float(part.max())
         if (not high.is_integer() or high > 65535 or part.min() < 0
                 or (label and high and label != high)):
@@ -48,6 +45,8 @@ def _binary_evidence(row, chunks):
                 return
             label = int(high)
             count += int(np.count_nonzero(part))
+    if count == total:
+        return  # A constant nonzero volume has no distinct background.
     row.update(maskCandidate=True, candidateBasis="both" if row.get("maskCandidate") else "binary",
                candidateLabels=[label] if count else [], candidateNonzero=count)
 
