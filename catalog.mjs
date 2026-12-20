@@ -2,7 +2,7 @@
 import path from 'node:path'
 import {randomUUID} from 'node:crypto'
 import {createDraft,compileLayout,LayoutError,sequences,publicCorrections} from './layout-plan.mjs'
-import {acquisitionPhases} from './layout-profile.mjs'
+import {acquisitionPhases,candidateKind} from './layout-profile.mjs'
 import {assessCase,annotateInventory,researchCounts,engineLayout,validPair,knownNiftiImage} from './research-checks.mjs'
 
 import {applyFilters, replayFilters, reconcileFilters, publicSteps, publicInvalidations, FilterError,
@@ -183,7 +183,12 @@ function count(cases) {
         r.images++
         recordPhase(image,'images')
       }
-      if(image.maskCandidate)recordPhase(image,'candidates')
+      if(image.maskCandidate) {
+        recordPhase(image,'candidates')
+        const kind=candidateKind(image)
+        r.candidateKinds??={}
+        r.candidateKinds[kind]=(r.candidateKinds[kind]||0)+1
+      }
       if (image.format!=='DICOM') continue
       dicom=true
       r.dicomSeries++

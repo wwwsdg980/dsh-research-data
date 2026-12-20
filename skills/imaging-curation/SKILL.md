@@ -53,6 +53,7 @@ description: 理解和纠正科研影像目录、病例、序列、标注和标�
 - DICOM 目录末层 UID 是序列编号样式。对 CASE/UID 布局用 caseLevel=1、labelLevel=0、sequenceLevel=0，继续调用整理工具。工具会按 DICOM 头的序列标识清点，同层 NIfTI 标注另计。即使有零字节文件也要完成其余数据的盘点。
 - DICOM 文件数、序列套数、模态种类、涉及病例组数分别说明。用 dicomModalities 报告 CT、MR 等模态，不能把序列数当作模态数。原始序列描述只在右栏可见。不能根据目录名或序列号猜测增强期相、像素完整性或空间配对。报告零字节文件数和涉及的组数，不能把零字节标注当成无前景。
 - DICOM 阅片分别报可预览套数 dicomPreviewableSeries、已确认用途的叠加份数与组数 dicomOverlayMasks / dicomOverlayCases，以及用途待确认的试叠加份数与组数 dicomCandidateOverlays / dicomCandidateGroups。正式标注筛选用 issue=dicom_overlay，候选试叠加用 issue=dicom_candidate。正式标注为零而存在候选时，提示点「查看叠加」切换序列和候选，向用户核实用途。不能把试叠加算作科研配对。
+- 汇报候选类别时只引用整理或查询结果中的 candidateKinds，合计必须等于 maskCandidates。探查阶段包含辅助文件，不能直接使用模板、词频或目录数。不要编造期相冲突的成因。未设置数据划分时无法判断跨划分重号。
 - 盘点会自动按完整编号匹配第一层符合条件的 CSV。先看 tableMatched、tableFilled 和实收字段覆盖。二值 label 仅在本机右栏展示，不猜测分组含义，不用姓名或行序拼表。
 - 仅解释结构时可以停在探查。需要整理时，以本地执行返回的计数为准，模板中的出现次数不能替代真实病例数。
 

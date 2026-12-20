@@ -36,6 +36,14 @@ export const maskConcepts = Object.freeze([...new Set(possibleMasks.values())])
 // concept only. An explicit distance remains selectable as a literal word.
 const roleWord = word=>/^瘤周[0-9]+(?:mm|毫米)$/.test(word)?'瘤周':word
 export const maskConcept = word=>possibleMasks.get(roleWord(word))||''
+export const candidateKinds = Object.freeze([...maskConcepts,'MULTIPLE','UNSPECIFIED'])
+// Only classify candidates left in the checked inventory. A probe counts
+// filename patterns before the worker has excluded companion files.
+export function candidateKind(file) {
+  const name=fold(file.path?.split(/[\\/]/).at(-1)||'')
+  const concepts=new Set(name.split(/[_\-. ]+/).map(maskConcept).filter(Boolean))
+  return concepts.size>1?'MULTIPLE':concepts.values().next().value||'UNSPECIFIED'
+}
 export const semanticSymbols = Object.freeze([...phases,...splits,...classes,...timepoints,...maskConcepts])
 
 // Unknown names require evidence in two separate cases and a local lookup.

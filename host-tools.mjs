@@ -4,7 +4,7 @@ import {fileURLToPath} from 'node:url'
 import {dicomModalities,maskCategories} from './catalog.mjs'
 import {FilterError,fieldLabels,sanitizeSteps,sanitizeInvalidations} from './filter-workflow.mjs'
 import {LayoutError,publicProfile,profileSchema,sequences as modalities,publicCorrections,correctionsSchema} from './layout-plan.mjs'
-import {acquisitionPhases,maskConcepts} from './layout-profile.mjs'
+import {acquisitionPhases,maskConcepts,candidateKinds} from './layout-profile.mjs'
 import {phaseNames,splitNames,researchFields,sidecarFields} from './research-checks.mjs'
 
 export const toolInject = ['tools', 'workingDirectory', 'workspaceRegistry']
@@ -295,7 +295,7 @@ const schema = {
     phaseFiles:{type:'object',additionalProperties:false,properties:Object.fromEntries(
       acquisitionPhases.map(phase=>[phase,countMapSchema(['images','candidates','masks'])]))},
     tableLabels:{oneOf:[{type:'integer'}, {type:'null'}]},
-    dicomModalities:countMapSchema(dicomModalities),
+    dicomModalities:countMapSchema(dicomModalities),candidateKinds:countMapSchema(candidateKinds),
     modalityCounts:countMapSchema(modalities),
     pairedCounts:countMapSchema(modalities),
     batch:{type:'object',additionalProperties:false,required:['pass','miss','review','pairedCounts'],
@@ -359,6 +359,11 @@ function summary(result,{simulation=false,includeSimulation=false}={}) {
     }
   }
   if (Object.hasOwn(result,'dicomModalities')) output.dicomModalities = countMap(result.dicomModalities, dicomModalities)
+  if (result.candidateKinds) {
+    output.candidateKinds=countMap(result.candidateKinds,candidateKinds)
+    check(Object.values(output.candidateKinds).reduce((n,v)=>n+v,0)===output.maskCandidates,
+      '候选标注分类统计不可用，请在右栏核对。')
+  }
   if(result.phaseFiles)output.phaseFiles=countMap(result.phaseFiles,acquisitionPhases,
     row=>countMap(row,['images','candidates','masks']))
   if (result.modalityCounts) output.modalityCounts = countMap(result.modalityCounts, modalities)
@@ -412,6 +417,7 @@ const meaning = 'total 和 files 是整批组数和文件数，shown 是当前�
   'dicomPatients 是可区分的患者编号数，dicomStudies 是已核实的检查数，均非目录数。mixedCandidateGroups、niftiOnlyCandidateGroups、dicomOnlyCandidateGroups 按扩展名，mixedGroups、niftiOnlyGroups、dicomOnlyGroups 剔除辅助文件后统计。sidecarOnlyGroups 是只有辅助文件的组数，phaseConflicts 是期相线索冲突组数。' +
   'niftiHeaders 为头可读份数，readableNifti 为读取通过份数，均含标注和疑似标注。maskCandidates 是尚未确认用途的文件，不计入 images 和 masks，candidateNamed 和 candidateBinary 是其中按名称和二值内容提示的重叠计数。' +
   'dicomCandidateOverlays 和 dicomCandidateGroups 为可在右栏随对应 DICOM 试叠加的疑似标注份数和组数（筛选 dicom_candidate）。请区分试叠加和已确认标注，不能因 masks 为零就说没有可叠加文件。' +
+  '候选分类仅按 candidateKinds 报份数，已排除辅助文件，每份只计一次。探查阶段的词数和模板数含辅助文件，不可用作分类结果。' +
   'usableImageGroups 有用途明确并通过检查的底图，DICOM 能预览不代表可入选。unknownRoles 为其他用途未明文件。confirmedPairGroups 至少一份非空且空间核对通过。dualPhaseStudies 是同次检查动静脉期均有底图的检查数，dualPhaseGroups 是涉及组数，pairedPhaseGroups 还需同次分别配对。pendingStudyGroups 不能确认同次，separateStudyGroups 分属不同检查。' +
   'splitOverlapGroups 是训练验证测试间编号重叠风险组数，splitUnknown 表示未定划分，repeatedPatientGroups 是同一患者编号跨组的组数。distinctShapes、distinctSpacings 按可用底图统计不同尺寸、间距数量。不能宣称已能训练或提取组学。' +
   'pendingLevel 表示该层目录含义待定，每例子目录数只看 branchesPerCase，不能由文件组合推算。询问各目录含义。batch 中的 pass、miss、review、pairedCounts 始终按整批统计，外层同名字段按当前筛选统计。查询整批无需清空筛选。' +
@@ -448,9 +454,11 @@ const failures = {
 // validation here so a linked plugin needs no imports from the host's packages.
 // Render semantic hints as categories, never filename-like tokens. The
 // programmatic schema retains its fixed vocabulary for existing callers.
-const meanings={TUMOR:'肿瘤相关',LESION:'病灶相关',PERITUMOR:'瘤周相关',ROI:'轮廓或靶区相关'}
+const meanings={TUMOR:'肿瘤相关',LESION:'病灶相关',PERITUMOR:'瘤周相关',ROI:'轮廓或靶区相关',
+  MULTIPLE:'多种命名线索',UNSPECIFIED:'无明确命名线索'}
 function renderSummary(value) {
   return JSON.stringify(value,(key,v)=>{
+    if(key==='candidateKinds')return Object.fromEntries(Object.entries(v).map(([k,n])=>[meanings[k],n]))
     if(key==='pattern')return v.replace(/PERITUMOR|TUMOR|LESION|ROI/g,m=>'['+meanings[m]+'线索]')
     if(key==='concept' && v)return meanings[v]+'线索，非原名，指定用途请传 code'
     return v

@@ -38,6 +38,11 @@ test('mixed phase folders keep label zero and scoped DICOM previews through corr
   await rename(file('aligned_mask'),file('瘤周12mm'))
   await rename(file('sparse_mask'),file('瘤周8毫米'))
   await copyFile(file('瘤体'),file('瘤周5mm复核'))
+  const companion=Buffer.alloc(38)
+  companion.writeUInt32BE(0x00051607,0)
+  companion.writeUInt32BE(131072,4)
+  companion.writeUInt16BE(1,24)
+  await writeFile(file('瘤周15mm'),companion)
   await writeFile(path.join(root,'clinical_index.csv'),'patient_id,label\nCase001,0\n')
   const defs=new Map(),sessionId='one'
   let text=''
@@ -49,10 +54,14 @@ test('mixed phase folders keep label zero and scoped DICOM previews through corr
   const edit=(p,changes={})=>tool('organize_imaging_data',{layoutId:p.layoutId,caseLevel:1,labelLevel:0,...changes})
   const rpc=(method,args={})=>service.call('session'+method,{sessionId,...args})
   const p=await probe()
-  assert.equal(p.candidateMasks,4)
+  assert.equal(p.candidateMasks,5)
+  assert.equal(p.candidateMaskSidecars,1)
   const peri=p.tokens.find(t=>t.concept==='PERITUMOR')
-  assert.equal(peri.nameFiles,3)
+  assert.equal(peri.nameFiles,4)
   const initial=await edit(p)
+  assert.deepEqual(initial.candidateKinds,{TUMOR:1,PERITUMOR:3,UNSPECIFIED:1})
+  const rendered=JSON.parse(defs.get('organize_imaging_data').output.render({},initial)[0].text)
+  assert.deepEqual(rendered.candidateKinds,{'肿瘤相关':1,'瘤周相关':3,'无明确命名线索':1})
   assert.deepEqual([initial.dicomCandidateOverlays,initial.dicomCandidateGroups,initial.dicomOverlayMasks,
     initial.confirmedPairGroups,initial.tableLabels,initial.tableMatched],[5,1,0,0,1,1])
   assert.doesNotMatch(JSON.stringify(initial),/Case001|tableValues|clinical_index|瘤周|\.dcm|\.nii|dicomKey/)
@@ -71,6 +80,7 @@ test('mixed phase folders keep label zero and scoped DICOM previews through corr
   await assert.rejects(edit(next,{roleRules:[{concept:'PERITUMOR',role:'mask'}]}),/距离/)
   const exact=await edit(next,{roleRules:[{word:'瘤周5mm',role:'mask'}]})
   assert.deepEqual([exact.dicomOverlayMasks,exact.dicomCandidateOverlays],[1,4])
+  assert.equal(exact.candidateKinds.PERITUMOR,2)
   await assert.rejects(rpc('Preview',request),/清单/)
   assert.deepEqual((await rpc('Report')).cases[0].tableValues,['0'])
   text='撤销刚才的指定'
@@ -79,5 +89,6 @@ test('mixed phase folders keep label zero and scoped DICOM previews through corr
   text='瘤周都是标注'
   const all=await edit(await probe(),{roleRules:[{concept:'PERITUMOR',role:'mask'}]})
   assert.deepEqual([all.dicomOverlayMasks,all.dicomCandidateOverlays],[3,2])
+  assert.deepEqual(all.candidateKinds,{TUMOR:1,UNSPECIFIED:1})
   assert.deepEqual((await rpc('Report')).filters,[{issue:'dicom_candidate'}])
 })
