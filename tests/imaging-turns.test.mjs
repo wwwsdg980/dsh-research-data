@@ -11,6 +11,15 @@ const request=text=>imagingIntent(message(text))
 const directory='D:\\样本\\资料（2) set √'
 const prompt='帮我整理一下 '+directory+' 这个文件夹的数据，在右侧展示。'
 
+test('dataset follow-ups stay scoped to the current session, including elliptical questions',()=>{
+  for(const text of ['帮我统计一下这批数据。','再要求有结局信息呢？','保留其他条件，增加结局已填写',
+    '去掉刚才的 T2 条件','去掉 T1 的要求。','当前用了哪些筛选条件','刚才主要是因为什么原因排除了这些数据？',
+    '导出当前筛选结果。','把已经确认的结果导出来。','现在还有多少组需要复核？','恢复全部']){
+    assert.equal(imagingIntent(message(text),'report')?.kind,'current',text)
+    assert.equal(request(text),undefined)
+  }
+})
+
 test('binds one literal path from the direct request, preserving study names and spaces',()=>{
   for(const text of [prompt,directory+' 帮我整理一下数据',directory+'，帮我整理一下',
     '请把这个文件夹的数据整理一下\n'+directory,'整理 “'+directory+'” 中的影像和 Mask',
@@ -29,7 +38,7 @@ test('binds one literal path from the direct request, preserving study names and
 test('no tool context, passive paths, code requests or unrelated chat can activate the shortcut',()=>{
   for(const kind of ['skill-invocation','runtime-context','tool','system'])
     assert.equal(imagingIntent(message(prompt,kind)),undefined)
-  for(const text of [directory,'整理一下聊天记录','请整理 D:\\今年 的发票','请整理 https://example.org/a 的数据',
+  for(const text of [directory,'这批影像在 '+directory,'整理一下聊天记录','请整理 D:\\今年 的发票','请整理 https://example.org/a 的数据',
     '不要真的打开 D:\\数据，只是想问怎么整理影像呢','帮我写一个用于整理影像的 Python 脚本，放在 D:\\临时',
     '这个函数完整的实现是什么','你有多少个工具？','给我一句简短的早安问候。']){
     assert.equal(imagingIntent(message(text),'report'),undefined,text)
@@ -84,6 +93,38 @@ function fixture(){
   return {agent,step,start,finish,exec,call,guard,turns,listeners,catalog,root,
     setStage:s=>{stage=s},approvals:()=>approvals,dispose:()=>disposers.forEach(fn=>fn())}
 }
+
+test('follow-ups keep the skill safety and correction instructions without repeating onboarding',async()=>{
+  const f=fixture(),a=f.agent('short')
+  const full=(await f.step(f.start(a,prompt))).messages.at(-1).content[0].text
+  f.finish(a)
+  f.setStage('report')
+  const next=(await f.step(f.start(a,'只保留有配对的病例，还有几组？',2))).messages.at(-1).content[0].text
+  assert.ok(next.length<full.length/2)
+  assert.match(next,/禁止用终端/)
+  assert.match(next,/roleRules/)
+  assert.match(next,/filter_imaging_data/)
+  assert.ok(!f.guard(f.exec(a,'filter_imaging_data')))
+  f.finish(a,2)
+})
+
+test('questions about current example filters cannot rescan, reconstruct or export the session',async()=>{
+  const f=fixture(), a=f.agent('A')
+  f.setStage('report')
+  for(const question of ['当前内置影像示例用了哪些筛选条件？只查询，保持现有清单。','当前用了哪些筛选条件？',
+    '刚才主要是因为什么原因排除了这些数据？','保持当前筛选，整批和当前各有多少组待复核？']){
+    const batch=f.start(a,question)
+    assert.deepEqual(a.ctx.tools.getAll().map(x=>x.name),['describe_imaging_data'])
+    assert.match((await f.step(batch)).messages.at(-1).content[0].text,/本轮仅查询已有清单/)
+    await assert.rejects(f.call(a,'inspect_imaging_data',{path:'demo'}),/仅查询/)
+    await assert.rejects(f.call(a,'filter_imaging_data',{action:'clear'}),/仅查询/)
+    await assert.rejects(f.call(a,'describe_imaging_data',{exportCurrent:true}),/仅查询/)
+    f.finish(a)
+  }
+  assert.equal(imagingIntent(message('请按默认规则整理内置影像合成示例'),'report').kind,'default')
+  assert.equal(imagingIntent(message('当前内置影像示例再要求 T1 影像齐全呢？'),'report').kind,'current')
+  assert.deepEqual(imagingIntent(message('导出当前筛选条件下的结果'),'report'),{kind:'current'})
+})
 
 test('the first tool snapshot is restricted, a single bundled skill is injected, and unrelated turns recover',async()=>{
   const f=fixture(), a=f.agent('A'), b=f.agent('B')
@@ -160,4 +201,55 @@ test('remote and subagent contexts are not routed as local imaging sessions',()=
     f.start(agent,prompt)
     assert.equal(f.turns.current(agent.session),undefined)
   }
+})
+
+test('synonyms, corrections and short replies use the active dataset without preselecting a filter',()=>{
+  for(const text of ['第二层其实是分组','K1 是 T2，K2 是 Mask','用这批做个清点','就按刚才的来。','按这个来',
+    '那剩下几个？','导出来','刚才确认那例算上了没？','重新整理当前目录，明确清除课题检查要求。',
+    '那只留有结局的','查查 T2','把候选清单存成 CSV','少了 T1 的有几例？']){
+    assert.equal(imagingIntent(message(text),'report')?.kind,'current',text)
+    assert.equal(request(text),undefined)
+  }
+  for(const text of ['第一层是分类，第二层才是病例','K1 是 T2','对，继续']) {
+    assert.equal(imagingIntent(message(text),'draft')?.kind,'draft')
+  }
+  for(const text of ['帮我看看','帮我梳理','请清点','帮我过一遍']){
+    assert.deepEqual(request(text+' "'+directory+'"'),{kind:'open',target:directory})
+  }
+  for (const text of ['帮我写封邮件','刚才的代码怎么优化','下载视频','把照片整理一下','这个函数的返回值是什么？'])
+    assert.equal(imagingIntent(message(text),'report'),undefined,text)
+})
+
+test('a hypothetical can only describe and simulate, applying it needs a later user turn',async()=>{
+  const f=fixture(), a=f.agent('what-if')
+  f.setStage('report')
+  for(const text of ['如果不要求 T1，还剩多少组？','假如不再检查结局呢？','要是放宽 T2 配对条件呢？',
+    '去掉 T1 的话会剩多少？','先别改清单，试算仅保留影像的情况','T1 不算呢？','如果拿掉 T1 呢？']){
+    const batch=f.start(a,text)
+    assert.deepEqual(a.ctx.tools.getAll().map(x=>x.name).sort(),['describe_imaging_data','simulate_imaging_data'],text)
+    assert.match((await f.step(batch)).messages.at(-1).content[0].text,/本轮只读/)
+    assert.ok(f.guard(f.exec(a,'filter_imaging_data')))
+    await assert.rejects(f.call(a,'filter_imaging_data',{applySimulation:true}),/只读试算/)
+    await assert.rejects(f.call(a,'describe_imaging_data',{exportCurrent:true}),/只读试算/)
+    f.finish(a)
+  }
+  for(const text of ['就按刚才的来','应用上次试算','把试算结果应用到右侧清单']){
+    f.start(a,text,2)
+    assert.equal(f.guard(f.exec(a,'filter_imaging_data')),undefined)
+    f.finish(a,2)
+  }
+})
+
+test('even late model discovery of a what-if keeps other tools out and cannot publish',async()=>{
+  const f=fixture(), a=f.agent('late')
+  f.setStage('report')
+  f.start(a,'倘若少一项会如何？')
+  assert.equal(f.turns.current(a.session),undefined)
+  const pre=f.listeners['tools/pre-execute']
+  const denied=await pre(f.exec(a,'filter_imaging_data',{action:'clear'}),()=>assert.fail())
+  assert.equal(denied.kind,'deny')
+  assert.ok(f.guard(f.exec(a,'pwsh')))
+  assert.equal(f.guard(f.exec(a,'simulate_imaging_data')),undefined)
+  f.finish(a)
+  assert.equal(f.guard(f.exec(a,'pwsh')),undefined)
 })

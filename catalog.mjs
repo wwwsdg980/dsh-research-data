@@ -1,19 +1,17 @@
 // Only the host holds absolute paths. The model sees counts, the local pane receives relative paths.
 import path from 'node:path'
 import {randomUUID} from 'node:crypto'
-import {createDraft,compileLayout,LayoutError,sequences} from './layout-plan.mjs'
+import {createDraft,compileLayout,LayoutError,sequences,publicCorrections} from './layout-plan.mjs'
+import {acquisitionPhases,candidateKind} from './layout-profile.mjs'
+import {assessCase,annotateInventory,researchCounts,engineLayout,validPair,knownNiftiImage} from './research-checks.mjs'
 
-const missing = new Set(['absent_case','missing_modality','missing_mask','missing_label'])
+import {applyFilters, replayFilters, reconcileFilters, publicSteps, publicInvalidations, FilterError,
+  has, onlyZero, status, labeled, covered, inventoryCase, knownField, received} from './filter-workflow.mjs'
+
 const known = new Set(sequences)
 // Mirror the engine's DICOM Modality allowlist. Never use a free-text
 // series description, UID, or folder name as a summary key.
 export const dicomModalities = Object.freeze(['CT','MR','PT','US','CR','DX','MG','NM','RTSTRUCT','SEG'])
-const has = (c, code) => c.issues.some(i => i.code === code)
-const onlyZero = c => has(c,'zero_byte') && !c.images.length && !c.masks.length && !c.fileProblems?.invalidDicom
-const status = c => !c.issues.length ? 'pass' : c.issues.some(i => missing.has(i.code)) ? 'miss' : 'review'
-const labeled = c => !!c.tableLabels?.length && c.tableLabels.every(Boolean)
-const covered = (c,required) => required.length>0 && !c.absent && !has(c,'unclassified') &&
-  required.every(m=>c.images.some(i=>i.format==='NIfTI' && i.modality===m))
 const check = (ok, message) => { if (!ok) throw new Error(message) }
 
 const digest = value => typeof value==='string' && /^[a-f0-9]{64}$/.test(value)
@@ -21,10 +19,11 @@ const digest = value => typeof value==='string' && /^[a-f0-9]{64}$/.test(value)
 // Snapshot authorization from the worker, not from a later UI request. Keep
 // the digests off the wire, including in legacy scan responses.
 export function preparePreviews(scan) {
-  const previews=new Map()
-  const cases=scan.cases.map(c=>{
+  const previews=new Map(), reviews=new Map()
+  const cases=scan.cases.map(({reviewSource,...c})=>{
+    if(reviewSource) reviews.set(c.id,reviewSource)
     const local=new Map()
-    const images=c.images.map(({stackKey,...image})=>{
+    const images=c.images.map(({stackKey,dicomKey,...image})=>{
       if (image.format==='DICOM') {
         image.previewable=image.previewable===true && digest(stackKey)
         if (!image.previewable) return image
@@ -32,6 +31,18 @@ export function preparePreviews(scan) {
       local.set(image.path,{id:c.id,stackKey:image.format==='DICOM'?stackKey:'',masks:new Map()})
       return image
     })
+    function grantOverlay(row,key) {
+      const target=local.get(row.dicomImage)
+      if (target?.stackKey && digest(key)) target.masks.set(row.path,{dicomKey:key})
+      else delete row.dicomImage
+    }
+    // A candidate often precedes its stack. Resolve grants only after indexing
+    // every series in this case. Never promote a trial overlay to a study or Mask.
+    for (const [i,image] of images.entries()) {
+      if (image.format==='NIfTI' && image.maskCandidate && image.candidateNonzero>0)
+        grantOverlay(image,c.images[i].dicomKey)
+      else delete image.dicomImage
+    }
     const masks=c.masks.map(({dicomKey,...mask})=>{
       const nifti=local.get(mask.image)
       if (nifti && !nifti.stackKey) {
@@ -41,15 +52,16 @@ export function preparePreviews(scan) {
       }
       // A folder hint alone never authorizes an overlay. A valid DICOM
       // pairing is independent of the mask's NIfTI status (including limit).
-      const dicom=local.get(mask.dicomImage)
-      if (dicom?.stackKey && digest(dicomKey)) dicom.masks.set(mask.path,{dicomKey})
-      else delete mask.dicomImage
+      grantOverlay(mask,dicomKey)
       return mask
     })
     for (const [image,grant] of local) previews.set(image,grant)
-    return {...c,images,masks}
+    const issues=(c.issues??[]).filter(i=>i.code!=='dicom_inventory')
+    if(scan.labelFields?.length && received(c) && !c.tableLabels?.length && !has(c,'unmatched_table'))
+      issues.push({code:'unmatched_table',message:'实收资料未匹配到病例表记录，请核对编号。'})
+    return {...c,images,masks,issues}
   })
-  return {data:{...scan,cases},previews}
+  return {data:{...scan,cases},previews,reviews}
 }
 
 export function previewRequest(batch,{image,mask='',index=null,reviewCrop=false}) {
@@ -61,7 +73,7 @@ export function previewRequest(batch,{image,mask='',index=null,reviewCrop=false}
   check((!mask || pair) && typeof reviewCrop==='boolean',denied)
   check(index===null || (Number.isSafeInteger(index)&&index>=0&&index<100000),'切片位置无效。')
   const request={op:'preview',root:batch.root,image,mask,index}
-  if (batch.config?.layout) request.layout=batch.config.layout
+  if (batch.config?.layout) request.layout=engineLayout(batch.config.layout)
   if (grant.stackKey) {
     check(!reviewCrop,denied)
     return {...request,stackKey:grant.stackKey,dicomKey:pair?.dicomKey||''}
@@ -72,9 +84,6 @@ export function previewRequest(batch,{image,mask='',index=null,reviewCrop=false}
   } else check(!pair?.reviewOffset,denied)
   return request
 }
-
-const inventoryCase = c => !c.absent && !has(c,'unclassified') &&
-  (c.images.some(i=>i.format==='NIfTI') || c.masks.length>0)
 
 // Derive a candidate only from corroborating paths. A flat collection of
 // patient folders (P001/T2.nii) has no separate class level.
@@ -111,42 +120,22 @@ function directoryCounts(rows, byCase) {
 function sequenceChecks(c) {
   const rows = {}
   for (const m of known) {
-    const images = c.images.filter(i=>i.format==='NIfTI' && i.modality===m)
-    const masks = c.masks.filter(a=>a.modality===m || images.some(i=>i.path===a.image))
+    const images = c.images.filter(i=>knownNiftiImage(i) && i.modality===m)
+    const masks = c.masks.filter(a=>!a.dicomImage && (a.modality===m || images.some(i=>i.path===a.image)))
     if (!images.length && !masks.length) continue
-    rows[m] = {images:images.length, masks:masks.length,
-      readable:images.length===1 && !!images[0].shape?.length,
-      paired:images.length===1 && !!images[0].shape?.length && masks.length===1 && masks[0].state==='ok' &&
-        !!masks[0].labels?.length && masks[0].nonzero!==0 && masks[0].image===images[0].path && !has(c,'unclassified'),
-      nonzero:masks.length===1 ? masks[0].nonzero : undefined}
+    const mask=masks.length===1 ? masks[0] : null
+    const selected=images.find(i=>i.path===mask?.image)
+    // A human decision resolves the version only. Keep both original files
+    // in the inventory. Empty masks and failed spatial checks never qualify.
+    const resolved=images.length===1 ? images[0] : mask?.manual ? selected : undefined
+    const annotated=masks.length>0
+    const nonempty=masks.some(a=>a.labels?.length && a.nonzero!==0)
+    const aligned=masks.some(a=>a.image && images.some(i=>i.path===a.image) && (a.aligned || a.state==='ok'))
+    const paired=selected===resolved && validPair(c,resolved,mask)
+    rows[m] = {images:images.length, masks:masks.length, annotated, nonempty, aligned, paired,
+      readable:images.length===1 && !!images[0].shape?.length, nonzero:mask?.nonzero}
   }
   return rows
-}
-function matches(c, {status:group, issue, modality, query, folderGroup, paired, directoryLabel}, b) {
-  const {config:{required},observed} = b
-  if (directoryLabel && b.byCase.get(c.id)!==directoryLabel) return false
-  if (folderGroup && c.folderGroup!==folderGroup) return false
-  if (paired?.length && !paired.every(m=>c.sequences[m]?.paired)) return false
-  if (group && group !== 'all' && status(c) !== group) return false
-  if (query && !c.id.toLowerCase().includes(query.toLowerCase())) return false
-  if (modality) {
-    const nifti = c.images.filter(i => i.format === 'NIfTI')
-    // Do not count a completely absent visit or a DICOM-only exam as a missing sequence.
-    return !c.absent && (nifti.length > 0 || c.masks.length > 0) && !nifti.some(i => i.modality === modality)
-  }
-  if (issue === 'no_mask') return c.images.some(i => i.format === 'NIfTI') && !c.masks.length
-  if (issue === 'has_mask') return c.masks.length > 0
-  if (issue === 'zero_only') return onlyZero(c)
-  if (issue === 'has_directory_label') return !!b.byCase.get(c.id)
-  if (issue === 'missing_directory_label') return !b.byCase.get(c.id)
-  if (issue === 'has_label') return labeled(c)
-  if (issue === 'complete_modalities') return covered(c,required)
-  if (issue === 'missing_observed') return inventoryCase(c) && !covered(c,observed)
-  if (issue === 'mask_foreground') return c.masks.some(m=>m.labels?.length)
-  if (issue === 'usable_mask') return c.masks.some(m=>m.state==='ok')
-  if (issue === 'dicom_overlay') return c.masks.some(m=>m.dicomImage)
-  if (issue === 'crop_candidate') return c.masks.some(m=>m.cropOffset)
-  return !issue || has(c, issue)
 }
 
 function fileCount(value=0) {
@@ -154,13 +143,32 @@ function fileCount(value=0) {
   return value
 }
 
+// One terminal state per Mask. Other counters mix file and group totals and
+// may overlap, so never add them up to infer the number of ambiguous files.
+const maskLabels={ok:'NIfTI可叠加',dicom:'DICOM网格匹配',empty:'空标注',ambiguous:'配对待定',
+  unmatched:'未配对',limit:'超限',invalid:'无法核验'}
+export const maskCategories=[...Object.values(maskLabels),'尺寸不同','同尺寸空间不一致','其他']
+function maskCategory(m) {
+  if (m.state==='grid') return m.gridReason==='shape'?'尺寸不同':
+    m.gridReason==='coordinates'?'同尺寸空间不一致':'其他'
+  return Object.hasOwn(maskLabels,m.state)?maskLabels[m.state]:'其他'
+}
+
 function count(cases) {
-  const r = {pass:0, miss:0, review:0, images:0, masks:0, maskCases:0, usableMaskCases:0,
+  function recordPhase(file,key) {
+    if(!acquisitionPhases.includes(file.phase) || file.phaseConflict)return
+    r.phaseFiles??={}
+    const files=r.phaseFiles[file.phase]??={images:0,candidates:0,masks:0}
+    files[key]++
+  }
+  const r = {pass:0, miss:0, review:0, images:0, masks:0, maskCheckCounts:{}, maskCases:0, usableMaskCases:0,
     dicomSeries:0, dicomFiles:0, dicomCases:0, dicomModalities:{},
     dicomPreviewableSeries:0, dicomOverlayMasks:0, dicomOverlayCases:0,
+    dicomCandidateOverlays:0, dicomCandidateGroups:0,
     emptyDicom:0, emptyNifti:0, zeroByteCases:0, zeroOnlyCases:0, invalidDicom:0, invalidDicomCases:0,
     overLimitMasks:0, overLimitImages:0, overLimitCases:0,
-    labelCases:0, tableLabels:0, unclassified:0, modalityCounts:{}, folderCounts:{}, sequenceByFolder:{},
+    labelCases:0, tableLabels:0, tableMatched:0, tableUnmatched:0, tableBlank:0, tableFilled:0,
+    unclassified:0, modalityCounts:{}, folderCounts:{}, sequenceByFolder:{},
     inventoryGroups:0, imageErrors:0, maskErrors:0, emptyMasks:0, gridMismatch:0, unmatchedMask:0,
     unknownSeries:0, duplicateGroups:0, usableMasks:0, gridFailures:0, unmatchedFiles:0,
     pairedCounts:{}, shapeFailures:0, coordinateFailures:0, cropCandidates:0, cropGroups:0}
@@ -171,7 +179,16 @@ function count(cases) {
     // Failed headers and zero-byte files are counted separately by the engine.
     let dicom=false
     for (const image of c.images) {
-      if (image.format==='NIfTI') r.images++
+      if(knownNiftiImage(image)){
+        r.images++
+        recordPhase(image,'images')
+      }
+      if(image.maskCandidate) {
+        recordPhase(image,'candidates')
+        const kind=candidateKind(image)
+        r.candidateKinds??={}
+        r.candidateKinds[kind]=(r.candidateKinds[kind]||0)+1
+      }
       if (image.format!=='DICOM') continue
       dicom=true
       r.dicomSeries++
@@ -181,6 +198,9 @@ function count(cases) {
       if (dicomModalities.includes(m)) r.dicomModalities[m]=(r.dicomModalities[m]||0)+1
     }
     if (dicom) r.dicomCases++
+    const candidates=c.images.filter(i=>i.maskCandidate && i.dicomImage).length
+    if(candidates) r.dicomCandidateGroups++
+    r.dicomCandidateOverlays+=candidates
     const overlays=c.masks.filter(m=>m.dicomImage).length
     if(overlays) r.dicomOverlayCases++
     r.dicomOverlayMasks+=overlays
@@ -195,11 +215,19 @@ function count(cases) {
     if (c.masks.some(m=>m.cropOffset)) r.cropGroups++
     if (c.masks.some(m=>m.labels?.length)) r.labelCases++
     if (labeled(c)) r.tableLabels++
+    if(received(c) && c.tableLabels?.length) {
+      r.tableMatched++
+      if(labeled(c)) r.tableFilled++
+      else r.tableBlank++
+    } else if(has(c,'unmatched_table')) r.tableUnmatched++
     for (const [key,code] of [['imageErrors','invalid_image'],['maskErrors','invalid_mask'],['emptyMasks','empty_mask'],
       ['gridMismatch','grid_mismatch'],['unmatchedMask','unmatched_mask'],['unknownSeries','unknown_modality'],
       ['zeroByteCases','zero_byte'],['invalidDicomCases','invalid_dicom'],
       ['duplicateGroups','duplicate_source_id']]) if (has(c,code)) r[key]++
     for (const m of c.masks) {
+      recordPhase(m,'masks')
+      const category=maskCategory(m)
+      r.maskCheckCounts[category]=(r.maskCheckCounts[category]||0)+1
       if (m.state==='ok') r.usableMasks++
       if (m.state==='grid') r.gridFailures++
       if (m.gridReason==='shape') r.shapeFailures++
@@ -213,24 +241,56 @@ function count(cases) {
       r.folderCounts[g]=(r.folderCounts[g]||0)+1
       r.sequenceByFolder[g]??={}
     }
-    for (const m of new Set(c.images.filter(i=>i.format==='NIfTI').map(i=>i.modality))) {
+    for (const m of new Set(c.images.filter(knownNiftiImage).map(i=>i.modality))) {
       if (!known.has(m)) continue
       r.modalityCounts[m] = (r.modalityCounts[m] || 0) + 1
       r.pairedCounts[m] = (r.pairedCounts[m]||0) + Number(!!c.sequences[m]?.paired)
       if (g) r.sequenceByFolder[g][m]=(r.sequenceByFolder[g][m]||0)+1
     }
   }
-  return r
+  return Object.assign(r,researchCounts(cases))
+}
+
+function requirementChecks(b) {
+  function checkFor(enabled,code) {
+    if(!enabled)return {state:'unset',missing:null}
+    const missing=b.data.cases.filter(c=>has(c,code)).length
+    return {state:missing?'missing':'complete',missing}
+  }
+  return {required:checkFor(b.config.required.length,'missing_modality'),
+    maskFor:checkFor(b.config.maskFor,'missing_mask')}
 }
 
 function summarize(b) {
   const r = count(b.rows)
+  const labels=b.data.labelFields.map(knownField)
+  // Never pass a user-defined header or value, or combine ambiguous aliases.
+  const fieldCoverage={}, receivedFieldCoverage={}
+  for(const [i,name] of labels.entries()) {
+    if(name && labels.indexOf(name)===labels.lastIndexOf(name)) {
+      fieldCoverage[name]=b.rows.filter(row=>row.tableLabels?.[i]).length
+      receivedFieldCoverage[name]=b.rows.filter(row=>received(row) && row.tableLabels?.[i]).length
+    }
+  }
+  if(Object.keys(fieldCoverage).length)Object.assign(r,{fieldCoverage,receivedFieldCoverage})
+  if(!labels.length) for(const key of ['tableMatched','tableUnmatched','tableFilled','tableBlank']) delete r[key]
   const classes = b.config.useDirectoryLabels ? directoryCounts(b.rows,b.byCase) : null
+  const {pass,miss,review,pairedCounts}=b.totals
   return {...r, total:b.data.cases.length, shown:b.rows.length, files:b.data.fileCount,
+    sidecarNifti:b.data.sidecars?.nifti??0,sidecarDicom:b.data.sidecars?.dicom??0,sidecarFolders:b.data.sidecars?.folders??0,
+    batch:{pass,miss,review,pairedCounts:{...pairedCounts}},
+    requirementChecks:requirementChecks(b),invalidatedFilters:publicInvalidations(b),
+    ...(b.lastReview?{lastReview:{action:b.lastReview.action,included:b.rows.some(c=>c.id===b.lastReview.id)}}:{}),
+    steps:publicSteps(b), manualCount:Object.keys(b.manual).length, ...(b.reviewReset?{reviewReset:true}:{}),
     hasDirectoryLabels:!!classes,
     ...(classes ? {directoryLabels:[...classes.values()].reduce((n,k)=>n+k,0),directoryClasses:classes.size}:{}),
     ...(b.observed.length ? {completeObserved:b.rows.filter(c=>covered(c,b.observed)).length}:{}),
-    received:b.rows.filter(c=>!c.absent&&!has(c,'unclassified')).length,
+    received:b.rows.filter(received).length,
+    canUndoCorrection:!!b.history?.length,
+    ...(b.config.layout?.pendingLevel?{pendingLevel:b.config.layout.pendingLevel,
+      branchesPerCase:b.groups.find(g=>g.level===b.config.layout.pendingLevel).names.length}:{}),
+    ...(b.config.layout?.roleRules || b.config.layout?.phaseRules ?
+      {corrections:publicCorrections(undefined,b.config.layout)}:{}),
     ...(b.config.required.length ? {completeModalities:b.rows.filter(c=>covered(c,b.config.required)).length}:{}),
     tableLabels:b.data.labelFields.length ? r.tableLabels : null, hasManifest:!!b.data.isRoster,
     hasRequirements:!!(b.config.required.length || b.config.maskFor)}
@@ -238,6 +298,9 @@ function summarize(b) {
 
 export function createCatalog(engine, safeRoot, demo) {
   const batches = new Map(), busy = new Map(), drafts = new Map()
+  // Every revision gets a new batch object. Store only the normalized proposal
+  // against that exact revision, outside the live report and export state.
+  const simulations = new WeakMap()
   function draftFor(id) {
     const draft=drafts.get(id)
     if (draft && Date.now()>=draft.expires) drafts.delete(id)
@@ -267,7 +330,9 @@ export function createCatalog(engine, safeRoot, demo) {
       check(await safeRoot(root)===root,'目录已改变，请重新选择。')
       const snapshot=await engine.run({op:'layout',root},signal)
       signal?.throwIfAborted()
-      const draft=createDraft(root,snapshot)
+      const current=batches.get(sessionId)
+      const previous=current?.root===root ? current : undefined
+      const draft=createDraft(root,snapshot,previous?.config.layout,previous?.layoutHash)
       if (drafts.size>=8) drafts.delete(drafts.keys().next().value)
       drafts.set(sessionId,draft)
       return draft.data
@@ -276,15 +341,58 @@ export function createCatalog(engine, safeRoot, demo) {
   function activeRoot(sessionId) {
     if (!draftFor(sessionId) && !busy.has(sessionId)) return batches.get(sessionId)?.root
   }
-  function organize({sessionId,plan,required,maskFor,manifest,labelColumn,signal}) {
+  function organize({sessionId,plan,required,maskFor,manifest,labelColumn,clearRequirements=false,clearMaskFor=false,signal,requestText}) {
     signal?.throwIfAborted()
     check(!busy.has(sessionId),'正在更新清单，请稍后再试。')
     const draft=draftFor(sessionId)
-    const layout=compileLayout(draft,plan)
+    const prior=batches.get(sessionId)
+    const previous=prior?.root===draft?.root ? prior : undefined
+    const old=previous?.config.layout
+    const history=previous?.layoutHash===draft?.hash ? [...(previous?.history??[])] : []
+    let layout
+    if(plan.undoCorrection) {
+      if(!history.length || Object.keys(plan).some(k=>!['layoutId','caseLevel','labelLevel','undoCorrection'].includes(k)))
+        throw new LayoutError('当前目录没有可单独撤销的纠正，或数据已变化。请核对后再整理。')
+      if(draft?.data.layoutId!==plan.layoutId) throw new LayoutError('目录结构已更新，请重新探查。')
+      layout=history.pop()
+    } else {
+      layout=compileLayout(draft,plan,old,previous?.layoutHash)
+      // A named case in a scoped correction cannot silently become a
+      // cohort-wide rule. Compare locally, without exposing names to tools.
+      if(requestText && (plan.roleRules?.length || plan.maskCodes?.length)) {
+        if(/瘤周[0-9]+(?:mm|毫米)/i.test(requestText) &&
+            (plan.maskCodes?.some(k=>draft.dictionary.get(k)==='瘤周') ||
+             plan.roleRules?.some(r=>r.word==='瘤周'||r.concept==='PERITUMOR'||draft.dictionary.get(r.code)==='瘤周')))
+          throw new LayoutError('用户指定了瘤周距离，请用完整文件名词限定范围，不能扩大到全部瘤周文件。')
+        const level=old?.caseLevel || layout.caseLevel
+        const names=new Set(draft.groups.find(g=>g.level===level)?.names)
+        if(previous) for(const c of previous.data.cases) names.add(c.id.split('/')[level>0?level-1:0])
+        const named=requestText.match(/[A-Za-z0-9]+(?:[-_.][A-Za-z0-9]+)*/g)?.filter(w=>names.has(w))??[]
+        if(named.length && (plan.maskCodes?.length || plan.roleRules?.some(r=>!named.includes(r.folder) ||
+            (level>0 && level!==r.level))))
+          throw new LayoutError('用户指定了病例范围，请同时传入对应的目录层和目录名，不能扩大到整批。')
+      }
+      if(old && previous.layoutHash===draft.hash && JSON.stringify(layout)!==JSON.stringify(old))
+        history.push(old)
+    }
+    if (layout.splitOrder && !plan.splitOrder && previous?.config.layout?.splitOrder) {
+      const names=groups=>groups?.find(g=>g.level===layout.splitLevel)?.names
+      if(JSON.stringify(names(previous.groups))!==JSON.stringify(names(draft.groups)))
+        throw new LayoutError('数据划分目录已变化，请重新核对各集合的顺序。')
+    }
+    const saved=previous?.rules
+    // Reinterpreting names is independent of the protocol and the temporary cohort.
+    // Retain the original manifest *argument*, not an auto-discovered label-only table.
+    required=clearRequirements ? [] : required?.length ? required : saved?.required||[]
+    maskFor=clearRequirements||clearMaskFor ? '' : maskFor || saved?.maskFor || ''
+    manifest=manifest || saved?.manifest || ''
+    labelColumn=labelColumn || saved?.labelColumn || ''
+    check(!maskFor || required.includes(maskFor),'原标注目标不在必需序列中，请明确新目标或先取消检查要求。')
+    check(!labelColumn || manifest,'指定病例表字段时需要明确名单文件。')
     return scan({sessionId,root:draft.root,required,maskFor,manifest,labelColumn,signal},
-      {layout,expectedLayoutHash:draft.hash})
+      {layout,expectedLayoutHash:draft.hash,groups:draft.groups,history:history.slice(-12)},previous)
   }
-  async function scan({sessionId, root, required=[], maskFor='', manifest='', labelColumn='', signal}, execution) {
+  async function scan({sessionId, root, required=[], maskFor='', manifest='', labelColumn='', signal}, execution, previous) {
     check(sessionId && !busy.has(sessionId), '本会话已有检查在进行。')
     // One scoped probe can authorize at most one execution. The engine
     // compares its inventory with the probe before opening any volume.
@@ -293,17 +401,24 @@ export function createCatalog(engine, safeRoot, demo) {
     try {
       signal?.throwIfAborted()
       check(await safeRoot(root) === root, '目录已改变，请重新选择。')
-      const scanResult = await engine.run({op:'scan',root,required,maskFor,manifest,labelColumn,discover:!manifest,...execution},signal,
+      const layout=execution?.layout
+      const scanResult = await engine.run({op:'scan',root,required,maskFor,manifest,labelColumn,reviewable:true,localIdentity:true,discover:!manifest,
+        ...(layout?{layout:engineLayout(layout),expectedLayoutHash:execution.expectedLayoutHash}:{})},signal,
         ({done,total})=>{
           if(Number.isSafeInteger(done)&&Number.isSafeInteger(total)&&total>0&&done>=0&&done<=total)
             busy.get(sessionId).progress={done,total}
         })
-      const layout=execution?.layout
       const isDemo = root === await safeRoot(demo)
       signal?.throwIfAborted()
-      const {data,previews}=preparePreviews(scanResult)
+      const {data,previews,reviews}=preparePreviews(scanResult)
       const config = {source:isDemo?'demo':'local', title:isDemo?'内置合成示例':path.basename(root), required, maskFor, manifest:data.manifestName||manifest, labelColumn}
-      for (const c of data.cases) c.sequences=sequenceChecks(c)
+      for (const c of data.cases) {
+        if(layout?.pendingLevel && received(c))c.issues.push({code:'pending_directory',
+          message:'第 '+layout.pendingLevel+' 层目录含义待确认，暂不跨目录配对。请在对话中说明各目录用途。'})
+        c.sequences=sequenceChecks(c)
+      }
+      annotateInventory(data.cases,layout,execution?.groups)
+      for(const c of data.cases)c.status=status(c)
       if(layout)config.layout=layout
       const byCase = new Map(data.cases.map(c=>[c.id,directoryForCase(c,layout)]).filter(([,v])=>v))
       const directories = directoryCounts(data.cases,byCase)
@@ -313,42 +428,158 @@ export function createCatalog(engine, safeRoot, demo) {
       const totals = count(data.cases), inventory = data.cases.filter(inventoryCase)
       const coverage = count(inventory).modalityCounts
       const observed = inventory.length<5 ? [] : Object.keys(coverage).filter(m=>coverage[m]>=inventory.length*.8).sort()
-      const b = {root, config, data, previews, byCase, directories, rows:data.cases, filters:[], revision:randomUUID(), token:randomUUID(), totals, observed,
+      const b = {root, config, data, previews, reviews, byCase, directories, groups:execution?.groups, rows:data.cases, filters:[],
+        layoutHash:execution?.expectedLayoutHash,history:execution?.history,
+        steps:[], invalidatedFilters:[], manual:{}, rules:{required,maskFor,manifest,labelColumn},
+        revision:randomUUID(), token:randomUUID(), totals, observed,
         missingObserved:observed.length ? inventory.filter(c=>!covered(c,observed)).length : 0}
+      if(previous) await restore(b,previous,signal)
+      signal?.throwIfAborted()
       commit(sessionId,b)
       return summarize(b)
     } finally { busy.delete(sessionId) }
   }
-  function filter({sessionId, filter={}, refine=false, signal}) {
+  async function recheck(b, row, manual, signal) {
+    const snapshot=b.reviews.get(row.id)
+    check(snapshot,'该组没有可复核的候选，请重新盘点。')
+    const choices=Object.fromEntries(row.masks.filter(m=>Object.hasOwn(manual,m.path))
+      .map(m=>[m.path,manual[m.path]]))
+    check(await safeRoot(b.root)===b.root,'目录已改变，请重新检查。')
+    const updated=await engine.run({op:'review',root:b.root,snapshot,choices,
+      required:b.rules.required,maskFor:b.rules.maskFor,layout:engineLayout(b.config.layout),localIdentity:true},signal)
+    signal?.throwIfAborted()
+    check(updated?.id===row.id,'复核分组已变化，请重新盘点。')
+    const {data,previews}=preparePreviews({cases:[updated]})
+    // The case reviewer does not evaluate cohort-wide duplicates or the case table.
+    const reconciled={...row,...data.cases[0]}
+    reconciled.issues.push(...row.issues.filter(i=>['missing_label','unmatched_table','extra_case','duplicate_source_id','split_overlap','pending_directory'].includes(i.code)))
+    reconciled.status=status(reconciled)
+    reconciled.sequences=sequenceChecks(reconciled)
+    assessCase(reconciled)
+    for(const image of row.images) b.previews.delete(image.path)
+    for(const [key,grant] of previews) b.previews.set(key,grant)
+    b.data.cases[b.data.cases.indexOf(row)]=reconciled
+    b.manual=manual
+  }
+  async function restore(b,previous,signal) {
+    for(const row of b.data.cases) {
+      const chosen=row.masks.filter(m=>Object.hasOwn(previous.manual,m.path))
+      if(!chosen.length) continue
+      const snapshot=b.reviews.get(row.id)
+      if(!snapshot || previous.reviews.get(row.id)?.digest!==snapshot.digest ||
+         !chosen.every(m=>['ambiguous','unmatched'].includes(m.state) && m.eligible?.includes(previous.manual[m.path]))) continue
+      const manual={...b.manual}
+      for(const mask of chosen) manual[mask.path]=previous.manual[mask.path]
+      await recheck(b,row,manual,signal)
+    }
+    if(Object.keys(previous.manual).length!==Object.keys(b.manual).length) {
+      b.reviewReset=true
+      b.data.warnings.push('病例分组、文件或候选关系已变化，无法沿用的人工对应已撤下，请重新确认。')
+    }
+    b.totals=count(b.data.cases)
+    Object.assign(b,reconcileFilters(b,previous.filters))
+    const last=previous.lastReview
+    if(last?.action==='confirm' && b.manual[last.mask]===previous.manual[last.mask] &&
+        b.manual[last.mask] && b.reviews.has(last.id)) b.lastReview=last
+  }
+  // Only an excluded item in the current ordered trace can open this path.
+  // Its source snapshot is private, and no preview ever changes b.rows.
+  function excludedCase(b,id) {
+    check(typeof id==='string' && b.reviews.has(id) &&
+      b.steps.some(step=>step.removed.some(r=>r.id===id)), '该组不在当前可复核的排除明细中。')
+    const row=b.data.cases.find(c=>c.id===id)
+    check(row,'清单已更新，请重新选择。')
+    return row
+  }
+  function reviewScope(sessionId,b,p) {
+    check(!busy.has(sessionId) && !draftFor(sessionId) && p.token===b.token && p.revision===b.revision,
+      '清单已更新，请重新选择。')
+  }
+  function trialRequest(b,row,p) {
+    const {image,mask,index=null}=p
+    const snapshot=b.reviews.get(row.id)
+    const item=row.masks.find(m=>m.path===mask)
+    check(!p.reviewCrop && typeof image==='string' && typeof mask==='string' &&
+      snapshot?.candidates?.[mask]?.includes(image) && item?.eligible?.includes(image) &&
+      ['ambiguous','unmatched'].includes(item.state),'请在当前组选择待复核的标注和候选影像。')
+    check(index===null || (Number.isSafeInteger(index)&&index>=0&&index<100000),'切片位置无效。')
+    return {op:'reviewPreview',root:b.root,image,mask,index,snapshot,
+      required:b.rules.required,maskFor:b.rules.maskFor,layout:engineLayout(b.config.layout)}
+  }
+  async function review(sessionId,b,p,signal) {
+    const {mask,image,reviewId}=p
+    reviewScope(sessionId,b,p)
+    const row=reviewId===undefined?b.rows.find(c=>c.masks.some(m=>m.path===mask)):excludedCase(b,reviewId)
+    const match=row?.masks.find(m=>m.path===mask)
+    const decided=Object.hasOwn(b.manual,mask)
+    check(match && typeof mask==='string' && typeof image==='string' && (image ?
+      (decided || ['ambiguous','unmatched'].includes(match.state)) && match.eligible?.includes(image) :
+      decided),'请指定当前分组中可复核的候选影像，或撤销已有对应。')
+    const manual={...b.manual}
+    if(image) manual[mask]=image
+    else delete manual[mask]
+    const next={...b, data:{...b.data,cases:b.data.cases.slice()}, previews:new Map(b.previews),
+      revision:randomUUID(), token:randomUUID(), exportRequest:undefined}
+    busy.set(sessionId,{revision:b.revision,loading:true,reviewing:true})
+    try {
+      await recheck(next,row,manual,signal)
+      check(batches.get(sessionId)===b,'清单已更新，请重试。')
+      if(image) check(next.data.cases.find(c=>c.id===row.id)?.masks.some(m=>
+        m.path===mask && m.image===image && m.state==='ok'),'所选对应未通过标注或空间检查，请核对底图。')
+      next.totals=count(next.data.cases)
+      next.lastReview={id:row.id,mask,action:image?'confirm':'undo'}
+      Object.assign(next,replayFilters(next,b.filters))
+      commit(sessionId,next)
+      return {revision:next.revision,token:next.token}
+    } finally {busy.delete(sessionId)}
+  }
+  function filterSource(sessionId,signal) {
     signal?.throwIfAborted()
     check(!draftFor(sessionId),'请先完成当前目录的结构整理。')
     check(!busy.has(sessionId), '正在更新清单，请稍后筛选。')
-    const b = current(sessionId)
-    if (['missing_label','has_label'].includes(filter.issue) && !b.data.labelFields.length) {
-      check(b.config.useDirectoryLabels, '未识别目录标签，也未核对病例表标签。请指定名单及标签列后重新检查。')
-      filter = {...filter,issue:filter.issue==='has_label'?'has_directory_label':'missing_directory_label'}
-    }
-    if (['missing_directory_label','has_directory_label'].includes(filter.issue) || filter.directoryLabel!==undefined)
-      check(b.config.useDirectoryLabels,'未识别到独立的目录标签。')
-    if (filter.directoryLabel!==undefined) check(b.directories.has(filter.directoryLabel),'未找到该目录标签。')
-    if (filter.issue==='absent_case') check(b.data.isRoster,'未提供应收名单，无法判断整例未收。')
-    if (filter.issue==='complete_modalities') check(b.config.required.length,'请先指定必需序列。')
-    if (filter.issue==='missing_observed') check(b.observed.length,'本批未识别出常见序列，请明确指定需要检查的序列。')
-    if (filter.folderGroup) check(b.totals.folderCounts[filter.folderGroup]>0,'本批没有该目录分组。')
-    if (filter.paired) check(Array.isArray(filter.paired) && filter.paired.length>0 && filter.paired.every(m=>known.has(m)), '请选择已识别序列。')
-    const clear = !filter.directoryLabel && !filter.paired && !filter.folderGroup && !filter.issue && !filter.modality && !filter.query && (!filter.status || filter.status==='all')
-    const rows = clear ? b.data.cases : (refine ? b.rows : b.data.cases).filter(c => matches(c,filter,b))
-    const filters = clear ? [] : [...(refine ? b.filters : []),filter]
-    check(filters.length <= 24, '筛选条件过多，请先显示全部。')
-    const updated = {...b,rows,filters,revision:randomUUID()}
+    return current(sessionId)
+  }
+  function simulate({sessionId,signal,...request}) {
+    const b=filterSource(sessionId,signal)
+    simulations.delete(b)
+    const preview=applyFilters(b,request)
+    const result=summarize({...b,...preview})
+    simulations.set(b,preview.filters)
+    return {...result,simulation:true,currentShown:b.rows.length}
+  }
+  function filter({sessionId, signal, applySimulation, ...request}) {
+    const b=filterSource(sessionId,signal)
+    let selection
+    if(applySimulation!==undefined) {
+      if(applySimulation!==true || Object.keys(request).length)
+        throw new FilterError('应用试算时请勿同时指定其他筛选条件。')
+      const proposal=simulations.get(b)
+      if(!proposal) throw new FilterError('当前清单没有可用的试算，可能已更新。请重新试算并由用户确认后再应用。')
+      selection=replayFilters(b,proposal)
+    } else selection=applyFilters(b,request)
+    const updated={...b,...selection,revision:randomUUID(),exportRequest:undefined}
     commit(sessionId,updated)
     return summarize(updated)
   }
-  function describe({sessionId,signal}) {
+  function requestExport({sessionId,signal}) {
+    const summary=describe({sessionId,signal})
+    check(summary.shown>0,'当前筛选没有候选组，请调整筛选后再导出。')
+    const b=current(sessionId)
+    commit(sessionId,{...b,revision:randomUUID(),exportRequest:randomUUID(),exportUntil:Date.now()+60000})
+    return {...summary,exportRequested:true}
+  }
+  function describe({sessionId,signal,includeSimulation=false}) {
     signal?.throwIfAborted()
     if(draftFor(sessionId))throw new LayoutError('已读取目录结构，请先用 probe_imaging_layout 空参数获取结构，再用 organize_imaging_data 整理。')
     check(!busy.has(sessionId),'正在更新清单，请稍后查询。')
-    return summarize(current(sessionId))
+    const b=current(sessionId)
+    const result=summarize(b)
+    if(includeSimulation) {
+      const proposal=simulations.get(b)
+      const preview=proposal && replayFilters(b,proposal)
+      result.pendingSimulation=preview ? {shown:preview.rows.length,steps:publicSteps({...b,...preview})} : null
+    }
+    return result
   }
   async function rpc(method, p, signal) {
     const {sessionId} = p
@@ -364,6 +595,7 @@ export function createCatalog(engine, safeRoot, demo) {
       const state={revision:draft.data.layoutId,planning:true}
       if(method==='sessionStatus')return state
       if(method==='sessionReport')return {...state,title:path.basename(draft.root),profile:draft.data,hasPrevious:batches.has(sessionId),
+        groups:draft.groups,
         words:draft.data.tokens.map(t=>({code:t.code,value:draft.dictionary.get(t.code)}))}
       throw new Error('请先完成当前目录的结构整理。')
     }
@@ -372,9 +604,31 @@ export function createCatalog(engine, safeRoot, demo) {
       return b ? {revision:b.revision, total:b.data.cases.length, shown:b.rows.length} : null
     }
     const b = current(sessionId)
-    if (method==='sessionReport') {
-      return {revision:b.revision, config:b.config, filters:b.filters, token:b.token,
-        totals:b.totals, total:b.data.cases.length, fileCount:b.data.fileCount,
+    if (method==='sessionReviewDetails') {
+      reviewScope(sessionId,b,p)
+      const row=excludedCase(b,p.id)
+      return b.config.useDirectoryLabels ? {...row,directoryLabel:b.byCase.get(row.id)||''} : row
+    }
+    if (method==='sessionReview') return review(sessionId,b,p,signal)
+    if (method==='sessionExportAck') {
+      if (!p.exportRequest || p.exportRequest!==b.exportRequest || b.revision!==p.revision ||
+          busy.has(sessionId) || Date.now()>=b.exportUntil) return false
+      b.exportRequest=undefined
+      return true
+    }
+    // A chat filter changes revision, not token. Read the latest committed
+    // rows and conditions together, never export the browser's cached view.
+    if(method==='sessionExportSnapshot') {
+      check(!busy.has(sessionId) && p.token===b.token && typeof p.revision==='string' && !!p.revision,
+        '清单已变化或正在更新，请刷新后再导出。')
+    }
+    if (method==='sessionReport' || method==='sessionExportSnapshot') {
+      return {revision:b.revision, config:b.config, filters:b.filters, token:b.token,sidecars:b.data.sidecars,
+        totals:b.totals, filteredTotals:count(b.rows), total:b.data.cases.length, fileCount:b.data.fileCount,
+        requirementChecks:requirementChecks(b),invalidatedFilters:b.invalidatedFilters,
+        steps:b.steps.map(step=>({...step,removed:step.removed.map(r=>b.reviews.has(r.id)?{...r,reviewable:true}:r)})),
+        manual:{...b.manual}, reviewReset:!!b.reviewReset,
+        exportRequest:Date.now()<b.exportUntil?b.exportRequest:undefined,
         directoryOptions:b.config.useDirectoryLabels ? [...b.directories].map(([value,count])=>({value,count})) : [],
         directoryCoverage:b.config.useDirectoryLabels ? b.byCase.size : 0,
         cases:b.config.useDirectoryLabels ? b.rows.map(c=>({...c,directoryLabel:b.byCase.get(c.id)||''})) : b.rows,
@@ -386,32 +640,55 @@ export function createCatalog(engine, safeRoot, demo) {
         emptyMasks:b.data.cases.filter(c=>has(c,'empty_mask')).length,
         missingLabels:b.data.cases.filter(c=>has(c,'missing_label')).length,
         labelFields:b.data.labelFields, warnings:b.data.warnings, expectedCount:b.data.expectedCount,
-        received:b.data.cases.filter(c=>!c.absent && !has(c,'unclassified')).length,
+        received:b.data.cases.filter(received).length,
+        // Only the local pane receives the distribution, and only for
+        // columns already checked as binary across the whole table.
+        binaryLabels:b.data.labelFields.map((_,j)=>{
+          const counts=[0,0]
+          for (const c of b.data.cases) {
+            const value=c.tableValues?.[j]
+            if (received(c) && c.tableLabels?.[j] && (value==='0'||value==='1')) counts[Number(value)]++
+          }
+          return counts[0]+counts[1] ? counts : null
+        }),
+        receivedCoverage:b.data.labelFields.map((_,j)=>b.data.cases.filter(c=>received(c)&&c.tableLabels?.[j]).length),
         coverage:b.data.labelFields.map((_,j)=>b.data.cases.filter(c=>c.tableLabels?.[j]).length)}
     }
     if (method==='sessionFilter') {
       check(p.revision===b.revision,'清单已更新，请重试。')
+      if(p.action || p.filter) {
+        check(['add','remove','replace','clear'].includes(p.action),'不支持的筛选操作。')
+        return filter({sessionId,action:p.action,filter:p.filter,index:p.index,signal})
+      }
+      // v0.5 clients sent complete replacements; new panes send explicit operations.
       if (p.directoryLabel!==undefined)
         return filter({sessionId,filter:{directoryLabel:p.directoryLabel,...(p.paired ? {paired:p.paired}:{})},signal})
       if (p.paired) return filter({sessionId,filter:{paired:p.paired},signal})
       if (['HGG','LGG'].includes(p.status)) return filter({sessionId,filter:{folderGroup:p.status},signal})
       if (['missing_observed','duplicate_source_id','grid_mismatch','crop_candidate','usable_mask','invalid_image',
-        'unmatched_mask','missing_directory_label','zero_byte','zero_only','volume_limit','invalid_dicom','dicom_inventory','dicom_overlay'].includes(p.status))
+        'unmatched_mask','missing_directory_label','zero_byte','zero_only','volume_limit','invalid_dicom','dicom_inventory','dicom_overlay','dicom_candidate'].includes(p.status))
         return filter({sessionId,filter:{issue:p.status},signal})
       check(['pass','miss','review','all'].includes(p.status),'清单已更新，请重试。')
       return filter({sessionId,filter:{status:p.status},signal})
     }
     if (method==='sessionPreview') {
       check(b.token===p.token,'影像不在当前清单，请重新选择。')
-      const request=previewRequest(b,p)
+      let request
+      if(p.reviewId!==undefined||p.trial) {
+        reviewScope(sessionId,b,p)
+        const row=(p.trial && b.rows.find(c=>c.id===p.reviewId)) || excludedCase(b,p.reviewId)
+        request=p.trial===true ? trialRequest(b,row,p) : previewRequest({...b,rows:[row]},p)
+      } else request=previewRequest(b,p)
       check(await safeRoot(b.root)===b.root,'目录已改变，请重新检查。')
       check(batches.get(sessionId)===b && !busy.has(sessionId) && !draftFor(sessionId),'清单已更新，请重试。')
-      return engine.run(request,signal)
+      const result=await engine.run(request,signal)
+      check(batches.get(sessionId)===b && !busy.has(sessionId) && !draftFor(sessionId),'清单已更新，请重试。')
+      return result
     }
     throw new Error('请求不受支持。')
   }
   function stage(id) {
     return draftFor(id) ? 'draft' : batches.has(id) ? 'report' : undefined
   }
-  return {scan,filter,describe,probe,activeRoot,organize,stage,rpc,close:()=>{batches.clear();drafts.clear()}}
+  return {scan,filter,simulate,describe,requestExport,probe,activeRoot,organize,stage,rpc,close:()=>{batches.clear();drafts.clear()}}
 }

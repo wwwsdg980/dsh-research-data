@@ -4,10 +4,9 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require("react");
     const { useState: state, useEffect: effect, useRef: ref } = React;
-    const css = ".rd-root{--fg:#162d34;--muted:#60757c;--bd:#dce5e6;--teal:#0a776a;--light:#e7f6f1;--pink:#b44c40;--amber:#986419;font:14px/1.5 \"Segoe UI\",\"Microsoft YaHei UI\",system-ui,sans-serif;color:var(--fg);background:#f4f7f7;flex:1;width:100%;height:100%;min-height:0;min-width:0;overflow:auto;container:rd/inline-size;color-scheme:light;isolation:isolate;text-align:left}\n.rd-root *{box-sizing:border-box}\n.rd-root .rd-frame{position:relative;max-width:1480px;min-height:100%;margin:0 auto;padding:24px clamp(14px,2.4cqw,36px);display:flex;flex-direction:column;gap:16px}\n.rd-root :is(h1,h2,p){margin:0;padding:0;letter-spacing:0;color:inherit}\n.rd-root h1{font-size:21px;font-weight:680;line-height:1.35}\n.rd-root h2{font-size:16px;line-height:1.5;font-weight:650;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:230px}\n.rd-root :is(header,.row,.between,.tools,.tabs,.chips){display:flex;align-items:center;gap:8px;min-width:0}\n.rd-root :is(header,.between,.tools){justify-content:space-between}\n.rd-root .brand{gap:12px}\n.rd-root .logo{background:var(--teal);border-radius:12px;display:grid;place-items:center;color:white;width:43px;height:43px}\n.rd-root .strap{font-size:10px;color:var(--muted);letter-spacing:1.1px;font-weight:600;margin-top:2px}\n.rd-root svg{display:inline-block;vertical-align:middle;flex:none}\n.rd-root :is(button,select,input){appearance:auto;color:var(--fg);font:inherit;font-size:13px;line-height:1.4;margin:0;background:white;padding:0 11px;height:35px;border:1px solid var(--bd);border-radius:8px;outline-offset:1px;min-width:0;text-align:left;letter-spacing:normal}\n.rd-root :is(select,input){width:100%;text-overflow:ellipsis}\n.rd-root :is(button,select){cursor:pointer}\n.rd-root button{display:inline-flex;flex:none;align-items:center;justify-content:center;gap:6px;font-weight:500;white-space:nowrap}\n.rd-root button:disabled{opacity:.48;cursor:default}\n.rd-root button:not(:disabled):hover,.rd-root tr:focus-visible{border-color:#97c1b6;background:#edf5f3}\n.rd-root :focus-visible{outline:2px solid #0c9480}\n.rd-root .accent{background:var(--teal);color:white;border-color:var(--teal)}\n.rd-root button.accent:not(:disabled):hover{background:#065b51;color:white}\n.rd-root .source{padding:9px 12px 9px 15px;background:#e9f0f0;border-radius:10px}\n.rd-root .source .small{flex-wrap:wrap;gap:7px 13px;font-size:13px;color:#415c62}\n.rd-root .small i{height:11px;width:1px;background:#bdcccc}\n.rd-root .small strong{font-weight:600;max-width:180px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n.rd-root .sourceLabel{border:1px solid #c3ddd9;color:#13695e;background:#f8fffe;font-weight:600;border-radius:5px;padding:2px 7px;font-size:12px}\n.rd-root .source button,.rd-root .roster .between button,.rd-root .undo{font-size:12px;height:29px;padding:0 7px;border-color:transparent;background:transparent;color:#355c60}\n.rd-root .source button+button{background:#fff;border-color:var(--bd)}\n.rd-root .error,.rd-root .hint,.rd-root .alerts{padding:10px 12px;font-size:12px;line-height:1.65;background:#fff6e8;color:#865621;border-radius:7px;overflow-wrap:anywhere}\n.rd-root .error,.rd-root .alerts.miss{background:#fdf0ec;color:#973e33}\n.rd-root main{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(335px,1fr);gap:16px;align-items:start;min-height:0;flex:1}\n.rd-root .box,.rd-root .dialog{background:white;border:1px solid var(--bd);border-radius:14px;box-shadow:0 2px 4px #15343803;min-width:0;overflow:hidden}\n.rd-root .box>.between{padding:14px 17px 12px;gap:6px}\n.rd-root .tools{padding:0 16px 14px;flex-wrap:wrap;gap:10px}\n.rd-root .tabs{gap:3px;flex-wrap:wrap}\n.rd-root .tabs button{font-size:12px;gap:5px;height:30px;padding:0 8px;background:transparent;border:1px solid transparent;border-radius:7px;color:var(--muted)}\n.rd-root .tabs button b{font-weight:650;font-size:13px}\n.rd-root .tabs button[aria-pressed=true],.rd-root .chips button[aria-pressed=true]{color:var(--teal);background:var(--light);border-color:#bde4d9}\n.rd-root .tabs .review b{color:var(--amber)}\n.rd-root .tabs .miss b{color:var(--pink)}\n.rd-root .tabs .pass b{color:var(--teal)}\n.rd-root .q{display:flex;align-items:center;gap:5px;width:120px;min-width:85px;border:1px solid var(--bd);padding:0 8px;border-radius:7px;color:var(--muted)}\n.rd-root .q input{padding:0;height:29px;background:none;border:none;font-size:12px}\n.rd-root .scroller{overflow:auto;max-height:max(360px,calc(100dvh - 324px))}\n.rd-root table{border-collapse:separate;border-spacing:0;width:100%;font-size:13px;text-align:left;white-space:nowrap}\n.rd-root :is(th,td){padding:10px 9px;border:0;text-align:center;vertical-align:middle}\n.rd-root th{position:sticky;top:0;background:#f6f9fa;color:#587077;z-index:1;font-size:12px;font-weight:550;border:solid #e6eded;border-width:1px 0}\n.rd-root td{height:47px;border-bottom:1px solid #eff2f3;color:var(--teal);font-variant-numeric:tabular-nums}\n.rd-root :is(th,td):first-child{text-align:left;padding-left:19px}\n.rd-root td:first-child{max-width:185px;overflow:hidden;text-overflow:ellipsis;font-weight:600;color:var(--fg)}\n.rd-root :is(th,td):nth-last-child(2){text-align:left}\n.rd-root td:last-child{padding-right:16px;color:#a6b6b9}\n.rd-root tbody tr{cursor:pointer;transition:background .15s}\n.rd-root tbody tr:hover{background:#f4faf9}\n.rd-root tr[aria-selected=true]{background:#ebf7f3}\n.rd-root tr[aria-selected=true] td:first-child{box-shadow:inset 3px 0 #118776;color:var(--teal)}\n.rd-root tr[aria-selected=true] td:last-child{color:var(--teal)}\n.rd-root .tag{border-radius:5px;padding:3px 7px;display:inline-flex;align-items:center;white-space:nowrap;gap:6px;font-size:12px;font-weight:500}\n.rd-root .tag:before{content:\"\";width:5px;height:5px;border-radius:50%;background:currentColor}\n.rd-root .tag.pass{color:#166d60;background:#e3f4ec}\n.rd-root .tag.review{color:var(--amber);background:#fff3db}\n.rd-root .tag.miss{color:var(--pink);background:#fcece9}\n.rd-root .multi{color:var(--amber);font-size:12px}\n.rd-root .dash{color:#9caaad}\n.rd-root footer,.rd-root .note{font-size:12px;line-height:1.6;color:var(--muted);overflow-wrap:anywhere}\n.rd-root footer{padding:13px 18px}\n.rd-root .empty{padding:45px 18px;text-align:center;color:var(--muted)}\n.rd-root .inspector>.between{border-bottom:1px solid #e7eded}\n.rd-root .inspector>.between button{height:27px;padding:0 6px}\n.rd-root .detailBody{display:grid;grid-template-columns:minmax(0,1fr);padding:14px 17px 16px;gap:12px}\n.rd-root .subhead select{height:30px;font-size:12px;max-width:64%}\n.rd-root .switch{font-size:12px;gap:7px;border:0;padding:0 2px;height:30px}\n.rd-root .switch i{width:28px;height:16px;border-radius:10px;background:#c7d4d7;position:relative}\n.rd-root .switch i:after{content:\"\";position:absolute;top:3px;left:3px;width:10px;height:10px;background:white;border-radius:100%}\n.rd-root .switch[aria-checked=true] i{background:var(--teal)}\n.rd-root .switch[aria-checked=true] i:after{left:15px}\n.rd-root .viewer{position:relative;display:grid;place-items:center;width:100%;height:clamp(202px,33vh,400px);background:black;overflow:hidden;border-radius:10px;color:#bfcccc;font-size:12px}\n.rd-root .viewer{container-type:size}\n.rd-root .viewer .slice{position:relative;width:min(100cqw,calc(100cqh * var(--ratio)));aspect-ratio:var(--ratio)}\n.rd-root .viewer img{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;transform:scaleY(-1)}\n.rd-root .viewer.rd-dicom-view img{transform:none}\n.rd-root .viewer [role=alert]{padding:12px;overflow-wrap:anywhere}\n.rd-root .rd-marks{flex-wrap:wrap;justify-content:space-between;font-size:12px;color:var(--muted)}\n.rd-root .rd-marks button{font-size:12px;padding:0 7px;height:29px;gap:3px}\n.rd-root .viewer .overlay{opacity:.66}\n.rd-root .v1,.rd-root .v2,.rd-root .v3{position:absolute;top:9px;left:12px;font:11px/1.4 monospace;background:#0005;border-radius:4px}\n.rd-root .v2{left:auto;right:12px;color:#4ad7bd}\n.rd-root .v3{top:auto;bottom:8px}\n.rd-root .slider{font-size:12px;color:#53686c}\n.rd-root .slider span{white-space:nowrap;font-variant-numeric:tabular-nums}\n.rd-root .slider input{background:transparent;height:17px;accent-color:var(--teal);padding:0;cursor:pointer}\n.rd-root .meta{display:grid;grid-template-columns:68px minmax(0,1fr);gap:6px;font-size:12px;color:var(--muted);border-top:1px solid #edf2f1;padding-top:11px}\n.rd-root .meta b{font-weight:500;color:#32494f;overflow-wrap:anywhere}\n.rd-root .assign label{font-size:12px;display:block;margin-bottom:7px}\n.rd-root .veil{position:absolute;inset:0;background:#152c3650;display:flex;align-items:flex-start;justify-content:center;z-index:30;padding:5vh 12px;min-height:100%}\n.rd-root .dialog{width:min(100%,540px);padding:21px 24px;box-shadow:0 20px 70px #0f2b332b;max-height:90vh;overflow:auto}\n.rd-root .dialog h2{font-size:18px}\n.rd-root .dialog label{display:block;font-weight:600;font-size:13px;margin:18px 0 7px}\n.rd-root .dialog .note{margin-top:8px}\n.rd-root .dialog .chips{flex-wrap:wrap;gap:5px}\n.rd-root .dialog .chips button{height:30px;padding:0 8px}\n.rd-root .dialog .foot{justify-content:flex-end;margin-top:19px}\n.rd-root .dialog .error{margin-top:10px}\n.rd-root .cols{display:grid;grid-template-columns:1fr 1fr;gap:12px}\n.rd-root .toast{position:fixed;left:50%;bottom:36px;transform:translateX(-50%);background:#193a3a;color:white;font-size:13px;border-radius:10px;padding:12px 20px;box-shadow:0 3px 12px #15222220;z-index:4}\n.rd-root button.mobile{display:none}\n@container rd (max-width: 900px){.rd-root main{grid-template-columns:minmax(0,1fr) 321px;gap:10px}.rd-root .rd-frame{padding:14px;gap:12px}.rd-root .detailBody{padding:12px}.rd-root .q{width:100%}.rd-root :is(th,td){padding-left:5px;padding-right:5px}.rd-root .inspector h2{max-width:120px}}\n@container rd (max-width: 740px){.rd-root main{display:block}.rd-root button.mobile{display:flex}.rd-root .right .roster,.rd-root .rd-frame:not(.right) .inspector{display:none}.rd-root .tools .q{flex:1}.rd-root header,.rd-root .source{flex-wrap:wrap}.rd-root .veil{padding:12px}.rd-root .dialog{padding:15px}.rd-root h1{font-size:18px}.rd-root .tabs button{padding:0 6px}.rd-root .source .small{gap:5px}.rd-root .rd-frame{padding:10px}.rd-root .scroller{max-height:none}.rd-root .inspector h2{max-width:160px}}\n\n.rd-report{height:100%;min-width:0;overflow:auto;scrollbar-gutter:stable;background:#f5f8f8}\n.rd-report .rd-inventory{padding:16px;display:flex;flex-direction:column;gap:12px;max-width:860px;margin:auto}\n.rd-report header>div,.rd-report .rd-case>span:first-child{min-width:0;flex:1}\n.rd-report h1,.rd-report .rd-case :is(small,strong){display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n.rd-report h1{font-size:17px}\n.rd-report header p,.rd-report .rd-case small{font-size:12px;color:var(--muted);margin-top:3px}\n.rd-report header button{height:30px;font-size:12px}\n.rd-report .rd-overview{padding:15px 14px 0;display:grid;gap:7px}\n.rd-report .rd-totals{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));text-align:center;padding-bottom:13px;border-bottom:1px solid var(--bd);margin-bottom:5px}\n.rd-report .rd-totals>div+div{border-left:1px solid var(--bd)}\n.rd-report .rd-totals b{display:block;font-size:22px;line-height:1.2;font-variant-numeric:tabular-nums;color:var(--teal);font-weight:650}\n.rd-report .rd-totals span{display:block;color:var(--muted);font-size:11px;line-height:1.35;margin-top:5px}\n.rd-report .rd-fact{display:flex;gap:8px;font-size:12px;overflow-wrap:anywhere}\n.rd-report .rd-fact>b{font-weight:500;min-width:59px;color:var(--muted)}\n.rd-report .rd-rules{display:flex;align-items:center;gap:7px;padding:9px 14px;background:#edf7f4;margin:6px -14px 0;color:#226b61;font-size:12px}\n.rd-report .tabs{gap:3px}\n.rd-report .tabs button{flex:auto;height:31px;padding:0 4px}\n.rd-report .rd-filter{font-size:12px;color:var(--muted);overflow-wrap:anywhere}\n.rd-report .rd-filter strong{font-size:13px;color:var(--fg);white-space:nowrap}\n.rd-report .rd-pairing{padding:12px 14px;display:grid;gap:8px}\n.rd-report .rd-plan{padding:15px;display:grid;gap:9px;font-size:13px;overflow-wrap:anywhere}\n.rd-report .rd-plan h2{font-size:14px}\n.rd-report .rd-level{display:flex;align-items:baseline;justify-content:space-between;gap:8px;border-top:1px solid var(--bd);padding-top:8px}\n.rd-report .rd-level code{font-size:12px;white-space:normal;overflow-wrap:anywhere}\n.rd-report .rd-plan-summary{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 12px;font-size:12px;color:#126456;background:#e4f4ef;padding:10px 12px;border-radius:9px;overflow-wrap:anywhere}\n.rd-report .rd-pairing h2{font-size:13px;margin:0}\n.rd-report .rd-chips{display:flex;flex-wrap:wrap;gap:6px}\n.rd-report .rd-chips button{font-size:12px;padding:5px 9px;gap:6px;height:28px}\n.rd-report .rd-chips button[aria-pressed=true]{background:var(--teal);color:white;border-color:var(--teal)}\n.rd-report .rd-inventory progress{width:100%;accent-color:var(--teal)}\n.rd-report .rd-inventory summary{cursor:pointer}\n.rd-report .rd-inventory details.hint{display:block}\n.rd-report .rd-crop{padding:10px 12px;font-size:12px;color:#784700;background:#fff5db;border-radius:9px}\n.rd-report .rd-crop p{margin:4px 0 8px;line-height:1.55}\n.rd-report .rd-crop button{font-size:12px}\n.rd-report button.rd-case{width:100%;background:white;border:none;border-radius:0;height:auto;min-height:60px;padding:10px 12px;text-align:left;gap:7px;display:flex}\n.rd-report .rd-case+.rd-case{border-top:1px solid #e7efed}\n.rd-report .rd-case strong{font-weight:650;font-size:14px}\n.rd-report .rd-case .tag{font-size:11px}\n.rd-report .rd-case svg{color:#87a49d}\n.rd-report .rd-more{display:flex;margin:9px auto}\n.rd-report button.mobile{display:flex}\n.rd-report .inspector{margin:10px}\n.rd-report .inspector .between{flex-wrap:wrap}\n.rd-report .inspector .between>.row{flex-wrap:wrap;max-width:100%}\n.rd-report .inspector h2{max-width:38cqw}\n.rd-report .inspector .subhead select{flex:1 1 105px}\n.rd-report .inspector .subhead{gap:6px}\n.rd-report .error{margin:12px}\n.rd-report .rd-explorer{height:100%;display:grid;grid-template-columns:clamp(108px,18cqw,210px) clamp(98px,17cqw,195px) minmax(0,1fr);background:#fff;overflow:hidden}\n.rd-report .rd-explorer>div{min-width:0;overflow:auto;scrollbar-width:thin}\n.rd-report :is(.rd-case-list,.rd-sequences){padding:14px 7px;border-right:1px solid var(--bd)}\n.rd-report .rd-explorer h2{font-size:14px;margin:0 5px 12px}\n.rd-report .rd-explorer h2 small{font-weight:450;font-size:12px;color:var(--muted)}\n.rd-report .rd-case-list input{height:29px;padding:5px 7px;margin:0 0 8px;width:100%}\n.rd-report :is(.rd-case-list,.rd-sequences,.rd-masks) button{display:flex;justify-content:start;border:1px solid transparent;width:100%;padding:9px 8px;font-size:13px;min-height:36px;height:auto;gap:7px;margin:0 0 4px}\n.rd-report :is(.rd-case-list,.rd-sequences,.rd-masks) button[aria-pressed=true]{background:#e5f5f0;border-color:#c1e4d9;color:#006c5f;font-weight:620}\n.rd-report :is(.rd-case-list button span,.rd-sequences button small,.rd-masks button span,.rd-current){display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}\n.rd-report .rd-dot{width:6px;height:6px;border-radius:50%;background:var(--teal);flex:none}\n.rd-report .rd-dot.miss{background:#c85446}\n.rd-report .rd-dot.review{background:#d78e2c}\n.rd-report .rd-sequences button{flex-direction:column;align-items:flex-start;gap:2px;border-color:#e5eceb;margin-bottom:7px}\n.rd-report .rd-sequences button strong,.rd-report .rd-sequences button:disabled{max-width:100%;white-space:normal;overflow-wrap:anywhere}\n.rd-report .rd-sequences button.rd-series small{white-space:normal;overflow-wrap:anywhere}\n.rd-report .rd-sequences .rd-series-description{display:-webkit-box;max-width:100%;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;white-space:normal;overflow-wrap:anywhere;font-size:12px;line-height:1.4}\n.rd-report .rd-sequences button span{color:var(--teal);font-size:11px;font-weight:500}\n.rd-report .rd-explorer small{color:var(--muted);font-size:11px;font-weight:450}\n.rd-report .rd-readout{background:#f4f7f7;overscroll-behavior:contain}\n.rd-report .rd-readout .between h2{margin:0 3px;max-width:22cqw}\n.rd-report .rd-readout .between{padding:10px;gap:6px}\n.rd-report .rd-readout .between.subhead{padding:0}\n.rd-report .rd-readout .rd-current{flex:1 1 100px;font-size:12px}\n.rd-report .rd-readout .viewer{height:clamp(200px,min(49vh,60cqw),680px)}\n.rd-report .rd-masks{margin:10px;padding:12px}\n.rd-report .inspector .rd-masks{margin:0;padding:0;border:none;box-shadow:none;max-height:125px;overflow:auto}\n.rd-report .inspector .rd-masks h2{font-size:12px;margin:0 0 5px}\n.rd-report .inspector .rd-masks button{min-height:30px;padding:5px 8px}\n.rd-report .rd-unbound{font-size:12px;margin:10px;padding:12px;overflow-wrap:anywhere;color:var(--muted)}\n.rd-report .rd-unbound summary{cursor:pointer;color:var(--amber)}\n.rd-report .rd-unbound div{margin-top:10px}\n.rd-report .rd-labels{display:grid;gap:6px}\n.rd-report .rd-labels .rd-chips{max-height:104px;overflow:auto}\n.rd-report .rd-labels button{max-width:100%;white-space:normal;height:auto;overflow-wrap:anywhere}\n.rd-report .rd-class{display:inline-block;font-size:12px;font-weight:600;border-radius:5px;background:#eaf2fc;color:#365f90;padding:3px 6px;overflow-wrap:anywhere}\n.rd-report .rd-case .rd-class{max-width:25%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.rd-report .rd-masks button{justify-content:space-between;flex-wrap:wrap;border-color:var(--bd);gap:4px}\n.rd-report .rd-masks button:disabled{opacity:1;background:#faf8f4;color:var(--amber)}\n@container rd (max-width:580px){\n  .rd-report .rd-explorer{display:flex;flex-direction:column}\n  .rd-report .rd-case-list{display:none}\n  .rd-report .rd-sequences{display:flex;align-items:center;flex-shrink:0;gap:6px;padding:8px;border-bottom:1px solid var(--bd);border-right:none}\n  .rd-report .rd-sequences button{width:auto;min-width:60px;max-width:124px;padding:5px 10px;margin:0;flex:none}\n  .rd-report .rd-sequences h2{margin:0;flex:none}\n  .rd-report .rd-sequences button span{display:none}\n  .rd-report .rd-readout .viewer{height:clamp(175px,73cqw,410px)}\n  .rd-report .rd-readout{flex:1}\n}\n@container rd (max-width:380px){.rd-report .rd-inventory{padding:10px;gap:8px}.rd-report .tabs button{font-size:11px;gap:3px}.rd-report .rd-totals{grid-template-columns:repeat(2,1fr);gap:8px}.rd-report .rd-totals>div:nth-child(3){border:none}.rd-report .rd-fact{font-size:11px}.rd-report .rd-case small{font-size:11px}}\n";
+    const css = ".rd-root{--fg:#162d34;--muted:#60757c;--bd:#dce5e6;--teal:#0a776a;--light:#e7f6f1;--pink:#b44c40;--amber:#986419;font:14px/1.5 \"Segoe UI\",\"Microsoft YaHei UI\",system-ui,sans-serif;color:var(--fg);background:#f4f7f7;flex:1;width:100%;height:100%;min-height:0;min-width:0;overflow:auto;container:rd/inline-size;color-scheme:light;isolation:isolate;text-align:left}\n.rd-root *{box-sizing:border-box}\n.rd-root .rd-frame{position:relative;max-width:1480px;min-height:100%;margin:0 auto;padding:24px clamp(14px,2.4cqw,36px);display:flex;flex-direction:column;gap:16px}\n.rd-root :is(h1,h2,p){margin:0;padding:0;letter-spacing:0;color:inherit}\n.rd-root h1{font-size:21px;font-weight:680;line-height:1.35}\n.rd-root h2{font-size:16px;line-height:1.5;font-weight:650;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:230px}\n.rd-root :is(header,.row,.between,.tools,.tabs){display:flex;align-items:center;gap:8px;min-width:0}\n.rd-root :is(header,.between,.tools){justify-content:space-between}\n.rd-root .brand{gap:12px}\n.rd-root .logo{background:var(--teal);border-radius:12px;display:grid;place-items:center;color:white;width:43px;height:43px}\n.rd-root .strap{font-size:10px;color:var(--muted);letter-spacing:1.1px;font-weight:600;margin-top:2px}\n.rd-root svg{display:inline-block;vertical-align:middle;flex:none}\n.rd-root :is(button,select,input){appearance:auto;color:var(--fg);font:inherit;font-size:13px;line-height:1.4;margin:0;background:white;padding:0 11px;height:35px;border:1px solid var(--bd);border-radius:8px;outline-offset:1px;min-width:0;text-align:left;letter-spacing:normal}\n.rd-root :is(select,input){width:100%;text-overflow:ellipsis}\n.rd-root :is(button,select){cursor:pointer}\n.rd-root button{display:inline-flex;flex:none;align-items:center;justify-content:center;gap:6px;font-weight:500;white-space:nowrap}\n.rd-root button:disabled{opacity:.48;cursor:default}\n.rd-root button:not(:disabled):hover,.rd-root tr:focus-visible{border-color:#97c1b6;background:#edf5f3}\n.rd-root :focus-visible{outline:2px solid #0c9480}\n.rd-root .accent{background:var(--teal);color:white;border-color:var(--teal)}\n.rd-root button.accent:not(:disabled):hover{background:#065b51;color:white}\n.rd-root .source{padding:9px 12px 9px 15px;background:#e9f0f0;border-radius:10px}\n.rd-root .rd-independent{border-left:3px solid #b2d6ce;padding-left:10px}\n.rd-root .source .small{flex-wrap:wrap;gap:7px 13px;font-size:13px;color:#415c62}\n.rd-root .small i{height:11px;width:1px;background:#bdcccc}\n.rd-root .small strong{font-weight:600;max-width:180px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n.rd-root .sourceLabel{border:1px solid #c3ddd9;color:#13695e;background:#f8fffe;font-weight:600;border-radius:5px;padding:2px 7px;font-size:12px}\n.rd-root .source button,.rd-root .roster .between button,.rd-root .undo{font-size:12px;height:29px;padding:0 7px;border-color:transparent;background:transparent;color:#355c60}\n.rd-root .error,.rd-root .hint,.rd-root .alerts{padding:10px 12px;font-size:12px;line-height:1.65;background:#fff6e8;color:#865621;border-radius:7px;overflow-wrap:anywhere}\n.rd-root .error,.rd-root .alerts.miss{background:#fdf0ec;color:#973e33}\n.rd-root main{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(335px,1fr);gap:16px;align-items:start;min-height:0;flex:1}\n.rd-root .box,.rd-root .dialog{background:white;border:1px solid var(--bd);border-radius:14px;box-shadow:0 2px 4px #15343803;min-width:0;overflow:hidden}\n.rd-root .box>.between{padding:14px 17px 12px;gap:6px}\n.rd-root .tools{padding:0 16px 14px;flex-wrap:wrap;gap:10px}\n.rd-root .tabs{gap:3px;flex-wrap:wrap}\n.rd-root .tabs button{font-size:12px;gap:5px;height:30px;padding:0 8px;background:transparent;border:1px solid transparent;border-radius:7px;color:var(--muted)}\n.rd-root .tabs button b{font-weight:650;font-size:13px}\n.rd-root .tabs button[aria-pressed=true]{color:var(--teal);background:var(--light);border-color:#bde4d9}\n.rd-root .tabs .review b{color:var(--amber)}\n.rd-root .tabs .miss b{color:var(--pink)}\n.rd-root .tabs .pass b{color:var(--teal)}\n.rd-root .q{display:flex;align-items:center;gap:5px;width:120px;min-width:85px;border:1px solid var(--bd);padding:0 8px;border-radius:7px;color:var(--muted)}\n.rd-root .q input{padding:0;height:29px;background:none;border:none;font-size:12px}\n.rd-root .scroller{overflow:auto;max-height:max(360px,calc(100dvh - 324px))}\n.rd-root table{border-collapse:separate;border-spacing:0;width:100%;font-size:13px;text-align:left;white-space:nowrap}\n.rd-root :is(th,td){padding:10px 9px;border:0;text-align:center;vertical-align:middle}\n.rd-root th{position:sticky;top:0;background:#f6f9fa;color:#587077;z-index:1;font-size:12px;font-weight:550;border:solid #e6eded;border-width:1px 0}\n.rd-root td{height:47px;border-bottom:1px solid #eff2f3;color:var(--teal);font-variant-numeric:tabular-nums}\n.rd-root :is(th,td):first-child{text-align:left;padding-left:19px}\n.rd-root td:first-child{max-width:185px;overflow:hidden;text-overflow:ellipsis;font-weight:600;color:var(--fg)}\n.rd-root :is(th,td):nth-last-child(2){text-align:left}\n.rd-root td:last-child{padding-right:16px;color:#a6b6b9}\n.rd-root tbody tr{cursor:pointer;transition:background .15s}\n.rd-root tbody tr:hover{background:#f4faf9}\n.rd-root tr[aria-selected=true]{background:#ebf7f3}\n.rd-root tr[aria-selected=true] td:first-child{box-shadow:inset 3px 0 #118776;color:var(--teal)}\n.rd-root tr[aria-selected=true] td:last-child{color:var(--teal)}\n.rd-root .tag{border-radius:5px;padding:3px 7px;display:inline-flex;align-items:center;white-space:nowrap;gap:6px;font-size:12px;font-weight:500}\n.rd-root .tag:before{content:\"\";width:5px;height:5px;border-radius:50%;background:currentColor}\n.rd-root .tag.pass{color:#166d60;background:#e3f4ec}\n.rd-root .tag.review{color:var(--amber);background:#fff3db}\n.rd-root .tag.miss{color:var(--pink);background:#fcece9}\n.rd-root .multi{color:var(--amber);font-size:12px}\n.rd-root .dash{color:#9caaad}\n.rd-root footer,.rd-root .note{font-size:12px;line-height:1.6;color:var(--muted);overflow-wrap:anywhere}\n.rd-root footer{padding:13px 18px}\n.rd-root .empty{padding:45px 18px;text-align:center;color:var(--muted)}\n.rd-root .inspector>.between{border-bottom:1px solid #e7eded}\n.rd-root .inspector>.between button{height:27px;padding:0 6px}\n.rd-root .detailBody{display:grid;grid-template-columns:minmax(0,1fr);padding:14px 17px 16px;gap:12px}\n.rd-root .subhead select{height:30px;font-size:12px;max-width:64%}\n.rd-root .switch{font-size:12px;gap:7px;border:0;padding:0 2px;height:30px}\n.rd-root .switch i{width:28px;height:16px;border-radius:10px;background:#c7d4d7;position:relative}\n.rd-root .switch i:after{content:\"\";position:absolute;top:3px;left:3px;width:10px;height:10px;background:white;border-radius:100%}\n.rd-root .switch[aria-checked=true] i{background:var(--teal)}\n.rd-root .switch[aria-checked=true] i:after{left:15px}\n.rd-root .viewer{position:relative;display:grid;place-items:center;width:100%;height:clamp(202px,33vh,400px);background:black;overflow:hidden;border-radius:10px;color:#bfcccc;font-size:12px}\n.rd-root .viewer{container-type:size}\n.rd-root .viewer .slice{position:relative;width:min(100cqw,calc(100cqh * var(--ratio)));aspect-ratio:var(--ratio)}\n.rd-root .viewer img{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;transform:scaleY(-1)}\n.rd-root .viewer.rd-dicom-view img{transform:none}\n.rd-root .viewer [role=alert]{padding:12px;overflow-wrap:anywhere}\n.rd-root .rd-marks{flex-wrap:wrap;justify-content:space-between;font-size:12px;color:var(--muted)}\n.rd-root .rd-marks button{font-size:12px;padding:0 7px;height:29px;gap:3px}\n.rd-root .viewer .overlay{opacity:.66}\n.rd-root .v1,.rd-root .v2,.rd-root .v3{position:absolute;top:9px;left:12px;font:11px/1.4 monospace;background:#0005;border-radius:4px}\n.rd-root .v2{left:auto;right:12px;color:#4ad7bd}\n.rd-root .v3{top:auto;bottom:8px}\n.rd-root .slider{font-size:12px;color:#53686c}\n.rd-root .slider span{white-space:nowrap;font-variant-numeric:tabular-nums}\n.rd-root .slider input{background:transparent;height:17px;accent-color:var(--teal);padding:0;cursor:pointer}\n.rd-root .meta{display:grid;grid-template-columns:68px minmax(0,1fr);gap:6px;font-size:12px;color:var(--muted);border-top:1px solid #edf2f1;padding-top:11px}\n.rd-root .meta b{font-weight:500;color:#32494f;overflow-wrap:anywhere}\n.rd-root .assign label{font-size:12px;display:block;margin-bottom:7px}\n.rd-root .veil{position:absolute;inset:0;background:#152c3650;display:flex;align-items:flex-start;justify-content:center;z-index:30;padding:5vh 12px;min-height:100%}\n.rd-root .dialog{width:min(100%,540px);padding:21px 24px;box-shadow:0 20px 70px #0f2b332b;max-height:90vh;overflow:auto}\n.rd-root .rd-frame>.dialog{margin:clamp(12px,9vh,96px) auto 0;box-shadow:0 5px 18px #0f2b3308;max-height:none}\n.rd-root .dialog h2{font-size:18px}\n.rd-root .dialog label{display:block;font-weight:600;font-size:13px;margin:18px 0 7px}\n.rd-root .dialog .note{margin-top:8px}\n.rd-root .dialog .rd-pick{margin-top:18px;width:100%;height:40px}\n.rd-root .dialog .foot{justify-content:space-between;flex-wrap:wrap;margin-top:20px}\n.rd-root .dialog .foot [role=status]{font-size:13px;color:var(--teal)}\n.rd-root .dialog :is(.error,.hint){margin-top:12px}\n.rd-root .toast{position:fixed;left:50%;bottom:36px;transform:translateX(-50%);background:#193a3a;color:white;font-size:13px;border-radius:10px;padding:12px 20px;box-shadow:0 3px 12px #15222220;z-index:4}\n.rd-root button.mobile{display:none}\n@container rd (max-width: 900px){.rd-root main{grid-template-columns:minmax(0,1fr) 321px;gap:10px}.rd-root .rd-frame{padding:14px;gap:12px}.rd-root .detailBody{padding:12px}.rd-root .q{width:100%}.rd-root :is(th,td){padding-left:5px;padding-right:5px}.rd-root .inspector h2{max-width:120px}}\n@container rd (max-width: 740px){.rd-root main{display:block}.rd-root button.mobile{display:flex}.rd-root .right .roster,.rd-root .rd-frame:not(.right) .inspector{display:none}.rd-root .tools .q{flex:1}.rd-root header,.rd-root .source{flex-wrap:wrap}.rd-root .veil{padding:12px}.rd-root .dialog{padding:15px}.rd-root h1{font-size:18px}.rd-root .tabs button{padding:0 6px}.rd-root .source .small{gap:5px}.rd-root .rd-frame{padding:10px}.rd-root .scroller{max-height:none}.rd-root .inspector h2{max-width:160px}}\n\n.rd-report{height:100%;min-width:0;overflow:auto;scrollbar-gutter:stable;background:#f5f8f8}\n.rd-report .rd-inventory{padding:16px;display:flex;flex-direction:column;gap:12px;max-width:860px;margin:auto}\n.rd-report header>div,.rd-report .rd-case>span:first-child{min-width:0;flex:1}\n.rd-report h1,.rd-report .rd-case :is(small,strong){display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n.rd-report h1{font-size:17px}\n.rd-report header p,.rd-report .rd-case small{font-size:12px;color:var(--muted);margin-top:3px}\n.rd-report header button{height:30px;font-size:12px}\n.rd-report .rd-overview{padding:12px 14px;display:grid;grid-template-columns:minmax(0,1fr);gap:8px}\n.rd-report .rd-breakdown summary{color:var(--teal);font-size:12px;font-weight:550}\n.rd-report .rd-breakdown summary span{margin-left:8px;font-weight:400;color:var(--muted)}\n.rd-report .rd-breakdown-body{display:grid;gap:8px;padding-top:9px;grid-template-columns:minmax(0,1fr)}\n.rd-report .rd-next{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:8px 12px;background:#fff6e6;border-radius:9px;font-size:12px;color:#784700;overflow-wrap:anywhere}\n.rd-report .rd-next button{max-width:46%;display:block;height:28px;padding:0 8px;overflow:hidden;text-overflow:ellipsis;font-size:12px;color:inherit;background:#fffdf9;border-color:#e2cba2}\n.rd-report .rd-overview h2{font-size:13px;margin-bottom:4px}\n.rd-report .rd-overview h2 small{font-size:12px;color:var(--muted);font-weight:500}\n.rd-report .rd-list-pane[hidden]{display:none}\n.rd-report .rd-checks{margin:4px -14px 0;padding:8px 14px;border-top:1px solid var(--bd);display:grid;gap:5px;background:#f7faf9;font-size:12px}\n.rd-report .rd-checks>div,.rd-report .rd-origin{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:2px 10px;overflow-wrap:anywhere}\n.rd-report .rd-checks b{font-weight:550}\n.rd-report .rd-checks span{color:var(--muted)}\n.rd-report .rd-checks .complete span{color:var(--teal)}\n.rd-report .rd-checks .missing span{color:var(--pink)}\n.rd-report .rd-invalidated div{margin-top:3px}\n.rd-report .rd-notice{display:flex;align-items:center;justify-content:space-between;gap:8px;background:#e3f5ef;color:#176453;padding:7px 12px;font-size:12px;overflow-wrap:anywhere;position:sticky;top:0;z-index:2}\n.rd-report .rd-notice button,.rd-report button.rd-clear{height:26px;padding:0 6px;font-size:12px;color:var(--teal);background:transparent;border:none}\n.rd-report:has(>.rd-explorer){display:flex;flex-direction:column}\n.rd-report>.rd-explorer{min-height:0;flex:1}\n.rd-report .rd-active-filters.box{padding:10px 13px;background:#f4fbf9;border-color:#beded6;display:grid;grid-template-columns:minmax(0,1fr);gap:7px;font-size:12px}\n.rd-report .rd-active-filters>.rd-filter{padding:0;flex-wrap:wrap}\n.rd-report .rd-filtered-counts{color:var(--muted);font-variant-numeric:tabular-nums}\n.rd-report .rd-chips button.rd-chip{background:white;border-color:#aed7ca;color:#075d51;height:auto;max-width:100%;white-space:normal;overflow-wrap:anywhere;gap:5px}\n.rd-report .rd-steps{border-top:1px solid #d1e6df;padding-top:7px}\n.rd-report :is(.rd-steps,.rd-conditions) summary{font-size:13px;color:var(--teal);font-weight:600;overflow-wrap:anywhere}\n.rd-report :is(.rd-steps,.rd-conditions) p{font-size:12px;color:var(--muted);margin:6px 0;overflow-wrap:anywhere}\n.rd-report .rd-step{padding:5px 0}\n.rd-report .rd-step summary{font-size:12px;color:var(--fg);font-weight:500}\n.rd-report .rd-step summary b{font-variant-numeric:tabular-nums;margin-left:4px;white-space:nowrap}\n.rd-report .rd-removed{max-height:180px;overflow:auto;overscroll-behavior:contain;padding:2px 9px;background:white;border-radius:7px}\n.rd-report .rd-removed>div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr) auto;align-items:center;gap:8px;padding:6px 0;overflow-wrap:anywhere}\n.rd-report .rd-review{font-size:12px;height:26px;padding:0 8px;background:var(--light);color:var(--teal);border-color:#b8ded4}\n.rd-report .rd-origin{font-size:12px;color:#71501c;background:#fff6e6;border-radius:8px;padding:7px 10px}\n.rd-root .rd-trial-toggle[aria-checked=true] i{background:#c58523}\n.rd-root .viewer :is(.rd-trial-label,.rd-candidate-label){padding:3px 6px;color:#ffe6a7;background:#643800e6;border:1px solid #efb957;border-radius:5px;font-size:12px;font-weight:600}\n.rd-root .rd-local-label,.rd-report .rd-case small.rd-local-label{display:block;color:#365f90;font-size:12px;font-weight:600}\n.rd-report .rd-masks button.rd-overlay-candidate{color:#895514;border:1px dashed #e8cea1}\n.rd-report .rd-masks button.rd-overlay-candidate[aria-pressed=true]{background:#fff5db;border-color:#d99d46}\n.rd-report .rd-removed>div+div{border-top:1px solid var(--bd)}\n.rd-report .rd-conditions{padding:10px 14px}\n.rd-report .rd-research>*+*{border-top:1px solid var(--bd)}\n.rd-report :is(.rd-ready,.rd-basis){font-size:12px;color:var(--muted);overflow-wrap:anywhere}\n.rd-report :is(.rd-ready,.rd-basis) summary{color:var(--teal);font-weight:600}\n.rd-report .rd-basis{border-top:1px solid var(--bd);padding-top:7px}\n.rd-report .rd-ready{padding:10px 14px}\n.rd-report .rd-ready summary{font-size:13px}\n.rd-report .rd-ready summary span{font-size:12px;font-weight:500;color:var(--muted);margin-left:6px}\n.rd-report .rd-ready .rd-fact{margin-top:7px;color:var(--fg)}\n.rd-report :is(.rd-ready,.rd-basis) p{margin-top:6px}\n.rd-report .rd-words{display:flex;flex-wrap:wrap;gap:6px}\n.rd-report .rd-words span{color:var(--amber);background:#fff6e8;font-size:12px;padding:4px 8px;border-radius:6px;overflow-wrap:anywhere}\n.rd-report .rd-condition-row{display:grid;grid-template-columns:60px minmax(0,1fr);gap:8px;align-items:baseline;margin:7px 0}\n.rd-report .rd-condition-row b{font-size:12px;font-weight:500}\n.rd-report .rd-condition-row button{height:auto;white-space:normal;overflow-wrap:anywhere;max-width:100%}\n.rd-report .rd-totals{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));text-align:center;padding-bottom:13px;border-bottom:1px solid var(--bd);margin-bottom:5px}\n.rd-report .rd-totals>div+div{border-left:1px solid var(--bd)}\n.rd-report .rd-totals b{display:block;font-size:22px;line-height:1.2;font-variant-numeric:tabular-nums;color:var(--teal);font-weight:650}\n.rd-report .rd-totals span{display:block;color:var(--muted);font-size:11px;line-height:1.35;margin-top:5px}\n.rd-report .rd-fact{display:flex;gap:8px;font-size:12px;overflow-wrap:anywhere}\n.rd-report .rd-fact>b{font-weight:500;min-width:59px;color:var(--muted)}\n.rd-report .rd-rules{display:flex;align-items:center;gap:7px;padding:9px 14px;background:#edf7f4;margin:6px -14px 0;color:#226b61;font-size:12px}\n.rd-report .tabs{gap:3px}\n.rd-report .tabs button{flex:auto;height:31px;padding:0 4px}\n.rd-report .rd-filter{font-size:12px;color:var(--muted);overflow-wrap:anywhere}\n.rd-report .rd-filter strong{font-size:16px;color:var(--teal);white-space:nowrap}\n.rd-report .rd-pairing{padding:12px 14px;display:grid;gap:8px}\n.rd-report .rd-plan{padding:15px;display:grid;gap:9px;font-size:13px;overflow-wrap:anywhere}\n.rd-report .rd-plan h2{font-size:14px}\n.rd-report .rd-level{display:flex;align-items:baseline;justify-content:space-between;gap:8px;border-top:1px solid var(--bd);padding-top:8px}\n.rd-report .rd-level code{font-size:12px;white-space:normal;overflow-wrap:anywhere}\n.rd-report .rd-pairing h2{font-size:13px;margin:0}\n.rd-report .rd-chips{display:flex;flex-wrap:wrap;gap:6px}\n.rd-report .rd-chips button{font-size:12px;padding:5px 9px;gap:6px;height:28px}\n.rd-report .rd-chips button[aria-pressed=true]{background:var(--teal);color:white;border-color:var(--teal)}\n.rd-report .rd-inventory progress{width:100%;accent-color:var(--teal)}\n.rd-report .rd-inventory summary{cursor:pointer}\n.rd-report .rd-inventory details.hint{display:block}\n.rd-report .rd-crop{padding:10px 12px;font-size:12px;color:#784700;background:#fff5db;border-radius:9px}\n.rd-report .rd-crop p{margin:4px 0 8px;line-height:1.55}\n.rd-report .rd-crop button{font-size:12px}\n.rd-report button.rd-case{width:100%;background:white;border:none;border-radius:0;height:auto;min-height:60px;padding:10px 12px;text-align:left;gap:7px;display:flex}\n.rd-report .rd-case+.rd-case{border-top:1px solid #e7efed}\n.rd-report .rd-case strong{font-weight:650;font-size:14px}\n.rd-report .rd-case .tag{font-size:11px}\n.rd-report .rd-case svg{color:#87a49d}\n.rd-report .rd-more{display:flex;margin:9px auto}\n.rd-report button.mobile{display:flex}\n.rd-report .inspector{margin:10px}\n.rd-report .inspector .between{flex-wrap:wrap}\n.rd-report .inspector .between>.row{flex-wrap:wrap;max-width:100%}\n.rd-report .inspector h2{max-width:38cqw}\n.rd-report .inspector .subhead select{flex:1 1 105px}\n.rd-report .inspector .subhead{gap:6px}\n.rd-report .error{margin:12px}\n.rd-report .rd-explorer{height:100%;display:grid;grid-template-columns:clamp(108px,18cqw,210px) clamp(98px,17cqw,195px) minmax(0,1fr);background:#fff;overflow:hidden}\n.rd-report .rd-explorer>div{min-width:0;overflow:auto;scrollbar-width:thin}\n.rd-report .rd-explorer.rd-excluded{grid-template-columns:clamp(104px,22cqw,195px) minmax(0,1fr)}\n.rd-report .rd-excluded .rd-cancel{display:inline-flex;font-size:12px}\n.rd-report .rd-excluded .rd-readout .between h2{max-width:42cqw}\n.rd-report :is(.rd-case-list,.rd-sequences){padding:14px 7px;border-right:1px solid var(--bd)}\n.rd-report .rd-explorer h2{font-size:14px;margin:0 5px 12px}\n.rd-report .rd-explorer h2 small{font-weight:450;font-size:12px;color:var(--muted)}\n.rd-report .rd-case-list input{height:29px;padding:5px 7px;margin:0 0 8px;width:100%}\n.rd-report .rd-case-list button small{display:block;overflow:hidden;text-overflow:ellipsis}\n.rd-report :is(.rd-case-list,.rd-sequences,.rd-masks) button{display:flex;justify-content:start;border:1px solid transparent;width:100%;padding:9px 8px;font-size:13px;min-height:36px;height:auto;gap:7px;margin:0 0 4px}\n.rd-report :is(.rd-case-list,.rd-sequences,.rd-masks) button[aria-pressed=true]{background:#e5f5f0;border-color:#c1e4d9;color:#006c5f;font-weight:620}\n.rd-report :is(.rd-case-list button span,.rd-sequences button small,.rd-masks button span,.rd-current){display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}\n.rd-report .rd-dot{width:6px;height:6px;border-radius:50%;background:var(--teal);flex:none}\n.rd-report .rd-dot.miss{background:#c85446}\n.rd-report .rd-dot.review{background:#d78e2c}\n.rd-report .rd-sequences button{flex-direction:column;align-items:flex-start;gap:2px;border-color:#e5eceb;margin-bottom:7px}\n.rd-report .rd-study,.rd-report .rd-phase{font-size:12px;font-weight:600;line-height:1.4;flex:none;padding:6px 4px}\n.rd-report .rd-study{color:var(--teal);border-top:1px solid var(--bd);margin-top:4px}\n.rd-report .rd-phase{color:#435961}\n.rd-report .rd-sequences .rd-candidate{border-style:dashed;border-color:#e8cea1}\n.rd-report .rd-candidate:not([aria-pressed=true]) strong{color:var(--amber)}\n.rd-report .rd-sequences button strong,.rd-report .rd-sequences button:disabled{max-width:100%;white-space:normal;overflow-wrap:anywhere}\n.rd-report .rd-sequences button.rd-series small{white-space:normal;overflow-wrap:anywhere}\n.rd-report .rd-sequences .rd-series-description{display:-webkit-box;max-width:100%;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;white-space:normal;overflow-wrap:anywhere;font-size:12px;line-height:1.4}\n.rd-report .rd-sequences button span{color:var(--teal);font-size:11px;font-weight:500}\n.rd-report .rd-explorer small{color:var(--muted);font-size:11px;font-weight:450}\n.rd-report .rd-readout{background:#f4f7f7;overscroll-behavior:contain}\n.rd-report .rd-readout .between h2{margin:0 3px;max-width:22cqw}\n.rd-report .rd-readout .between{padding:10px;gap:6px}\n.rd-report .rd-readout .between.subhead{padding:0}\n.rd-report .rd-series-state{display:flex;flex-wrap:wrap;gap:2px 14px;font-size:12px;color:var(--muted)}\n.rd-report .rd-manual{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;font-size:12px;padding:10px 12px;border:1px solid #efd49d;border-radius:9px;background:#fffbef;overflow-wrap:anywhere}\n.rd-report .rd-manual .between{padding:0;color:#754811}\n.rd-report .rd-manual select{font-size:12px;height:31px}\n.rd-report .rd-manual .row{flex-wrap:wrap}\n.rd-report .rd-manual .row select{flex:1 1 155px}\n.rd-report .rd-manual .row button{height:31px;font-size:12px}\n.rd-report .rd-manual p{color:var(--muted)}\n.rd-report .rd-readout .alerts{padding:7px 10px}\n.rd-report .rd-readout .undo{justify-self:start;border-color:var(--bd)}\n.rd-report .rd-readout .tag.rd-group-status{max-width:100%;white-space:normal;overflow-wrap:anywhere}\n.rd-report .rd-readout .rd-current{flex:1 1 100px;font-size:12px}\n.rd-report .rd-readout .viewer{height:clamp(200px,min(49vh,60cqw),680px)}\n.rd-report .rd-masks{margin:10px;padding:12px}\n.rd-report .inspector .rd-masks{margin:0;padding:0;border:none;box-shadow:none;max-height:170px;overflow:auto}\n.rd-report .inspector .rd-masks h2{font-size:12px;margin:0 0 5px}\n.rd-report .inspector .rd-masks button{min-height:30px;padding:5px 8px}\n.rd-report .rd-unbound{font-size:12px;margin:10px;padding:12px;overflow-wrap:anywhere;color:var(--muted)}\n.rd-report .rd-unbound summary{cursor:pointer;color:var(--amber)}\n.rd-report .rd-unbound div{margin-top:10px}\n.rd-report .rd-labels{display:grid;gap:6px}\n.rd-report .rd-labels .rd-chips{max-height:104px;overflow:auto}\n.rd-report .rd-labels button{max-width:100%;white-space:normal;height:auto;overflow-wrap:anywhere}\n.rd-report .rd-class{display:inline-block;font-size:12px;font-weight:600;border-radius:5px;background:#eaf2fc;color:#365f90;padding:3px 6px;overflow-wrap:anywhere}\n.rd-report .rd-case .rd-class{max-width:25%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.rd-report .rd-masks button{justify-content:space-between;flex-wrap:wrap;border-color:var(--bd);gap:4px}\n.rd-report .rd-masks button:disabled{opacity:1;background:#faf8f4;color:var(--amber)}\n@container rd (max-width:580px){\n  .rd-report .rd-explorer{display:flex;flex-direction:column}\n  .rd-report .rd-case-list{display:none}\n  .rd-report .rd-sequences{display:flex;align-items:center;flex-shrink:0;gap:6px;padding:8px;border-bottom:1px solid var(--bd);border-right:none}\n  .rd-report .rd-sequences button{width:auto;min-width:60px;max-width:124px;padding:5px 10px;margin:0;flex:none}\n  .rd-report .rd-sequences h2{margin:0;flex:none}\n  .rd-report .rd-sequences .rd-study{border:0;border-left:1px solid var(--bd);margin:0;padding-left:10px}\n  .rd-report .rd-sequences .rd-phase{border-left:1px solid var(--bd);padding-left:10px}\n  .rd-report .rd-sequences button.rd-series small{white-space:nowrap}\n  .rd-report .rd-sequences button span{display:none}\n  .rd-report .rd-readout .viewer{height:clamp(175px,73cqw,410px)}\n  .rd-report .rd-readout{flex:1}\n}\n@container rd (max-width:380px){.rd-report .rd-inventory{padding:10px;gap:8px}.rd-report .tabs button{font-size:11px;gap:3px}.rd-report .rd-totals{grid-template-columns:repeat(2,1fr);gap:8px}.rd-report .rd-totals>div:nth-child(3){border:none}.rd-report .rd-fact{font-size:11px}.rd-report .rd-case small{font-size:11px}}\n";
     const pluginTitle = "影像数据集盘点";
     const demo = { source: "demo", title: "内置合成示例", required: ["T1", "T2"], maskFor: "T2", manifest: "expected.csv", sub: "" };
-    const known = ["T1", "T1C", "T2", "T2F", "T1CE", "FLAIR", "DWI", "ADC", "CT", "PET"];
     const paths = {
       stack: "M3 7l9-4 9 4-9 4-9-4Zm0 5 9 4 9-4M3 17l9 4 9-4",
       folder: "M3 18V6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Zm0-8h18",
@@ -20,7 +19,6 @@ window.__ModuleLoader__.load({
       back: "m15 6-6 6 6 6",
       next: "m9 6 6 6-6 6",
       copy: "M9 9h11v12H9zM15 6V3H4v12h2",
-      settings: "M3 7h4m4 0h10M3 17h10m4 0h4M7 5h4v4H7zM13 15h4v4h-4z",
       list: "M5 5h14v15H5zm4 5h6m-6 5h6",
       down: "m6 9 6 6 6-6"
     };
@@ -33,14 +31,52 @@ window.__ModuleLoader__.load({
     const fmt = (e) => e?.message || "操作失败，请重试。";
     const short = (s) => s.split("/").pop();
     const isDicom = (i) => i?.format === "DICOM";
+    const phases = { arterial: "动脉期", venous: "静脉期", portal: "门静脉期", plain: "平扫", delayed: "延迟期" };
+    const splitNames = { train: "训练集", validation: "验证集", test: "测试集" };
+    const phaseTitle = (i) => phases[i?.phase] || "";
+    const splitTitle = (r) => splitNames[r.split] || "";
+    const patientId = (r) => r.identityConflict ? "" : r.patientId || "";
+    const matchesId = (item, q) => [item.id, patientId(item)].some((s) => s.toLowerCase().includes(q.trim().toLowerCase()));
+    const studiesOf = (r) => [...new Set(r.images.map((i) => i.studyKey).filter(Boolean))];
+    const studyTitle = (studies, i) => i?.studyKey && studies.includes(i.studyKey) ? "检查 " + (studies.indexOf(i.studyKey) + 1) : "检查待核";
+    const unknownRole = (i) => !!(i?.maskCandidate || i?.roleUnknown);
+    const seriesTitle = (i) => unknownRole(i) ? "用途待确认" : i.modality || i.format;
+    const candidateReason = (i) => ({ name: "命名线索", binary: "二值体素", both: "命名线索及二值体素" })[i.candidateBasis] || "用途待核";
+    const phaseCheck = (r) => r.phaseChecks?.dual_paired ? "同次双期配对" : r.phaseChecks?.dual ? "同次双期影像" : r.phaseChecks?.pendingStudy ? "同次检查待核" : r.phaseChecks?.separateStudies ? "双期分属不同检查" : "";
+    const studyRisks = (r) => [
+      r.identityConflict && "编号冲突",
+      r.repeatedPatient && "患者编号跨组",
+      r.splitOverlap && !r.issuerKnown && "身份未核实",
+      r.splitOverlap && "跨集合重复" + (r.overlapReasons?.length ? "（" + r.overlapReasons.join("、") + "）" : "")
+    ].filter(Boolean).join(" · ");
     Object.assign(title, { zero_only: "仅零字节", volume_limit: "整卷未检查" });
+    Object.assign(title, {
+      identity_conflict: "编号冲突",
+      phase_conflict: "期相冲突",
+      mask_candidate: "用途待确认",
+      sidecar: "疑似辅助文件",
+      repeated_patient: "患者跨组",
+      split_overlap: "跨集合重复",
+      pending_study: "同次检查待核",
+      usable_image: "有可读影像",
+      verified_pair: "有已核配对"
+    });
     caption.limit = "超限未做整卷检查";
     function maskStatus(m) {
+      if (m.maskCandidate) return "候选叠加 · 用途待确认";
       if (!m.dicomImage) return caption[m.state] || "待核对";
       return "DICOM 几何通过" + (m.state === "limit" || m.overLimit ? " · 整卷未检查" : m.state === "empty" ? " · 空标注" : "");
     }
     const maskTarget = (m) => m?.image || m?.dicomImage;
-    const defaultImage = (r) => r.masks.find((m) => m.state === "ok" && m.image)?.image || r.masks.find((m) => m.dicomImage)?.dicomImage || r.masks.find((m) => m.image)?.image || r.images.find((i) => i.format === "NIfTI" && !i.overLimit)?.path || r.images.find((i) => i.previewable)?.path || r.images[0]?.path;
+    const isCandidateOverlay = (i) => i.maskCandidate && !!i.dicomImage;
+    function overlaysFor(r, path) {
+      const bound = r.masks.filter((m) => maskTarget(m) === path);
+      for (const i of r.images) if (isCandidateOverlay(i) && i.dicomImage === path)
+        bound.push({ ...i, labels: i.candidateLabels, nonzero: i.candidateNonzero });
+      return bound;
+    }
+    const nearbyFor = (r, path) => [...r.masks, ...r.images.filter((i) => i.maskCandidate)].filter((m) => !maskTarget(m) && m.dicomFolderHint && m.dicomFolderHint === path);
+    const defaultImage = (r) => r.masks.find((m) => m.dicomImage)?.dicomImage || r.images.find(isCandidateOverlay)?.dicomImage || r.masks.find((m) => m.state === "ok" && m.image)?.image || r.masks.find((m) => m.image)?.image || r.images.find((i) => i.usable)?.path || r.images.find((i) => !unknownRole(i) && !isDicom(i) && !i.overLimit && i.shape?.length)?.path || r.images.find((i) => i.previewable)?.path || r.images.find((i) => !unknownRole(i))?.path || r.images[0]?.path;
     const zeroFiles = (p) => (p?.emptyDicom || 0) + (p?.emptyNifti || 0);
     function fileProblemText(p) {
       return [zeroFiles(p) && "零字节 " + zeroFiles(p) + " 个", p?.invalidDicom && "DICOM 头异常 " + p.invalidDicom + " 个"].filter(Boolean).join(" · ");
@@ -48,11 +84,26 @@ window.__ModuleLoader__.load({
     function dicomName(s, index) {
       return (s.modality || "DICOM") + " · " + (s.seriesNumber ? "序列 " + s.seriesNumber : "第 " + (index + 1) + " 套");
     }
-    function group(r) {
-      if (!r.issues.length) return "pass";
-      return r.issues.some((x) => ["missing_modality", "missing_mask", "absent_case", "missing_label"].includes(x.code)) ? "miss" : "review";
+    function localValue(r, j) {
+      const v = r.tableValues?.[j];
+      return r.tableLabels?.[j] && (v === "0" || v === "1") ? v : null;
     }
-    const label = (r) => (title[r.issues[0]?.code] || (r.issues.length ? "需复核" : "未见异常")) + (r.issues.length > 1 ? " +" + (r.issues.length - 1) : "");
+    function LocalLabels({ row, fields = [] }) {
+      const text = fields.map((f, j) => localValue(row, j) !== null ? f + " " + localValue(row, j) : "").filter(Boolean).join(" · ");
+      return text ? /* @__PURE__ */ React.createElement("small", { className: "rd-local-label", title: text }, text) : null;
+    }
+    const concerns = (r) => r.issues.filter((i) => i.code !== "dicom_inventory");
+    Object.assign(title, { unmatched_table: "病例表未匹配", missing_label: "字段未填", unknown_role: "用途待确认" });
+    function group(r) {
+      if (r.status) return r.status;
+      const issues = concerns(r);
+      if (!issues.length) return "pass";
+      return issues.some((x) => ["missing_modality", "missing_mask", "absent_case", "missing_label", "unmatched_table"].includes(x.code)) ? "miss" : "review";
+    }
+    function label(r) {
+      const issues = concerns(r);
+      return (title[issues[0]?.code] || (issues.length ? "需复核" : "未见异常")) + (issues.length > 1 ? " +" + (issues.length - 1) : "");
+    }
     function summaries(d) {
       return { all: d.cases.length, pass: d.cases.filter((c) => group(c) === "pass").length, miss: d.cases.filter((c) => group(c) === "miss").length, review: d.cases.filter((c) => group(c) === "review").length };
     }
@@ -62,29 +113,48 @@ window.__ModuleLoader__.load({
       return '"' + s.replaceAll('"', '""') + '"';
     }
     const directoryTitle = (level) => level > 1 ? "第 " + level + " 层目录" : "一级目录";
-    function exportList(d, cfg, choices) {
+    function exportList(d, cfg, choices = {}) {
       const sequences = Object.keys(d.totals?.modalityCounts || {}).sort();
+      const criteria = d.filters?.map((f, i) => d.steps?.[i]?.label || filterLabel(f)).join(" + ") || "全部";
+      const flow = d.steps?.map((s) => s.label + " " + s.before + " → " + s.remaining + "（排除 " + s.excluded + " 组）").join(" | ") || "未筛选";
       const dicom = d.cases.some((c) => c.images.some(isDicom) || c.fileProblems?.emptyDicom || c.fileProblems?.invalidDicom);
       const problems = d.cases.some((c) => zeroFiles(c.fileProblems) || c.fileProblems?.invalidDicom);
       const lines = [["研究编号", "清点结果", "待办详情", "应收模态", "标注目标", dicom ? "NIfTI 影像（相对路径）" : "实收影像（相对路径）", "标注 → 影像", "标注检查", "人工指定对应", "批次提示", "Mask 非零标签值", ...(d.labelFields || []).map((f) => f + " 填写情况")]];
-      if (d.totals) lines[0].push(cfg.useDirectoryLabels ? "病例标签（" + directoryTitle(cfg.layout?.labelLevel) + "）" : "目录分组（未核实）", "当前条件", ...sequences.flatMap((m) => [m + " 影像数", m + " 标注数", m + " 唯一影像可读", m + " 标注非零体素数", m + " 配对候选"]), "人工复核意见");
+      if (d.totals) lines[0].push(
+        cfg.useDirectoryLabels ? "病例标签（" + directoryTitle(cfg.layout?.labelLevel) + "）" : "目录分组（未核实）",
+        "当前条件",
+        "整批组数",
+        "当前候选组数",
+        "筛选过程",
+        ...sequences.flatMap((m) => ["影像数", "标注数", "唯一影像可读", "标注非零体素数", "有标注", "标注非空", "空间一致", "配对候选"].map((name) => m + " " + name)),
+        "人工复核意见"
+      );
       for (const row of d.cases) lines.push([
         row.id,
         label(row),
-        row.issues.map((x) => x.message).join(" | "),
-        cfg.required.join("、"),
+        concerns(row).map((x) => x.message).join(" | "),
+        cfg.required?.join("、"),
         cfg.maskFor,
-        row.images.filter((m) => !isDicom(m)).map((m) => m.path).join(" | "),
+        row.images.filter((m) => !isDicom(m) && !unknownRole(m)).map((m) => m.path).join(" | "),
         row.masks.map((m) => m.path + " → " + (maskTarget(m) || "未指定")).join(" | "),
         row.masks.map((m) => m.cropOffset ? "疑似裁剪，待核偏移 " + m.cropOffset.join(",") : maskStatus(m)).join(" | "),
         row.masks.filter((m) => choices[m.path]).map((m) => m.path + " → " + choices[m.path]).join(" | "),
         d.warnings.join(" | "),
         row.masks.map((m) => (m.labels || []).join("、") || "—").join(" | "),
-        ...(d.labelFields || []).map((_, j) => !row.tableLabels ? "不在名单" : row.tableLabels[j] ? "已填" : "缺失")
+        ...(d.labelFields || []).map((_, j) => !row.tableLabels ? "未匹配到表行" : row.tableLabels[j] ? "已填" : "未填写")
       ]);
-      if (d.totals) d.cases.forEach((row, i) => lines[i + 1].push(cfg.useDirectoryLabels ? row.directoryLabel || "" : row.folderGroup || "", d.filters.map(filterLabel).join(" + ") || "全部", ...sequences.flatMap((m) => {
+      if (d.totals) d.cases.forEach((row, i) => lines[i + 1].push(cfg.useDirectoryLabels ? row.directoryLabel || "" : row.folderGroup || "", criteria, d.total, d.cases.length, flow, ...sequences.flatMap((m) => {
         const a = row.sequences[m];
-        return [a?.images || 0, a?.masks || 0, Number(!!a?.readable), a?.nonzero ?? "", Number(!!a?.paired)];
+        return [
+          a?.images || 0,
+          a?.masks || 0,
+          Number(!!a?.readable),
+          a?.nonzero ?? "",
+          Number(!!a?.annotated),
+          Number(!!a?.nonempty),
+          Number(!!a?.aligned),
+          Number(!!a?.paired)
+        ];
       }), ""));
       if (dicom) {
         lines[0].push("DICOM 序列数", "DICOM 文件数（读头成功）", "DICOM 模态", "DICOM 序列号", "DICOM 各序列文件数", "DICOM 代表文件（相对路径）");
@@ -102,6 +172,25 @@ window.__ModuleLoader__.load({
         lines[0].push("零字节 DICOM 文件数", "零字节 NIfTI 文件数", "非空 DICOM 读头失败数");
         d.cases.forEach(({ fileProblems: p }, i) => lines[i + 1].push(p?.emptyDicom || 0, p?.emptyNifti || 0, p?.invalidDicom || 0));
       }
+      const studyColumns = dicom || d.cases.some((c) => c.split || c.sidecarCount || c.splitOverlap || c.images.some((i) => i.phase || unknownRole(i) || i.usable === false));
+      if (studyColumns) {
+        lines[0].push("数据划分", "编号核对", "重复与冲突", "同次检查", "检查及期相 → 影像", "用途待确认（相对路径）", "判断线索", "疑似辅助文件数");
+        d.cases.forEach((row, i) => {
+          const studies = studiesOf(row);
+          const files = row.images.filter((s) => !unknownRole(s)).map((s) => [studyTitle(studies, s), phaseTitle(s), s.format, s.usable === false && "未计为底图"].filter(Boolean).join(" · ") + " → " + s.path);
+          const candidates = row.images.filter(unknownRole);
+          lines[i + 1].push(
+            splitTitle(row),
+            row.identityConflict ? "编号冲突" : patientId(row) ? "有 DICOM 编号" : "",
+            studyRisks(row),
+            phaseCheck(row),
+            files.join(" | "),
+            candidates.map((s) => s.path).join(" | "),
+            candidates.map(candidateReason).join(" | "),
+            row.sidecarCount || 0
+          );
+        });
+      }
       if (cfg.layout) lines.forEach((row, i) => row.push(i ? layoutText(cfg.layout) : "整理规则"));
       const blob = new Blob(["\uFEFF" + lines.map((l) => l.map(csvCell).join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" });
       const el = document.createElement("a");
@@ -112,34 +201,48 @@ window.__ModuleLoader__.load({
       el.remove();
       setTimeout(() => URL.revokeObjectURL(el.href), 3e4);
     }
-    function Options({ call, config, close, submit, busy, err }) {
-      const [c, set] = state(config), [sources, update] = state({ items: [] }), [error, fail] = state("");
-      const change = (x) => set((v) => ({ ...v, ...x }));
+    function DirectoryPicker({ call, close, submit, busy, err }) {
+      const [sources, update] = state(null), [error, fail] = state(""), [picking, setPicking] = state(false);
+      const [source, choose] = state(""), [sub, setSub] = state("");
+      const workspace = sources?.items.find((w) => w.id === source);
+      const locked = busy || picking;
       effect(() => {
         call("sources").then(update).catch((e) => fail(fmt(e)));
       }, []);
+      const inventory = (dir, relative = "") => submit({ source: dir.id, title: dir.title, sub: relative });
       async function browse() {
+        setPicking(true);
         try {
           fail("");
           const dir = await call("pick");
-          if (!dir) return;
-          update((s) => ({ ...s, items: [...s.items, dir] }));
-          set({ source: dir.id, title: dir.title, sub: "", required: [], maskFor: "", manifest: "" });
+          if (dir) await inventory(dir);
         } catch (e) {
           fail(fmt(e));
+        } finally {
+          setPicking(false);
         }
       }
-      function choose(e) {
-        const id = e.target.value;
-        if (id === "demo") return set(demo);
-        set({ source: id, title: sources.items.find((x) => x.id === id)?.title, sub: "", required: [], maskFor: "", manifest: "" });
-      }
-      const isDemo = c.source === "demo";
-      const mods = [.../* @__PURE__ */ new Set([...known, ...c.required])];
-      return /* @__PURE__ */ React.createElement("div", { className: "veil", onKeyDown: (e) => e.key === "Escape" && !busy && close() }, /* @__PURE__ */ React.createElement("section", { role: "dialog", "aria-modal": "true", "aria-label": "设置检查", className: "dialog" }, /* @__PURE__ */ React.createElement("div", { className: "between" }, /* @__PURE__ */ React.createElement("h2", null, "选择数据与检查要求"), /* @__PURE__ */ React.createElement("button", { disabled: busy, onClick: close, "aria-label": "关闭设置" }, /* @__PURE__ */ React.createElement(Icon, { n: "cross" }))), /* @__PURE__ */ React.createElement("div", { className: "note" }, "在本机读取文件，不移动、重命名或修改原件。"), /* @__PURE__ */ React.createElement("label", { htmlFor: "rd-src" }, "数据来源"), /* @__PURE__ */ React.createElement("div", { className: "row" }, /* @__PURE__ */ React.createElement("select", { id: "rd-src", value: c.source, onChange: choose }, /* @__PURE__ */ React.createElement("option", { value: "demo" }, "内置合成示例"), sources.items.map((w) => /* @__PURE__ */ React.createElement("option", { key: w.id, value: w.id }, w.title, " · ", w.path)), !isDemo && !sources.items.some((w) => w.id === c.source) && /* @__PURE__ */ React.createElement("option", { value: c.source }, c.title)), sources.native && /* @__PURE__ */ React.createElement("button", { onClick: browse }, /* @__PURE__ */ React.createElement(Icon, { n: "folder" }), "选文件夹")), !isDemo ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("label", { htmlFor: "rd-sub" }, "工作区内的子目录（可选）"), /* @__PURE__ */ React.createElement("input", { id: "rd-sub", placeholder: "例如 影像/第一批，留空扫描所选目录", value: c.sub, onChange: (e) => change({ sub: e.target.value }) })) : /* @__PURE__ */ React.createElement("p", { className: "note" }, "示例含 8 组模拟 MR 和 9 个应收编号。要检查自己的资料，请选数据工作区或先在 DSH 添加工作区。"), /* @__PURE__ */ React.createElement("label", null, "必需的 NIfTI 序列"), /* @__PURE__ */ React.createElement("div", { className: "chips" }, mods.map((m) => /* @__PURE__ */ React.createElement("button", { key: m, "aria-pressed": c.required.includes(m), onClick: () => change({ required: c.required.includes(m) ? c.required.filter((x) => x !== m) : [...c.required, m], maskFor: m === c.maskFor ? "" : c.maskFor }) }, c.required.includes(m) && /* @__PURE__ */ React.createElement(Icon, { n: "check", size: 13 }), m))), /* @__PURE__ */ React.createElement("div", { className: "note" }, "可多选，留空只盘点。必需序列按 NIfTI 核对，DICOM 单独统计。"), /* @__PURE__ */ React.createElement("div", { className: "cols" }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("label", { htmlFor: "rd-mask" }, "需要标注的序列"), /* @__PURE__ */ React.createElement("select", { id: "rd-mask", value: c.maskFor, onChange: (e) => change({ maskFor: e.target.value }) }, /* @__PURE__ */ React.createElement("option", { value: "" }, "不强制要求"), c.required.map((m) => /* @__PURE__ */ React.createElement("option", { value: m, key: m }, m, " · Mask")))), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("label", { htmlFor: "rd-name" }, "应收名单文件名（可选）"), /* @__PURE__ */ React.createElement("input", { id: "rd-name", value: c.manifest, onChange: (e) => change({ manifest: e.target.value }), placeholder: "例如 expected.csv" }))), /* @__PURE__ */ React.createElement("p", { className: "note" }, "名单放在数据目录第一层。支持 CSV / XLSX 首表，编号列名为 case_id 或研究编号。没有名单时无法发现整例缺失。"), (error || err) && /* @__PURE__ */ React.createElement("p", { className: "error", role: "alert" }, error || err), /* @__PURE__ */ React.createElement("div", { className: "row foot" }, /* @__PURE__ */ React.createElement("button", { onClick: close, disabled: busy }, "取消"), /* @__PURE__ */ React.createElement("button", { className: "accent", onClick: () => submit({ ...c, sub: c.sub.trim(), manifest: c.manifest.trim() }), disabled: busy }, busy ? "正在检查…" : "开始检查"))));
+      const form = /* @__PURE__ */ React.createElement("form", { className: "dialog", "aria-labelledby": "rd-pick-title", onSubmit: (e) => {
+        e.preventDefault();
+        if (workspace && !locked) inventory(workspace, sub.trim());
+      } }, /* @__PURE__ */ React.createElement("div", { className: "between" }, /* @__PURE__ */ React.createElement("h2", { id: "rd-pick-title" }, "选择影像目录"), close && /* @__PURE__ */ React.createElement("button", { type: "button", disabled: locked, onClick: close, "aria-label": "取消" }, /* @__PURE__ */ React.createElement(Icon, { n: "cross" }))), /* @__PURE__ */ React.createElement("p", { className: "note" }, "只读盘点影像、标注和可识别的病例表。课题要求可在会话中说明。"), sources?.native && /* @__PURE__ */ React.createElement("button", { type: "button", className: "accent rd-pick", disabled: locked, onClick: browse }, /* @__PURE__ */ React.createElement(Icon, { n: "folder" }), "选文件夹并盘点"), !!sources?.items.length && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("label", { htmlFor: "rd-src" }, sources.native ? "或选择 DSH 工作区" : "DSH 工作区"), /* @__PURE__ */ React.createElement("select", { id: "rd-src", value: source, disabled: locked, onChange: (e) => {
+        choose(e.target.value);
+        setSub("");
+      } }, /* @__PURE__ */ React.createElement("option", { value: "", disabled: true }, "请选择数据所在的工作区"), sources.items.map((w) => /* @__PURE__ */ React.createElement("option", { key: w.id, value: w.id }, w.title, " · ", w.path))), workspace && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("label", { htmlFor: "rd-sub" }, "工作区内的子目录（可选）"), /* @__PURE__ */ React.createElement("input", { id: "rd-sub", disabled: locked, placeholder: "例如 影像/第一批，留空盘点整个工作区", value: sub, onChange: (e) => setSub(e.target.value) }))), sources && !sources.native && !sources.items.length && /* @__PURE__ */ React.createElement("p", { className: "hint" }, "请先在 DSH 添加数据工作区，再打开本页。"), (error || err) && /* @__PURE__ */ React.createElement("p", { className: "error", role: "alert" }, error || err), /* @__PURE__ */ React.createElement("div", { className: "row foot" }, /* @__PURE__ */ React.createElement("button", { type: "button", disabled: locked, onClick: () => submit(demo) }, "试用合成示例"), busy ? /* @__PURE__ */ React.createElement("span", { role: "status" }, "正在盘点…") : !!sources?.items.length && /* @__PURE__ */ React.createElement("button", { type: "submit", className: "accent", disabled: locked || !workspace }, "开始盘点")));
+      return close ? /* @__PURE__ */ React.createElement(
+        "div",
+        {
+          className: "veil",
+          role: "dialog",
+          "aria-modal": "true",
+          "aria-labelledby": "rd-pick-title",
+          onKeyDown: (e) => e.key === "Escape" && !locked && close()
+        },
+        form
+      ) : form;
     }
-    function SliceViewer({ base, id, token, call, mask, locating, heading }) {
-      const [visible, show] = state(true), [transparency, setTransparency] = state(34);
+    function SliceViewer({ base, id, token, call, mask, locating, heading, trial, candidate }) {
+      const [visible, show] = state(!trial), [transparency, setTransparency] = state(34);
       const [frame, draw] = state(null), [ix, seek] = state(null), [err, fail] = state(""), [attempt, retry] = state(0);
       const viewer = ref(null);
       const depth = frame?.depth || base.shape?.[2] || 1;
@@ -147,17 +250,32 @@ window.__ModuleLoader__.load({
       const actual = frame?.index === sel ? frame : null;
       const dicom = isDicom(base);
       const canSeek = !!frame || !!(dicom && err);
-      const canOverlay = !!mask && !frame?.overlayIssue;
+      const canOverlay = !!mask && !frame?.overlayIssue && (!trial || !!frame?.overlay);
       effect(() => {
         fail("");
         if (actual) return;
         let active = true;
         const timeout = setTimeout(async () => {
           try {
-            const next2 = await call("preview", { token, image: base.path, mask, index: ix, reviewCrop: locating });
+            const request = { token, image: base.path, mask, index: ix, reviewCrop: locating };
+            let next2;
+            if (trial) {
+              try {
+                next2 = await call("preview", { ...request, trial: true });
+              } catch (e) {
+                if (!active) return;
+                trial.checked(false);
+                next2 = { ...await call("preview", { ...request, mask: "" }), overlayIssue: fmt(e) };
+              }
+              if (!active) return;
+              trial.checked(!!next2.overlay && !next2.overlayIssue);
+            } else next2 = await call("preview", request);
             if (active) draw((prev) => ({ ...next2, markedIndices: next2.markedIndices ?? prev?.markedIndices }));
           } catch (e) {
-            if (active) fail(fmt(e));
+            if (active) {
+              trial?.checked(false);
+              fail(fmt(e));
+            }
           }
         }, ix === null ? 0 : 60);
         return () => {
@@ -186,50 +304,64 @@ window.__ModuleLoader__.load({
       const previous = marks?.findLast((i) => i < sel), next = marks?.find((i) => i > sel);
       const ratio = base.shape[0] * base.spacing[0] / (base.shape[1] * base.spacing[1]);
       const foreground = actual?.foreground !== false;
-      return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "between subhead" }, heading, /* @__PURE__ */ React.createElement("button", { className: "switch", disabled: !canOverlay, role: "switch", "aria-checked": canOverlay && visible, onClick: () => show(!visible) }, /* @__PURE__ */ React.createElement("i", null), "标注叠加")), /* @__PURE__ */ React.createElement("div", { className: "viewer" + (dicom ? " rd-dicom-view" : ""), ref: viewer, title: depth > 1 ? "滚动鼠标滚轮切换切片" : "" }, err ? /* @__PURE__ */ React.createElement("div", { role: "alert" }, err, " ", /* @__PURE__ */ React.createElement("button", { onClick: () => retry((v) => v + 1) }, "重试")) : actual ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { key: actual.index, className: "slice", style: { "--ratio": ratio } }, /* @__PURE__ */ React.createElement("img", { alt: id + " 切片", src: "data:image/png;base64," + actual.png }), actual.overlay && visible && mask && foreground && /* @__PURE__ */ React.createElement("img", { alt: "标注叠加层", className: "overlay", style: { opacity: (100 - transparency) / 100 }, src: "data:image/png;base64," + actual.overlay })), /* @__PURE__ */ React.createElement("span", { className: "v1" }, base.modality || base.format, " · Z ", actual.index + 1), mask && visible && !actual.overlayIssue && /* @__PURE__ */ React.createElement("span", { className: "v2" }, !foreground ? "本层无标注" : locating ? "● 裁剪位置待核" : "● Mask")) : /* @__PURE__ */ React.createElement("span", null, ix === null ? "正在读取切片…" : "正在读取第 " + (sel + 1) + " 层…")), actual?.overlayIssue && /* @__PURE__ */ React.createElement("div", { className: "hint" }, actual.overlayIssue), dicom && base.previewIssue && /* @__PURE__ */ React.createElement("div", { className: "hint" }, base.previewIssue), !!base.unavailableCount && /* @__PURE__ */ React.createElement("div", { className: "hint" }, base.unavailableCount, " 层像素不完整，滚轮跳过这些层，保留原层号。"), /* @__PURE__ */ React.createElement("div", { className: "row slider" }, /* @__PURE__ */ React.createElement("span", null, "切片"), /* @__PURE__ */ React.createElement("input", { "aria-label": "切片", type: "range", disabled: !canSeek || depth < 2, min: "1", max: depth, value: sel + 1, onChange: (e) => seek(+e.target.value - 1) }), /* @__PURE__ */ React.createElement("span", null, canSeek ? sel + 1 + " / " + depth : "—")), canOverlay && visible && /* @__PURE__ */ React.createElement("div", { className: "row slider" }, /* @__PURE__ */ React.createElement("span", null, "标注透明度"), /* @__PURE__ */ React.createElement("input", { "aria-label": "标注透明度", type: "range", min: "0", max: "100", value: transparency, onChange: (e) => setTransparency(+e.target.value) }), /* @__PURE__ */ React.createElement("span", null, transparency, "%")), !!marks?.length && /* @__PURE__ */ React.createElement("div", { className: "row rd-marks" }, /* @__PURE__ */ React.createElement("button", { "aria-label": "上一标注层", disabled: previous == null, onClick: () => seek(previous) }, /* @__PURE__ */ React.createElement(Icon, { n: "back", size: 13 }), "上一标注层"), /* @__PURE__ */ React.createElement("span", null, marks.length, " 层有标注"), /* @__PURE__ */ React.createElement("button", { "aria-label": "下一标注层", disabled: next == null, onClick: () => seek(next) }, "下一标注层", /* @__PURE__ */ React.createElement(Icon, { n: "next", size: 13 }))));
+      return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "between subhead" }, heading, /* @__PURE__ */ React.createElement("button", { className: "switch" + (trial || candidate ? " rd-trial-toggle" : ""), disabled: !canOverlay, role: "switch", "aria-checked": canOverlay && visible, onClick: () => show(!visible) }, /* @__PURE__ */ React.createElement("i", null), trial ? "试叠加" : candidate ? "候选叠加" : "标注叠加")), /* @__PURE__ */ React.createElement("div", { className: "viewer" + (dicom ? " rd-dicom-view" : ""), ref: viewer, title: depth > 1 ? "滚动鼠标滚轮切换切片" : "" }, err ? /* @__PURE__ */ React.createElement("div", { role: "alert" }, err, " ", /* @__PURE__ */ React.createElement("button", { onClick: () => retry((v) => v + 1) }, "重试")) : actual ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { key: actual.index, className: "slice", style: { "--ratio": ratio } }, /* @__PURE__ */ React.createElement("img", { alt: id + " 切片", src: "data:image/png;base64," + actual.png }), actual.overlay && visible && canOverlay && foreground && /* @__PURE__ */ React.createElement("img", { alt: trial ? "未确认的试叠加层" : candidate ? "用途待确认的候选层" : "标注叠加层", className: "overlay", style: { opacity: (100 - transparency) / 100 }, src: "data:image/png;base64," + actual.overlay })), /* @__PURE__ */ React.createElement("span", { className: "v1" }, base.modality || base.format, " · Z ", actual.index + 1), canOverlay && visible && (trial ? /* @__PURE__ */ React.createElement("span", { className: "v2 rd-trial-label" }, "试叠加 · 未确认") : candidate ? /* @__PURE__ */ React.createElement("span", { className: "v2 rd-candidate-label" }, foreground ? "候选叠加 · 用途待确认" : "本层无候选前景") : /* @__PURE__ */ React.createElement("span", { className: "v2" }, !foreground ? "本层无标注" : locating ? "● 裁剪位置待核" : "● Mask"))) : /* @__PURE__ */ React.createElement("span", null, ix === null ? "正在读取切片…" : "正在读取第 " + (sel + 1) + " 层…")), actual?.overlayIssue && /* @__PURE__ */ React.createElement("div", { className: "hint" }, actual.overlayIssue), dicom && base.previewIssue && /* @__PURE__ */ React.createElement("div", { className: "hint" }, base.previewIssue), !!base.unavailableCount && /* @__PURE__ */ React.createElement("div", { className: "hint" }, base.unavailableCount, " 层像素不完整，滚轮跳过这些层，保留原层号。"), /* @__PURE__ */ React.createElement("div", { className: "row slider" }, /* @__PURE__ */ React.createElement("span", null, "切片"), /* @__PURE__ */ React.createElement("input", { "aria-label": "切片", type: "range", disabled: !canSeek || depth < 2, min: "1", max: depth, value: sel + 1, onChange: (e) => seek(+e.target.value - 1) }), /* @__PURE__ */ React.createElement("span", null, canSeek ? sel + 1 + " / " + depth : "—")), canOverlay && visible && /* @__PURE__ */ React.createElement("div", { className: "row slider" }, /* @__PURE__ */ React.createElement("span", null, candidate ? "候选透明度" : "标注透明度"), /* @__PURE__ */ React.createElement("input", { "aria-label": candidate ? "候选透明度" : "标注透明度", type: "range", min: "0", max: "100", value: transparency, onChange: (e) => setTransparency(+e.target.value) }), /* @__PURE__ */ React.createElement("span", null, transparency, "%")), !!marks?.length && /* @__PURE__ */ React.createElement("div", { className: "row rd-marks" }, /* @__PURE__ */ React.createElement("button", { "aria-label": "上一标注层", disabled: previous == null, onClick: () => seek(previous) }, /* @__PURE__ */ React.createElement(Icon, { n: "back", size: 13 }), "上一标注层"), /* @__PURE__ */ React.createElement("span", null, marks.length, " 层有", candidate ? "候选前景" : "标注"), /* @__PURE__ */ React.createElement("button", { "aria-label": "下一标注层", disabled: next == null, onClick: () => seek(next) }, "下一标注层", /* @__PURE__ */ React.createElement(Icon, { n: "next", size: 13 }))));
     }
-    function Detail({ r, token, call, manual, assign, busy, move, total, at, focusTable, labelFields = [], seriesMode = false, labelLevel, dicomIndex, maskPicker }) {
+    function AssignMask({ mask, paths: paths2, choice, choose, assign, busy, ready = true }) {
+      return /* @__PURE__ */ React.createElement("div", { className: "assign" }, /* @__PURE__ */ React.createElement("label", { htmlFor: "rd-choose" }, "指定标注对应的影像"), /* @__PURE__ */ React.createElement("div", { className: "row" }, /* @__PURE__ */ React.createElement("select", { id: "rd-choose", disabled: busy, value: choice, onChange: (e) => choose(e.target.value) }, /* @__PURE__ */ React.createElement("option", { value: "" }, "请选择候选影像预览"), paths2.map((path) => /* @__PURE__ */ React.createElement("option", { key: path, value: path }, path))), /* @__PURE__ */ React.createElement("button", { disabled: !choice || busy || !ready, className: "accent", onClick: () => assign(mask.path, choice) }, "确认并复查")));
+    }
+    function Detail({ r, token, call, manual, assign, busy, move, total, at, focusTable, labelFields = [], seriesMode = false, labelLevel, dicomIndex, maskPicker, caseRow = r, reviewPanel, trial, excluded }) {
       const dicom = r.images.filter(isDicom);
+      const studies = studiesOf(caseRow);
       const [which, pick] = state(() => defaultImage(r));
-      function maskIndex(path) {
-        const matched = r.masks.findIndex((m2) => maskTarget(m2) === path);
-        if (matched !== -1) return matched;
-        if (dicom.some((i) => i.path === path)) return r.masks.findIndex((m2) => m2.dicomFolderHint === path);
-        return r.masks.findIndex((m2) => !m2.dicomImage && !m2.dicomFolderHint);
-      }
-      const [mi, setMi] = state(() => maskIndex(which));
-      const base = r.images.find((a) => a.path === which), m = r.masks[mi];
+      const [selectedMask, setMask] = state("");
+      const base = r.images.find((a) => a.path === which);
       const dcm = isDicom(base);
+      const masks = dcm ? overlaysFor(r, which) : r.masks.filter((i) => !i.dicomImage && !i.dicomFolderHint);
+      const m = unknownRole(base) ? null : masks.find((i) => i.path === selectedMask) || masks.find((i) => maskTarget(i) === which) || masks[0];
+      const candidate = !!m?.maskCandidate;
       const [reviewCrop, locate] = state(false);
       const canLocate = seriesMode && m?.cropOffset && m.image === which;
       const locating = !!canLocate && reviewCrop;
-      const mask = m && (dcm ? m.dicomImage === which : (m.state === "ok" || locating) && m.image === which) ? m.path : "";
-      const eligible = r.images.filter((i) => !isDicom(i) && m?.eligible?.includes(i.path));
-      const canAssign = assign && m && ["unmatched", "ambiguous"].includes(m.state) && eligible.length > 0 && r.id !== "未分组";
+      const mask = trial?.path || (m && (dcm ? m.dicomImage === which : (m.state === "ok" || locating) && m.image === which) ? m.path : "");
+      const eligible = r.images.filter((i) => !isDicom(i) && !unknownRole(i) && m?.eligible?.includes(i.path));
+      const canAssign = !seriesMode && assign && m && ["unmatched", "ambiguous"].includes(m.state) && eligible.length > 0 && r.id !== "未分组";
       const [choice, choose] = state("");
       function selectImage(path) {
         pick(path);
-        setMi(maskIndex(path));
+        setMask("");
         locate(false);
         choose("");
       }
-      function selectMask(index) {
-        const target = r.masks[index];
-        setMi(index);
-        pick(maskTarget(target) || target.dicomFolderHint || r.images.find((i) => !isDicom(i))?.path || which);
+      function selectMask(path) {
+        const target = masks.find((i) => i.path === path);
+        setMask(path);
+        pick(maskTarget(target) || r.images.find((i) => !isDicom(i) && !unknownRole(i))?.path || which);
         locate(false);
         choose("");
       }
-      const heading = base && (seriesMode ? /* @__PURE__ */ React.createElement("strong", { className: "rd-current", title: which }, dcm ? dicomName(base, dicomIndex) : (base.modality || "未知") + " · " + short(which)) : /* @__PURE__ */ React.createElement("select", { "aria-label": "预览影像", value: which, onChange: (e) => selectImage(e.target.value) }, r.images.map((a) => /* @__PURE__ */ React.createElement("option", { key: a.path, value: a.path }, isDicom(a) ? dicomName(a, dicom.indexOf(a)) : short(a.path) + " · " + (a.modality || "未知")))));
-      const blocked = dcm ? !base.previewable : base?.overLimit;
-      const alerts = r.issues.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "alerts " + group(r) }, r.issues.map((item, k) => /* @__PURE__ */ React.createElement("div", { key: k }, item.message)));
-      return /* @__PURE__ */ React.createElement("section", { className: "box inspector" }, /* @__PURE__ */ React.createElement("div", { className: "between" }, /* @__PURE__ */ React.createElement("div", { className: "row" }, /* @__PURE__ */ React.createElement("button", { className: "mobile", onClick: focusTable }, /* @__PURE__ */ React.createElement(Icon, { n: "back" }), "返回"), /* @__PURE__ */ React.createElement("h2", { title: r.id }, r.id), /* @__PURE__ */ React.createElement("span", { className: "tag " + group(r) }, label(r))), /* @__PURE__ */ React.createElement("div", { className: "row" }, /* @__PURE__ */ React.createElement("button", { "aria-label": "上一例", disabled: at < 1, onClick: () => move(-1) }, /* @__PURE__ */ React.createElement(Icon, { n: "back" })), /* @__PURE__ */ React.createElement("button", { "aria-label": "下一例", disabled: at + 1 >= total, onClick: () => move(1) }, /* @__PURE__ */ React.createElement(Icon, { n: "next" })))), /* @__PURE__ */ React.createElement("div", { className: "detailBody" }, r.directoryLabel !== void 0 ? /* @__PURE__ */ React.createElement("div", { className: "note" }, "病例标签　", /* @__PURE__ */ React.createElement("strong", { className: "rd-class" }, r.directoryLabel || "未识别"), " · 来自", directoryTitle(labelLevel)) : r.folderGroup && /* @__PURE__ */ React.createElement("div", { className: "note" }, "目录分组　", r.folderGroup), !!labelFields.length && /* @__PURE__ */ React.createElement("div", { className: "note" }, "病例表　", r.tableLabels ? labelFields.map((f, j) => f + " " + (r.tableLabels[j] ? "已填" : "缺失")).join("　") : "编号不在名单中"), !dcm && alerts, !seriesMode && !!r.masks.length && (r.masks.length > 1 || mi < 0) && /* @__PURE__ */ React.createElement("select", { "aria-label": "选择标注", value: mi, onChange: (e) => selectMask(+e.target.value) }, mi < 0 && /* @__PURE__ */ React.createElement("option", { value: "-1", disabled: true }, "当前序列无对应标注"), r.masks.map((a, i) => /* @__PURE__ */ React.createElement("option", { key: i, value: i }, a.path))), maskPicker, canAssign && /* @__PURE__ */ React.createElement("div", { className: "assign" }, /* @__PURE__ */ React.createElement("label", { htmlFor: "rd-choose" }, "指定标注对应的影像"), /* @__PURE__ */ React.createElement("div", { className: "row" }, /* @__PURE__ */ React.createElement("select", { id: "rd-choose", value: choice, onChange: (e) => {
-        choose(e.target.value);
-        if (e.target.value) pick(e.target.value);
-      } }, /* @__PURE__ */ React.createElement("option", { value: "" }, "请核对来源后选择"), eligible.map((i) => /* @__PURE__ */ React.createElement("option", { key: i.path, value: i.path }, i.path))), /* @__PURE__ */ React.createElement("button", { disabled: !choice || busy, className: "accent", onClick: () => assign(m.path, choice) }, "确认并复查"))), canLocate && /* @__PURE__ */ React.createElement("div", { className: "rd-crop" }, /* @__PURE__ */ React.createElement("strong", null, "疑似裁剪 · 待人工复核"), /* @__PURE__ */ React.createElement("p", null, "按文件头定位，体素偏移 (", m.cropOffset.join(", "), ")。橙色仅示意标注位置，不会改写文件或计入已配对。"), /* @__PURE__ */ React.createElement("button", { "aria-pressed": locating, onClick: () => locate(!locating) }, locating ? "关闭定位预览" : "预览裁剪位置")), base ? /* @__PURE__ */ React.createElement(React.Fragment, null, blocked ? /* @__PURE__ */ React.createElement(React.Fragment, null, heading, /* @__PURE__ */ React.createElement("div", { className: "hint" }, dcm ? base.previewIssue || "当前 DICOM 序列仅支持查看序列头。" : "超过单体积读取上限，未做整卷检查。")) : /* @__PURE__ */ React.createElement(SliceViewer, { key: JSON.stringify([token, which, mask, locating]), base, id: r.id, token, call, mask, locating, heading }), /* @__PURE__ */ React.createElement("div", { className: "meta" + (dcm ? " rd-dicom" : "") }, dcm ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", null, "DICOM"), /* @__PURE__ */ React.createElement("b", null, dicomName(base, dicomIndex ?? dicom.indexOf(base))), /* @__PURE__ */ React.createElement("div", null, "序列描述"), /* @__PURE__ */ React.createElement("b", null, base.seriesDescription || "未提供"), /* @__PURE__ */ React.createElement("div", null, "文件数"), /* @__PURE__ */ React.createElement("b", null, base.fileCount, " 个读头成功"), /* @__PURE__ */ React.createElement("div", null, "代表文件"), /* @__PURE__ */ React.createElement("b", null, which)) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", null, "影像"), /* @__PURE__ */ React.createElement("b", null, which)), !!base.shape?.length && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", null, "体素矩阵"), /* @__PURE__ */ React.createElement("b", null, base.shape.join(" × "))), !!base.spacing?.length && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", null, "间距"), /* @__PURE__ */ React.createElement("b", null, base.spacing.map((n) => Number(n.toFixed(3))).join(" × "), " ", dcm ? "mm" : base.unit === "unknown" ? "单位未注明" : base.unit)), /* @__PURE__ */ React.createElement("div", null, "标注"), /* @__PURE__ */ React.createElement("b", null, m?.path || (seriesMode ? "当前序列无已配对标注" : "未检测到对应标注")), m && /* @__PURE__ */ React.createElement(React.Fragment, null, !dcm && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", null, "对应关系"), /* @__PURE__ */ React.createElement("b", null, m.image || "待确认", " ", manual[m.path] ? "（人工指定）" : m.image ? "（候选）" : "")), /* @__PURE__ */ React.createElement("div", null, "标注检查"), /* @__PURE__ */ React.createElement("b", null, dcm && !mask ? m.dicomReason || "仅在相同目录下，未验证空间对应关系" : maskStatus(m), m.labels?.length ? " · 标签 " + m.labels.slice(0, 8).join("、") : "", m.nonzero != null ? " · " + m.nonzero + " 个非零体素" : ""))), m && manual[m.path] && /* @__PURE__ */ React.createElement("button", { className: "undo", onClick: () => assign(m.path, ""), disabled: busy }, "撤销人工指定"), dcm ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("p", { className: "note" }, "序列描述仅在本机显示，不随 CSV 导出。", !blocked && "按需读取单层像素。可叠加仅表示几何匹配，仍需确认部位、时间点和标注含义。"), alerts) : /* @__PURE__ */ React.createElement("p", { className: "note" }, "按文件原始体素轴预览。可叠加只表示网格相容，仍需核对部位、时间点和标注含义。")) : /* @__PURE__ */ React.createElement("p", { className: "empty" }, r.absent ? "名单内尚未收到对应资料" : fileProblemText(r.fileProblems) ? "无可读影像 · " + fileProblemText(r.fileProblems) : "此组没有可预览的影像"), !base && r.masks.map((m2) => /* @__PURE__ */ React.createElement("p", { key: m2.path, className: "note" }, m2.path, " · ", maskStatus(m2)))));
+      const heading = base && (seriesMode ? /* @__PURE__ */ React.createElement("strong", { className: "rd-current", title: which }, dcm ? dicomName(base, dicomIndex) : seriesTitle(base) + " · " + short(which)) : /* @__PURE__ */ React.createElement("select", { "aria-label": "预览影像", value: which, onChange: (e) => selectImage(e.target.value) }, r.images.map((a) => /* @__PURE__ */ React.createElement("option", { key: a.path, value: a.path }, [a.studyKey && studyTitle(studies, a), phaseTitle(a), isDicom(a) ? dicomName(a, dicom.indexOf(a)) : short(a.path) + " · " + seriesTitle(a)].filter(Boolean).join(" · ")))));
+      const blocked = dcm ? !base.previewable : base && (base.overLimit || !base.shape?.length);
+      const issues = concerns(r);
+      const alerts = issues.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "alerts " + group(caseRow) }, issues.map((item, k) => /* @__PURE__ */ React.createElement("div", { key: k }, item.message)));
+      const imageState = dcm ? blocked ? "仅序列头" : "可逐层预览" : base?.overLimit ? "整卷未检查" : base?.shape?.length ? "可读取" : "读取异常";
+      const source = [patientId(r) && "PatientID " + patientId(r), studyRisks(r), splitTitle(r), phaseCheck(r), r.sidecarCount && "已排除 " + r.sidecarCount + " 个疑似辅助文件"].filter(Boolean);
+      return /* @__PURE__ */ React.createElement("section", { className: "box inspector" }, /* @__PURE__ */ React.createElement("div", { className: "between" }, /* @__PURE__ */ React.createElement("div", { className: "row" }, /* @__PURE__ */ React.createElement("button", { className: excluded ? "rd-cancel" : "mobile", disabled: busy, onClick: focusTable }, /* @__PURE__ */ React.createElement(Icon, { n: "back" }), excluded ? "返回筛选过程" : "返回"), /* @__PURE__ */ React.createElement("h2", { title: r.id }, r.id), /* @__PURE__ */ React.createElement("span", { className: "rd-group-status tag " + group(caseRow) }, seriesMode ? "整组 · " : "", label(caseRow))), !excluded && /* @__PURE__ */ React.createElement("div", { className: "row" }, /* @__PURE__ */ React.createElement("button", { "aria-label": "上一例", disabled: busy || at < 1, onClick: () => move(-1) }, /* @__PURE__ */ React.createElement(Icon, { n: "back" })), /* @__PURE__ */ React.createElement("button", { "aria-label": "下一例", disabled: busy || at + 1 >= total, onClick: () => move(1) }, /* @__PURE__ */ React.createElement(Icon, { n: "next" })))), /* @__PURE__ */ React.createElement("div", { className: "detailBody" }, excluded && /* @__PURE__ */ React.createElement("div", { className: "rd-origin" }, /* @__PURE__ */ React.createElement("b", null, "已排除 · ", excluded.label), /* @__PURE__ */ React.createElement("span", null, excluded.reason)), !!source.length && /* @__PURE__ */ React.createElement("div", { className: "note" }, source.join("　")), r.directoryLabel !== void 0 ? /* @__PURE__ */ React.createElement("div", { className: "note" }, "病例标签　", /* @__PURE__ */ React.createElement("strong", { className: "rd-class" }, r.directoryLabel || "未识别"), " · 来自", directoryTitle(labelLevel)) : r.folderGroup && /* @__PURE__ */ React.createElement("div", { className: "note" }, "目录分组　", r.folderGroup), !!labelFields.length && /* @__PURE__ */ React.createElement("div", { className: "note rd-table-detail" }, "病例表　", r.tableLabels ? labelFields.map((f, j) => f + " " + (localValue(r, j) ?? (r.tableLabels[j] ? "已填" : "未填写"))).join("　") : "未匹配到表行"), seriesMode && base && /* @__PURE__ */ React.createElement("div", { className: "rd-series-state" }, /* @__PURE__ */ React.createElement("span", null, [base.studyKey && studyTitle(studies, base), phaseTitle(base), seriesTitle(base) + " " + imageState].filter(Boolean).join(" · ")), !unknownRole(base) && /* @__PURE__ */ React.createElement("span", null, trial ? "候选标注 · 未确认" : base.usable === false ? "未计为实验底图" : candidate ? "候选不计入科研配对" : m ? "当前标注 · " + maskStatus(m) : "本序列暂无对应标注")), unknownRole(base) && /* @__PURE__ */ React.createElement("div", { className: "hint" }, candidateReason(base), "。可在对话中说明文件用途，当前不作为底图或 Mask 参与配对。", base.candidateNonzero != null && /* @__PURE__ */ React.createElement("div", null, base.candidateNonzero, " 个非零体素", !!base.candidateLabels?.length && " · 非零值 " + base.candidateLabels.slice(0, 8).join("、"))), !dcm && alerts, reviewPanel, !seriesMode && !!masks.length && (masks.length > 1 || !m || candidate) && /* @__PURE__ */ React.createElement("select", { "aria-label": "选择标注", value: m?.path || "", onChange: (e) => selectMask(e.target.value) }, !m && /* @__PURE__ */ React.createElement("option", { value: "", disabled: true }, "当前序列无对应标注"), masks.map((a) => /* @__PURE__ */ React.createElement("option", { key: a.path, value: a.path }, a.maskCandidate ? "候选 · " : "", a.path))), !seriesMode && dcm && nearbyFor(r, which).map((i) => /* @__PURE__ */ React.createElement("div", { className: "note", key: i.path }, short(i.path), " · ", i.dicomReason || "空间对应未经核实，不能叠加。")), maskPicker, canAssign && /* @__PURE__ */ React.createElement(
+        AssignMask,
+        {
+          mask: m,
+          paths: eligible.map((i) => i.path),
+          choice,
+          choose: (path) => {
+            choose(path);
+            if (path) pick(path);
+          },
+          assign,
+          busy
+        }
+      ), canLocate && /* @__PURE__ */ React.createElement("div", { className: "rd-crop" }, /* @__PURE__ */ React.createElement("strong", null, "疑似裁剪 · 待人工复核"), /* @__PURE__ */ React.createElement("p", null, "按文件头定位，体素偏移 (", m.cropOffset.join(", "), ")。橙色仅示意标注位置，不会改写文件或计入已配对。"), /* @__PURE__ */ React.createElement("button", { "aria-pressed": locating, onClick: () => locate(!locating) }, locating ? "关闭定位预览" : "预览裁剪位置")), base ? /* @__PURE__ */ React.createElement(React.Fragment, null, blocked ? /* @__PURE__ */ React.createElement(React.Fragment, null, heading, /* @__PURE__ */ React.createElement("div", { className: "hint" }, dcm ? base.previewIssue || "当前 DICOM 序列仅支持查看序列头。" : base.overLimit ? "超过单体积读取上限，未做整卷检查。" : "文件读取异常，暂不能预览。")) : /* @__PURE__ */ React.createElement(SliceViewer, { key: JSON.stringify([token, which, mask, locating, !!trial]), base, id: r.id, token, call, mask, locating, heading, trial, candidate }), /* @__PURE__ */ React.createElement("div", { className: "meta" + (dcm ? " rd-dicom" : "") }, dcm ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", null, "DICOM"), /* @__PURE__ */ React.createElement("b", null, dicomName(base, dicomIndex ?? dicom.indexOf(base))), /* @__PURE__ */ React.createElement("div", null, "序列描述"), /* @__PURE__ */ React.createElement("b", null, base.seriesDescription || "未提供"), /* @__PURE__ */ React.createElement("div", null, "文件数"), /* @__PURE__ */ React.createElement("b", null, base.fileCount, " 个读头成功"), /* @__PURE__ */ React.createElement("div", null, "代表文件"), /* @__PURE__ */ React.createElement("b", null, which)) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", null, unknownRole(base) ? "待确认文件" : "影像"), /* @__PURE__ */ React.createElement("b", null, which)), !!base.shape?.length && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", null, "体素矩阵"), /* @__PURE__ */ React.createElement("b", null, base.shape.join(" × "))), !!base.spacing?.length && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", null, "间距"), /* @__PURE__ */ React.createElement("b", null, base.spacing.map((n) => Number(n.toFixed(3))).join(" × "), " ", dcm ? "mm" : base.unit === "unknown" ? "单位未注明" : base.unit)), !unknownRole(base) && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", null, candidate ? "候选文件" : "标注"), /* @__PURE__ */ React.createElement("b", null, trial ? trial.path + "（候选，未确认）" : m?.path || (seriesMode ? "当前序列无已配对标注" : "未检测到对应标注"))), m && /* @__PURE__ */ React.createElement(React.Fragment, null, !dcm && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", null, "对应关系"), /* @__PURE__ */ React.createElement("b", null, m.image || "待确认", " ", manual[m.path] ? "（人工指定）" : m.image ? "（候选）" : "")), /* @__PURE__ */ React.createElement("div", null, candidate ? "用途核对" : "标注检查"), /* @__PURE__ */ React.createElement("b", null, dcm && !mask ? m.dicomReason || "仅在相同目录下，未验证空间对应关系" : maskStatus(m), m.labels?.length ? " · 标签 " + m.labels.slice(0, 8).join("、") : "", m.nonzero != null ? " · " + m.nonzero + " 个非零体素" : ""))), m && manual[m.path] && /* @__PURE__ */ React.createElement("button", { className: "undo", onClick: () => assign(m.path, ""), disabled: busy }, "撤销人工指定"), dcm ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("p", { className: "note" }, "序列描述仅在本机显示，不随 CSV 导出。", !blocked && "按需读取单层像素。可叠加仅表示几何匹配，仍需确认部位、时间点和标注含义。"), alerts) : /* @__PURE__ */ React.createElement("p", { className: "note" }, "按文件原始体素轴预览。", !unknownRole(base) && "可叠加只表示网格相容，仍需核对部位、时间点和标注含义。")) : /* @__PURE__ */ React.createElement("p", { className: "empty" }, r.absent ? "名单内尚未收到对应资料" : fileProblemText(r.fileProblems) ? "无可读影像 · " + fileProblemText(r.fileProblems) : "此组没有可预览的影像"), !base && r.masks.map((m2) => /* @__PURE__ */ React.createElement("p", { key: m2.path, className: "note" }, m2.path, " · ", maskStatus(m2)))));
     }
     function Page({ call }) {
-      const [cfg, setConfig] = state(demo), [data, save] = state(null), [manual, record] = state({});
+      const [cfg, setConfig] = state(null), [data, save] = state(null), [manual, record] = state({});
       const [busy, spin] = state(false), [error, fail] = state(""), [dialog, open] = state(false), [notice, notify] = state("");
       const [filter, filterBy] = state("all"), [query, search] = state(""), [selected, focus] = state(""), [onRight, go] = state(false);
       const last = ref(0), life = ref(null);
@@ -261,12 +393,9 @@ window.__ModuleLoader__.load({
           if (n === last.current) spin(false);
         }
       }
-      effect(() => {
-        run(demo);
-        return () => {
-          last.current++;
-          clearTimeout(life.current);
-        };
+      effect(() => () => {
+        last.current++;
+        clearTimeout(life.current);
       }, []);
       const assign = (mask, image) => {
         const next = { ...manual };
@@ -279,7 +408,9 @@ window.__ModuleLoader__.load({
         go(true);
       };
       const counts = data ? summaries(data) : {};
-      const rows = (data?.cases || []).filter((r) => (filter === "all" || group(r) === filter) && r.id.toLowerCase().includes(query.trim().toLowerCase()));
+      const detected = [...new Set((data?.cases || []).flatMap((r) => r.images.filter((i) => !unknownRole(i)).map((i) => i.modality || "未知")))].sort();
+      const columns = detected.length <= 4 ? detected : [];
+      const rows = (data?.cases || []).filter((r) => (filter === "all" || group(r) === filter) && matchesId(r, query));
       const at = Math.max(0, rows.findIndex((r) => r.id === selected));
       const current = rows[at];
       const pickFilter = (k) => {
@@ -289,7 +420,7 @@ window.__ModuleLoader__.load({
       };
       async function copy() {
         const info = (cfg.source === "demo" ? "合成示例 · " : "") + "共 " + counts.all + " 组，未见异常 " + counts.pass + "，缺项 " + counts.miss + "，待复核 " + counts.review + "。";
-        const issues = data.cases.filter((c) => c.issues.length).map((c) => c.id + "　" + c.issues.map((x) => x.message).join(" "));
+        const issues = data.cases.filter((c) => concerns(c).length).map((c) => c.id + "　" + concerns(c).map((x) => x.message).join(" "));
         try {
           await navigator.clipboard.writeText([info, ...issues, ...data.warnings].join("\n"));
           toast("问题清单已复制，分享前请核对编号与路径。");
@@ -299,25 +430,22 @@ window.__ModuleLoader__.load({
       }
       const hdr = ["all", "pass", "miss", "review"];
       const text = ["全部", "未见异常", "有缺项", "待复核"];
-      return /* @__PURE__ */ React.createElement("div", { className: "rd-root" }, /* @__PURE__ */ React.createElement("style", null, css), /* @__PURE__ */ React.createElement("div", { className: "rd-frame " + (onRight ? "right" : "") }, /* @__PURE__ */ React.createElement("header", null, /* @__PURE__ */ React.createElement("div", { className: "row brand" }, /* @__PURE__ */ React.createElement("span", { className: "logo" }, /* @__PURE__ */ React.createElement(Icon, { size: 23 })), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("h1", null, pluginTitle), /* @__PURE__ */ React.createElement("div", { className: "strap" }, "IMAGING DATASET INVENTORY"))), /* @__PURE__ */ React.createElement("div", { className: "row buttons" }, /* @__PURE__ */ React.createElement("button", { onClick: () => {
+      return /* @__PURE__ */ React.createElement("div", { className: "rd-root" }, /* @__PURE__ */ React.createElement("style", null, css), /* @__PURE__ */ React.createElement("div", { className: "rd-frame " + (onRight ? "right" : "") }, /* @__PURE__ */ React.createElement("header", null, /* @__PURE__ */ React.createElement("div", { className: "row brand" }, /* @__PURE__ */ React.createElement("span", { className: "logo" }, /* @__PURE__ */ React.createElement(Icon, { size: 23 })), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("h1", null, pluginTitle), /* @__PURE__ */ React.createElement("div", { className: "strap" }, "IMAGING DATASET INVENTORY"))), data && /* @__PURE__ */ React.createElement("div", { className: "row buttons" }, /* @__PURE__ */ React.createElement("button", { onClick: () => {
         fail("");
         open(true);
-      }, disabled: busy }, /* @__PURE__ */ React.createElement(Icon, { n: "folder" }), "选择数据"), /* @__PURE__ */ React.createElement("button", { className: "accent", onClick: () => exportList(data, cfg, manual), disabled: busy || !data?.cases.length }, /* @__PURE__ */ React.createElement(Icon, { n: "upload" }), "导出清单"))), /* @__PURE__ */ React.createElement("div", { className: "source between" }, /* @__PURE__ */ React.createElement("div", { className: "row small" }, /* @__PURE__ */ React.createElement("span", { className: "sourceLabel" }, cfg.source === "demo" ? "合成示例" : "本地只读"), cfg.source !== "demo" && /* @__PURE__ */ React.createElement("strong", { title: cfg.title }, cfg.title, cfg.sub ? "/" + cfg.sub : ""), /* @__PURE__ */ React.createElement("span", null, data?.fileCount ?? "—", " 个文件"), /* @__PURE__ */ React.createElement("i", null), /* @__PURE__ */ React.createElement("span", null, data?.expectedCount != null ? "应收 " + data.expectedCount + " 例" : "无应收名单"), /* @__PURE__ */ React.createElement("i", null), /* @__PURE__ */ React.createElement("span", null, cfg.required.join(" + ") || "只读盘点", cfg.maskFor ? " · " + cfg.maskFor + " 标注" : "")), /* @__PURE__ */ React.createElement("div", { className: "row" }, /* @__PURE__ */ React.createElement("button", { title: "重新扫描当前目录，保留本页人工选择", disabled: busy, onClick: () => run(cfg, manual, true), "aria-label": "重新扫描" }, /* @__PURE__ */ React.createElement(Icon, { n: "reload" })), /* @__PURE__ */ React.createElement("button", { disabled: busy, onClick: () => {
-        fail("");
-        open(true);
-      } }, /* @__PURE__ */ React.createElement(Icon, { n: "settings" }), "检查要求"))), error && !dialog && /* @__PURE__ */ React.createElement("div", { role: "alert", className: "error" }, error), data?.warnings?.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "hint" }, data.warnings.join(" ")), data && /* @__PURE__ */ React.createElement("main", null, /* @__PURE__ */ React.createElement("section", { className: "box roster" }, /* @__PURE__ */ React.createElement("div", { className: "between" }, /* @__PURE__ */ React.createElement("h2", null, "病例清单"), /* @__PURE__ */ React.createElement("button", { disabled: !data.cases.length, onClick: copy, title: "复制全部问题，含编号及相对路径" }, /* @__PURE__ */ React.createElement(Icon, { n: "copy", size: 14 }), "复制问题")), /* @__PURE__ */ React.createElement("div", { className: "tools" }, /* @__PURE__ */ React.createElement("div", { className: "tabs" }, hdr.map((k, i) => /* @__PURE__ */ React.createElement("button", { key: k, className: k, "aria-pressed": filter === k, onClick: () => pickFilter(k) }, text[i], " ", /* @__PURE__ */ React.createElement("b", null, counts[k])))), /* @__PURE__ */ React.createElement("div", { className: "q" }, /* @__PURE__ */ React.createElement(Icon, { n: "search" }), /* @__PURE__ */ React.createElement("input", { placeholder: "查编号", type: "search", value: query, onChange: (e) => {
+      }, disabled: busy }, /* @__PURE__ */ React.createElement(Icon, { n: "folder" }), "选择数据"), /* @__PURE__ */ React.createElement("button", { className: "accent", onClick: () => exportList(data, cfg, manual), disabled: busy || !data.cases.length }, /* @__PURE__ */ React.createElement(Icon, { n: "upload" }), "导出清单"))), /* @__PURE__ */ React.createElement("div", { className: "note rd-independent" }, "独立复核页 · 本页的人工指定仅在这里生效，导出包含整批数据。要让对话使用复核结果，请在该会话右侧的「影像清单」中操作。"), data && /* @__PURE__ */ React.createElement("div", { className: "source between" }, /* @__PURE__ */ React.createElement("div", { className: "row small" }, /* @__PURE__ */ React.createElement("span", { className: "sourceLabel" }, cfg.source === "demo" ? "合成示例" : "本地只读"), cfg.source !== "demo" && /* @__PURE__ */ React.createElement("strong", { title: cfg.title }, cfg.title, cfg.sub ? "/" + cfg.sub : ""), /* @__PURE__ */ React.createElement("span", null, data.fileCount, " 个文件"), /* @__PURE__ */ React.createElement("i", null), !!detected.length && /* @__PURE__ */ React.createElement("span", { title: detected.join("、") }, detected.length, " 种序列"), /* @__PURE__ */ React.createElement("span", null, data.expectedCount != null ? "应收 " + data.expectedCount + " 组" : "未核对应收名单")), /* @__PURE__ */ React.createElement("button", { title: "重新扫描当前目录，保留本页人工选择", disabled: busy, onClick: () => run(cfg, manual, true), "aria-label": "重新扫描" }, /* @__PURE__ */ React.createElement(Icon, { n: "reload" }))), error && data && !dialog && /* @__PURE__ */ React.createElement("div", { role: "alert", className: "error" }, error), data?.warnings?.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "hint" }, data.warnings.join(" ")), data && /* @__PURE__ */ React.createElement("main", null, /* @__PURE__ */ React.createElement("section", { className: "box roster" }, /* @__PURE__ */ React.createElement("div", { className: "between" }, /* @__PURE__ */ React.createElement("h2", null, "病例清单"), /* @__PURE__ */ React.createElement("button", { disabled: !data.cases.length, onClick: copy, title: "复制全部问题，含编号及相对路径" }, /* @__PURE__ */ React.createElement(Icon, { n: "copy", size: 14 }), "复制问题")), /* @__PURE__ */ React.createElement("div", { className: "tools" }, /* @__PURE__ */ React.createElement("div", { className: "tabs" }, hdr.map((k, i) => /* @__PURE__ */ React.createElement("button", { key: k, className: k, "aria-pressed": filter === k, onClick: () => pickFilter(k) }, text[i], " ", /* @__PURE__ */ React.createElement("b", null, counts[k])))), /* @__PURE__ */ React.createElement("div", { className: "q" }, /* @__PURE__ */ React.createElement(Icon, { n: "search" }), /* @__PURE__ */ React.createElement("input", { placeholder: "查编号", type: "search", value: query, onChange: (e) => {
         search(e.target.value);
         focus("");
         go(false);
-      } }))), /* @__PURE__ */ React.createElement("div", { className: "scroller" }, /* @__PURE__ */ React.createElement("table", null, /* @__PURE__ */ React.createElement("thead", null, /* @__PURE__ */ React.createElement("tr", null, /* @__PURE__ */ React.createElement("th", null, "研究编号"), cfg.required.length ? cfg.required.map((m) => /* @__PURE__ */ React.createElement("th", { key: m }, m)) : /* @__PURE__ */ React.createElement("th", null, "影像"), /* @__PURE__ */ React.createElement("th", null, "Mask"), /* @__PURE__ */ React.createElement("th", null, "检查结果"), /* @__PURE__ */ React.createElement("th", null))), /* @__PURE__ */ React.createElement("tbody", null, rows.map((r) => /* @__PURE__ */ React.createElement("tr", { key: r.id, tabIndex: 0, "aria-selected": r === current, onClick: () => select(r.id), onKeyDown: (e) => {
+      } }))), /* @__PURE__ */ React.createElement("div", { className: "scroller" }, /* @__PURE__ */ React.createElement("table", null, /* @__PURE__ */ React.createElement("thead", null, /* @__PURE__ */ React.createElement("tr", null, /* @__PURE__ */ React.createElement("th", null, "研究编号"), columns.length ? columns.map((m) => /* @__PURE__ */ React.createElement("th", { key: m }, m)) : /* @__PURE__ */ React.createElement("th", null, "影像"), /* @__PURE__ */ React.createElement("th", null, "Mask"), /* @__PURE__ */ React.createElement("th", null, "检查结果"), /* @__PURE__ */ React.createElement("th", null))), /* @__PURE__ */ React.createElement("tbody", null, rows.map((r) => /* @__PURE__ */ React.createElement("tr", { key: r.id, tabIndex: 0, "aria-selected": r === current, onClick: () => select(r.id), onKeyDown: (e) => {
         if (e.key === "Enter") select(r.id);
-      } }, /* @__PURE__ */ React.createElement("td", { title: r.id }, r.id), cfg.required.length ? cfg.required.map((m) => {
-        const imgs = r.images.filter((i) => i.format === "NIfTI" && i.modality === m);
-        return /* @__PURE__ */ React.createElement("td", { key: m, title: imgs.map((i) => i.path).join(" , ") || "未检出" }, !imgs.length ? /* @__PURE__ */ React.createElement("span", { className: "dash" }, "—") : imgs.some((i) => !i.shape.length) ? /* @__PURE__ */ React.createElement("span", { className: "multi" }, /* @__PURE__ */ React.createElement(Icon, { n: "warn" })) : imgs.length > 1 ? /* @__PURE__ */ React.createElement("span", { className: "multi" }, imgs.length, " 套") : /* @__PURE__ */ React.createElement(Icon, { n: "check" }));
-      }) : /* @__PURE__ */ React.createElement("td", null, r.images.length), /* @__PURE__ */ React.createElement("td", null, !r.masks.length ? /* @__PURE__ */ React.createElement("span", { className: "dash" }, "—") : r.masks.some((m) => m.state !== "ok" && m.state !== "dicom") ? /* @__PURE__ */ React.createElement("span", { className: "multi" }, /* @__PURE__ */ React.createElement(Icon, { n: "warn" })) : /* @__PURE__ */ React.createElement(Icon, { n: "check" })), /* @__PURE__ */ React.createElement("td", null, /* @__PURE__ */ React.createElement("span", { className: "tag " + group(r) }, label(r))), /* @__PURE__ */ React.createElement("td", null, /* @__PURE__ */ React.createElement(Icon, { n: "next", size: 13 })))))), !rows.length && /* @__PURE__ */ React.createElement("p", { className: "empty" }, "没有符合条件的记录")), /* @__PURE__ */ React.createElement("footer", null, "显示 ", rows.length, " / ", data.cases.length, " 组　·　按目录与文件名推断，需人工核对")), current ? /* @__PURE__ */ React.createElement(Detail, { key: data.token + current.id, r: current, labelFields: data.labelFields, token: data.token, call, manual, busy, assign, move: (step) => select(rows[at + step].id), at, total: rows.length, focusTable: () => go(false) }) : /* @__PURE__ */ React.createElement("div", { className: "box empty" }, "选择病例查看原图与标注")), busy && !dialog && /* @__PURE__ */ React.createElement("div", { className: "toast", role: "status" }, "正在整理并核对文件…"), notice && !busy && /* @__PURE__ */ React.createElement("div", { className: "toast", role: "status" }, notice), dialog && /* @__PURE__ */ React.createElement(Options, { config: cfg, busy, err: error, call, close: () => {
+      } }, /* @__PURE__ */ React.createElement("td", { title: r.id }, r.id, patientId(r) && /* @__PURE__ */ React.createElement("div", { className: "note" }, "PatientID ", patientId(r)), /* @__PURE__ */ React.createElement(LocalLabels, { row: r, fields: data.labelFields })), columns.length ? columns.map((m) => {
+        const imgs = r.images.filter((i) => !unknownRole(i) && (i.modality || "未知") === m);
+        return /* @__PURE__ */ React.createElement("td", { key: m, title: imgs.map((i) => i.path).join(" , ") || "未检出" }, !imgs.length ? /* @__PURE__ */ React.createElement("span", { className: "dash" }, "—") : imgs.some((i) => !isDicom(i) && !i.shape?.length) ? /* @__PURE__ */ React.createElement("span", { className: "multi" }, /* @__PURE__ */ React.createElement(Icon, { n: "warn" })) : imgs.length > 1 ? /* @__PURE__ */ React.createElement("span", { className: "multi" }, imgs.length, " 套") : /* @__PURE__ */ React.createElement(Icon, { n: "check" }));
+      }) : /* @__PURE__ */ React.createElement("td", null, r.images.filter((i) => !unknownRole(i)).length), /* @__PURE__ */ React.createElement("td", null, !r.masks.length ? r.images.some((i) => i.maskCandidate) ? /* @__PURE__ */ React.createElement("span", { className: "multi" }, "候选") : /* @__PURE__ */ React.createElement("span", { className: "dash" }, "—") : r.masks.some((m) => m.state !== "ok" && m.state !== "dicom") ? /* @__PURE__ */ React.createElement("span", { className: "multi" }, /* @__PURE__ */ React.createElement(Icon, { n: "warn" })) : /* @__PURE__ */ React.createElement(Icon, { n: "check" })), /* @__PURE__ */ React.createElement("td", null, /* @__PURE__ */ React.createElement("span", { className: "tag " + group(r) }, label(r))), /* @__PURE__ */ React.createElement("td", null, /* @__PURE__ */ React.createElement(Icon, { n: "next", size: 13 })))))), !rows.length && /* @__PURE__ */ React.createElement("p", { className: "empty" }, "没有符合条件的记录")), /* @__PURE__ */ React.createElement("footer", null, "显示 ", rows.length, " / ", data.cases.length, " 组　·　按目录与文件名推断，需人工核对")), current ? /* @__PURE__ */ React.createElement(Detail, { key: data.token + current.id, r: current, labelFields: data.labelFields, token: data.token, call, manual, busy, assign, move: (step) => select(rows[at + step].id), at, total: rows.length, focusTable: () => go(false) }) : /* @__PURE__ */ React.createElement("div", { className: "box empty" }, "选择病例查看原图与标注")), busy && data && !dialog && /* @__PURE__ */ React.createElement("div", { className: "toast", role: "status" }, "正在整理并核对文件…"), notice && !busy && /* @__PURE__ */ React.createElement("div", { className: "toast", role: "status" }, notice), (!data || dialog) && /* @__PURE__ */ React.createElement(DirectoryPicker, { busy, err: error, call, close: dialog ? () => {
         open(false);
         fail("");
-      }, submit: (c) => run(c) })));
+      } : null, submit: (c) => run(c) })));
     }
     const buckets = { all: "全部", pass: "未见异常", miss: "有缺项", review: "待复核" };
     Object.assign(title, {
@@ -325,6 +453,7 @@ window.__ModuleLoader__.load({
       mask_foreground: "Mask 有前景",
       usable_mask: "有可叠加标注",
       dicom_overlay: "DICOM 可叠加 Mask",
+      dicom_candidate: "DICOM 可试叠加",
       duplicate_source_id: "编号重复",
       missing_observed: "缺常见序列",
       crop_candidate: "疑似裁剪",
@@ -343,127 +472,356 @@ window.__ModuleLoader__.load({
     }
     function layoutText(l) {
       const c = l.caseLevel === -1 ? "文件名首词" : l.caseLevel === 0 ? "自动识别" : "第 " + l.caseLevel + " 层";
+      const scope = (r) => r.folder ? "第 " + r.level + " 层 " + r.folder : "";
       return [
         "病例取" + c,
         l.labelLevel ? "标签取第 " + l.labelLevel + " 层" : "不取目录标签",
+        ...l.splitLevel ? ["数据划分取第 " + l.splitLevel + " 层"] : [],
+        ...l.pendingLevel ? ["第 " + l.pendingLevel + " 层用途待确认，暂不跨目录配对"] : [],
         l.sequenceLevel ? "序列取第 " + l.sequenceLevel + " 层" : "序列自动识别",
         ...Object.entries(l.aliases).map(([key, v]) => key + " → " + v),
-        ...l.maskTokens.map((k) => k + " → Mask")
+        ...l.maskTokens.map((k) => k + " → Mask"),
+        ...(l.phaseRules || []).map((r) => scope(r) + " → " + phaseTitle(r)),
+        ...(l.roleRules || []).map((r) => [scope(r), phaseTitle(r), r.word].filter(Boolean).join(" ") + " → " + (r.role === "mask" ? "Mask" : "影像"))
       ].join(" · ");
+    }
+    function Sidecars({ counts: s }) {
+      const n = (s?.nifti || 0) + (s?.dicom || 0);
+      if (!n) return null;
+      return /* @__PURE__ */ React.createElement("div", { className: "hint" }, /* @__PURE__ */ React.createElement("b", null, "疑似辅助文件 ", n, " 个"), " · NIfTI ", s.nifti || 0, "，DICOM ", s.dicom || 0, !!s.folders && "，涉及 " + s.folders + " 个一级目录", "。检测到 AppleDouble 文件头，未计入可读数据。原件保留在原处。");
     }
     function Structure({ data: d, cancel, busy }) {
       const p = d.profile;
-      return /* @__PURE__ */ React.createElement("div", { className: "rd-inventory" }, /* @__PURE__ */ React.createElement("header", null, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("h1", { title: d.title }, d.title), /* @__PURE__ */ React.createElement("p", null, "目录结构已读取 · 等待对话整理"))), /* @__PURE__ */ React.createElement("section", { className: "box rd-plan" }, /* @__PURE__ */ React.createElement("h2", null, "目录结构"), /* @__PURE__ */ React.createElement("div", null, p.nifti, " 份 NIfTI · ", p.dicom, " 个 DICOM 文件"), /* @__PURE__ */ React.createElement("div", { className: "note" }, "仅清点路径和大小。整理时读取 DICOM 序列头。"), !!(p.emptyDicom || p.emptyNifti) && /* @__PURE__ */ React.createElement("div", { className: "hint" }, "零字节文件 · DICOM ", p.emptyDicom, " 份，NIfTI ", p.emptyNifti, " 份。会保留病例分组并单独统计异常。"), !!p.blocked && /* @__PURE__ */ React.createElement("div", { className: "hint" }, p.blocked, " 个链接或无法读取的项目已跳过。"), p.levels.map((l) => /* @__PURE__ */ React.createElement("div", { className: "rd-level", key: l.level }, /* @__PURE__ */ React.createElement("b", null, "第 ", l.level, " 层"), /* @__PURE__ */ React.createElement("span", null, l.groups, " 个目录"), /* @__PURE__ */ React.createElement("span", null, l.directFiles, " 份直接存放"))), !p.levels.length && /* @__PURE__ */ React.createElement("div", null, "文件直接位于所选目录下")), /* @__PURE__ */ React.createElement("section", { className: "box rd-plan" }, /* @__PURE__ */ React.createElement("h2", null, "模型可见的命名模板"), p.patterns.slice(0, 8).map((v) => /* @__PURE__ */ React.createElement("div", { className: "rd-level", key: v.pattern }, /* @__PURE__ */ React.createElement("code", null, v.pattern), /* @__PURE__ */ React.createElement("b", null, v.count))), /* @__PURE__ */ React.createElement("p", { className: "note" }, "CASE 表示可能的病例编号，UID 表示序列标识样式，UNK 表示隐藏的词。只展示最常见的模板。")), !!d.words.length && /* @__PURE__ */ React.createElement("section", { className: "box rd-plan" }, /* @__PURE__ */ React.createElement("h2", null, "词码对照 · 仅本机"), d.words.map((t) => /* @__PURE__ */ React.createElement("div", { className: "rd-level", key: t.code }, /* @__PURE__ */ React.createElement("b", null, t.code), /* @__PURE__ */ React.createElement("span", null, t.value))), /* @__PURE__ */ React.createElement("p", { className: "note" }, "在对话里只说代号和含义就够了，例如「K1 是 T2」。")), /* @__PURE__ */ React.createElement("div", { className: "hint" }, "整理过程中无需再发消息。如果只读取了结构，可以继续说「把这批数据按病例整理到右侧」，也可以补充每一层的用途。"), d.hasPrevious && /* @__PURE__ */ React.createElement("button", { disabled: busy, onClick: cancel }, "返回上次清单"));
+      const templates = p.patterns.filter((v) => !/(^|[_/])K\d+([._/]|$)/.test(v.pattern)).slice(0, 8);
+      const levels = (d.groups || []).filter((g) => {
+        const level = p.levels.find((l) => l.level === g.level);
+        return level && !level.caseHints && !level.uidHints && !level.siteHints;
+      });
+      const names = (d.words || []).filter((w) => !levels.some((g) => g.names.includes(w.value)));
+      return /* @__PURE__ */ React.createElement("div", { className: "rd-inventory" }, /* @__PURE__ */ React.createElement("header", null, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("h1", { title: d.title }, d.title), /* @__PURE__ */ React.createElement("p", null, "目录结构已读取 · 等待对话整理"))), /* @__PURE__ */ React.createElement("section", { className: "box rd-plan" }, /* @__PURE__ */ React.createElement("h2", null, "目录结构"), /* @__PURE__ */ React.createElement("div", null, "按文件名发现 NIfTI ", p.nifti, " 份 · DICOM ", p.dicom, " 个"), /* @__PURE__ */ React.createElement("div", { className: "note" }, "目录和文件名仅提供分组线索。病例数、检查次数与标注关系待核对。"), /* @__PURE__ */ React.createElement(Sidecars, { counts: p.sidecars }), !!(p.emptyDicom || p.emptyNifti) && /* @__PURE__ */ React.createElement("div", { className: "hint" }, "零字节文件 · DICOM ", p.emptyDicom, " 份，NIfTI ", p.emptyNifti, " 份。会保留病例分组并单独统计异常。"), !!p.blocked && /* @__PURE__ */ React.createElement("div", { className: "hint" }, p.blocked, " 个链接或无法读取的项目已跳过。"), p.levels.map((l) => /* @__PURE__ */ React.createElement("div", { key: l.level }, /* @__PURE__ */ React.createElement("div", { className: "rd-level" }, /* @__PURE__ */ React.createElement("b", null, "第 ", l.level, " 层"), /* @__PURE__ */ React.createElement("span", null, l.groups, " 个目录"), /* @__PURE__ */ React.createElement("span", null, l.directFiles, " 份直接存放")), !!l.mixedGroups && /* @__PURE__ */ React.createElement("p", { className: "note" }, "混合格式 ", l.mixedGroups, " · 仅 NIfTI ", l.niftiOnlyGroups, " · 仅 DICOM ", l.dicomOnlyGroups), !!l.dualPhaseGroups && /* @__PURE__ */ React.createElement("p", { className: "note" }, l.dualPhaseGroups, " 个目录下同时出现动脉期和静脉期，待核对是否同次检查。"))), !p.levels.length && /* @__PURE__ */ React.createElement("div", null, "文件直接位于所选目录下"), !!p.candidateMasks && /* @__PURE__ */ React.createElement("div", { className: "hint" }, "发现 ", p.candidateMasks, " 个疑似标注文件名", !!p.candidateMaskSidecars && "，其中 " + p.candidateMaskSidecars + " 个为疑似辅助文件", "。尚未确认用途或对应关系。")), !!(levels.length || names.length) && /* @__PURE__ */ React.createElement("section", { className: "box rd-plan" }, /* @__PURE__ */ React.createElement("h2", null, "命名线索 · 仅本机"), levels.map((g) => /* @__PURE__ */ React.createElement("div", { className: "rd-level", key: g.level }, /* @__PURE__ */ React.createElement("b", null, "第 ", g.level, " 层"), /* @__PURE__ */ React.createElement("span", null, g.names.join("、")))), !!names.length && /* @__PURE__ */ React.createElement("div", { className: "rd-words" }, names.map((t) => /* @__PURE__ */ React.createElement("span", { key: t.code }, t.value))), /* @__PURE__ */ React.createElement("p", { className: "note" }, "可在对话里说明这些名称的用途，例如「第一层是数据划分」。无需发送个人信息。")), !!templates.length && /* @__PURE__ */ React.createElement("section", { className: "box rd-plan" }, /* @__PURE__ */ React.createElement("h2", null, "模型可见的命名模板"), templates.map((v) => /* @__PURE__ */ React.createElement("div", { className: "rd-level", key: v.pattern }, /* @__PURE__ */ React.createElement("code", null, v.pattern), /* @__PURE__ */ React.createElement("b", null, v.count))), /* @__PURE__ */ React.createElement("p", { className: "note" }, "CASE 表示可能的病例编号，UID 表示序列标识样式，UNK 表示隐藏的词。只展示最常见的模板。")), /* @__PURE__ */ React.createElement("div", { className: "hint" }, "整理过程中无需再发消息。如果只读取了结构，可以继续说「把这批数据按病例整理到右侧」，也可以补充每一层的用途。"), d.hasPrevious && /* @__PURE__ */ React.createElement("button", { disabled: busy, onClick: cancel }, "返回上次清单"));
     }
-    function Report({ sessionId, revision, call, progress }) {
+    function exclusionFor(data, id) {
+      for (const step of data.steps || []) {
+        const item = step.removed.find((v) => v.id === id);
+        if (item) return { ...item, label: step.label };
+      }
+    }
+    function Report({ sessionId, revision, call, progress, isForeground }) {
       const [data, save] = state(null), [err, fail] = state(""), [chosen, select] = state(null);
       const [busy, spin] = state(false), [reload, retry] = state(0), [limit, more] = state(80);
-      const pane = ref(null), applied = ref(null);
+      const [exporting, setExporting] = state(false);
+      const [notice, notify] = state(""), [focus, restore] = state(null);
+      const [outside, setOutside] = state(null), returnSpot = ref(null);
+      const pane = ref(null), applied = ref(null), writing = ref(false), review = ref(null);
+      const currentData = ref(null), writeError = ref("");
+      async function details(d, item) {
+        const row = await call("sessionReviewDetails", { sessionId, token: d.token, revision: d.revision, id: item.id });
+        if (row?.id !== item.id) throw Error("复核分组已改变，请刷新清单。");
+        return { row, token: d.token, label: item.label, reason: item.reason };
+      }
       effect(() => {
-        if (revision && data?.revision === revision && applied.current === reload) return;
+        if (writing.current || revision && data?.revision === revision && applied.current === reload) return;
         let current = true;
-        fail("");
+        fail(writeError.current);
         spin(true);
-        call("sessionReport", { sessionId }).then((d) => {
-          if (!current) return;
-          applied.current = reload;
-          if (d.revision !== data?.revision) {
-            select(null);
-            more(80);
-            pane.current?.scrollTo(0, 0);
+        call("sessionReport", { sessionId }).then(async (d) => {
+          if (!current || writing.current) return;
+          const result = review.current;
+          if (result && d.token === result.token && d.revision === result.revision) {
+            const index = d.cases.findIndex((c) => c.id === result.id);
+            const excluded2 = index < 0 && exclusionFor(d, result.id);
+            let next = null;
+            if (result.outside && excluded2?.reviewable) {
+              try {
+                next = await details(d, excluded2);
+              } catch (e) {
+                if (current) fail(fmt(e));
+              }
+              if (!current || writing.current) return;
+            }
+            const action = (result.image ? "已确认 " : "已撤销 ") + result.id + " 的标注对应关系";
+            const count = result.before === d.cases.length ? "仍为 " + d.cases.length + " 组" : "由 " + result.before + " 组更新为 " + d.cases.length + " 组";
+            setOutside(next);
+            select(index < 0 ? null : index);
+            restore({ id: result.id, path: result.image, mask: result.mask });
+            notify(action + "，当前候选" + count + "。" + (excluded2 ? "未纳入候选，未通过「" + excluded2.label + "」，原因是" + excluded2.reason + "。" : ""));
+            review.current = null;
+          } else if (d.revision !== data?.revision && !d.loading && !d.planning) {
+            if (!d.exportRequest || d.token !== data?.token) {
+              select(null);
+              restore(null);
+              setOutside(null);
+              returnSpot.current = null;
+              more(80);
+              if (d.token !== data?.token || chosen !== null) pane.current?.scrollTo(0, 0);
+            }
+            review.current = null;
+            notify("");
           }
+          applied.current = reload;
+          currentData.current = d;
+          writeError.current = "";
           save(d);
         }).catch((e) => {
-          if (current) {
+          if (current && !writing.current) {
+            currentData.current = null;
             save(null);
             fail(fmt(e));
           }
         }).finally(() => {
-          if (current) spin(false);
+          if (current && !writing.current) spin(false);
         });
         return () => {
           current = false;
         };
       }, [sessionId, revision, reload]);
-      async function change(status) {
-        spin(true);
+      effect(() => {
+        if (!data?.reviewing) return;
+        const timer = setTimeout(() => retry((n) => n + 1), 1100);
+        return () => clearTimeout(timer);
+      }, [data]);
+      effect(() => {
+        if (!data?.exportRequest || !data.cases?.length) return;
+        let current = true, claimed = false;
+        const valid = () => current && !writing.current && isForeground() && currentData.current?.revision === data.revision && currentData.current?.token === data.token && currentData.current?.exportRequest === data.exportRequest;
+        async function claim() {
+          if (claimed || !valid()) return;
+          claimed = true;
+          try {
+            const ack = await call("sessionExportAck", { sessionId, revision: data.revision, exportRequest: data.exportRequest });
+            if (ack !== true || !valid()) return;
+            exportList(data, data.config, data.manual);
+            notify("已发起 CSV 下载，共 " + data.cases.length + " 组。分享前请核对编号和相对路径。");
+          } catch (e) {
+            if (current) fail(fmt(e));
+          }
+        }
+        const timer = setTimeout(claim, 0);
+        document.addEventListener("visibilitychange", claim);
+        return () => {
+          current = false;
+          clearTimeout(timer);
+          document.removeEventListener("visibilitychange", claim);
+        };
+      }, [sessionId, data]);
+      async function download() {
+        if (busy || exporting || writing.current || !isForeground()) return;
+        setExporting(true);
         fail("");
         try {
-          await call("sessionFilter", { sessionId, revision: data.revision, ...typeof status === "string" ? { status } : status });
-          retry((n) => n + 1);
+          const d = await call("sessionExportSnapshot", { sessionId, revision: data.revision, token: data.token });
+          if (!pane.current || !isForeground()) return;
+          const current = currentData.current;
+          if (!d?.revision || d.token !== data.token || current?.token !== d.token || writing.current || current.revision !== data.revision && current.revision !== d.revision) {
+            throw Error("清单已变化，请核对最新结果后重新导出。");
+          }
+          if (!d.cases?.length) throw Error("当前没有符合条件的数据，未导出。");
+          if (d.revision !== current.revision) retry((n) => n + 1);
+          if (d.exportRequest) return;
+          exportList(d, d.config, d.manual);
+          notify("已发起 CSV 下载，共 " + d.cases.length + " 组。分享前请核对编号和相对路径。");
         } catch (e) {
-          fail(fmt(e));
-          spin(false);
+          if (pane.current && isForeground()) {
+            writeError.current = fmt(e);
+            retry((n) => n + 1);
+          }
+        } finally {
+          setExporting(false);
         }
       }
-      async function cancel() {
+      async function update(method, payload, decision) {
+        if (writing.current || busy) return;
+        writing.current = true;
         spin(true);
         fail("");
+        notify("");
         try {
-          await call("sessionCancelLayout", { sessionId, revision: data.revision });
+          const result = await call(method, { sessionId, revision: data.revision, ...payload });
+          if (decision) review.current = { ...decision, revision: result.revision, token: result.token };
           retry((n) => n + 1);
         } catch (e) {
-          fail(fmt(e));
-          spin(false);
+          writeError.current = fmt(e);
+          retry((n) => n + 1);
+        } finally {
+          writing.current = false;
+        }
+      }
+      const change = (params) => update("sessionFilter", params);
+      const cancel = () => update("sessionCancelLayout", {});
+      const excluded = data?.cases && outside?.token === data.token ? outside : null;
+      const active = excluded?.row || data?.cases?.[chosen];
+      const assign = (mask, image) => update(
+        "sessionReview",
+        { token: data.token, mask, image, ...excluded ? { reviewId: active.id } : {} },
+        { id: active.id, mask, image, before: data.cases.length, outside: !!excluded }
+      );
+      function preview(_, p) {
+        const context = excluded || p.trial ? { reviewId: active.id, revision: data.revision } : {};
+        return call("sessionPreview", { sessionId, ...p, ...context });
+      }
+      async function inspectRemoved(item, button) {
+        if (busy || writing.current) return;
+        spin(true);
+        fail("");
+        notify("");
+        try {
+          const next = await details(data, item);
+          if (currentData.current !== data || writing.current) return;
+          const list = button.closest(".rd-removed");
+          returnSpot.current = { top: pane.current.scrollTop, button, list, listTop: list?.scrollTop };
+          restore(null);
+          select(null);
+          setOutside(next);
+          pane.current.scrollTo(0, 0);
+        } catch (e) {
+          if (currentData.current === data) {
+            writeError.current = fmt(e);
+            retry((n) => n + 1);
+          }
+        } finally {
+          if (currentData.current === data) spin(false);
         }
       }
       function pick(i) {
+        if (busy) return;
+        if (!active && i !== null) returnSpot.current = { top: pane.current.scrollTop };
         select(i);
+        setOutside(null);
+        restore(null);
+        notify("");
         pane.current?.scrollTo(0, 0);
       }
-      const active = data?.cases?.[chosen];
-      return /* @__PURE__ */ React.createElement("div", { className: "rd-root rd-report", ref: pane }, /* @__PURE__ */ React.createElement("style", null, css), err && /* @__PURE__ */ React.createElement("div", { className: "error", role: "alert" }, err, " ", /* @__PURE__ */ React.createElement("button", { onClick: () => retry((n) => n + 1) }, "重试")), !data && !err && /* @__PURE__ */ React.createElement("p", { className: "empty" }, "正在读取本次清单…"), data && active && /* @__PURE__ */ React.createElement(
+      effect(() => {
+        const spot = returnSpot.current;
+        if (active || !spot || !data?.cases) return;
+        returnSpot.current = null;
+        pane.current.scrollTop = spot.top;
+        if (spot.list?.isConnected) spot.list.scrollTop = spot.listTop;
+        if (spot.button?.isConnected) spot.button.focus({ preventScroll: true });
+      }, [active, data]);
+      return /* @__PURE__ */ React.createElement("div", { className: "rd-root rd-report", ref: pane }, /* @__PURE__ */ React.createElement("style", null, css), err && /* @__PURE__ */ React.createElement("div", { className: "error", role: "alert" }, err, " ", /* @__PURE__ */ React.createElement("button", { onClick: () => retry((n) => n + 1) }, "重试")), !!notice && /* @__PURE__ */ React.createElement("div", { className: "rd-notice", role: "status" }, notice, /* @__PURE__ */ React.createElement("button", { "aria-label": "关闭提示", onClick: () => notify("") }, /* @__PURE__ */ React.createElement(Icon, { n: "cross", size: 13 }))), !data && !err && /* @__PURE__ */ React.createElement("p", { className: "empty" }, "正在读取本次清单…"), data && active && /* @__PURE__ */ React.createElement(
         CaseBrowser,
         {
+          key: data.token,
           data,
           chosen,
           pick,
-          preview: (_, p) => call("sessionPreview", { sessionId, ...p })
+          focus,
+          assign,
+          busy,
+          excluded,
+          preview
         }
-      ), data?.planning && /* @__PURE__ */ React.createElement(Structure, { data, cancel, busy }), data?.probing && /* @__PURE__ */ React.createElement("div", { className: "rd-inventory" }, /* @__PURE__ */ React.createElement("h1", null, "正在读取目录结构"), /* @__PURE__ */ React.createElement("progress", { "aria-label": "正在识别目录层级" })), data?.loading && !data.probing && /* @__PURE__ */ React.createElement("div", { className: "rd-inventory", "aria-live": "polite" }, /* @__PURE__ */ React.createElement("h1", null, "正在本机检查影像"), progress ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("progress", { "aria-label": "正在只读盘点", value: progress.done, max: progress.total }), /* @__PURE__ */ React.createElement("p", null, "已检查 ", progress.done, " / ", progress.total, " 组")) : /* @__PURE__ */ React.createElement("progress", { "aria-label": "正在只读盘点" }), /* @__PURE__ */ React.createElement("p", null, "按病例分组，逐份核对 DICOM 序列头与 NIfTI 数据。大批量影像可能需要几分钟，完成后会自动显示清单。"), /* @__PURE__ */ React.createElement("div", { className: "note" }, "只读检查，原文件保持不变。")), data && !data.loading && !data.planning && !active && /* @__PURE__ */ React.createElement(Inventory, { data, change, pick, busy, limit, more }));
+      ), data?.planning && /* @__PURE__ */ React.createElement(Structure, { data, cancel, busy }), data?.probing && /* @__PURE__ */ React.createElement("div", { className: "rd-inventory" }, /* @__PURE__ */ React.createElement("h1", null, "正在读取目录结构"), /* @__PURE__ */ React.createElement("progress", { "aria-label": "正在识别目录层级" })), data?.reviewing && /* @__PURE__ */ React.createElement("div", { className: "rd-inventory", "aria-live": "polite" }, /* @__PURE__ */ React.createElement("h1", null, "正在复查标注对应关系"), /* @__PURE__ */ React.createElement("progress", { "aria-label": "正在复查" })), data?.loading && !data.probing && !data.reviewing && /* @__PURE__ */ React.createElement("div", { className: "rd-inventory", "aria-live": "polite" }, /* @__PURE__ */ React.createElement("h1", null, "正在本机检查影像"), progress ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("progress", { "aria-label": "正在只读盘点", value: progress.done, max: progress.total }), /* @__PURE__ */ React.createElement("p", null, "已检查 ", progress.done, " / ", progress.total, " 组")) : /* @__PURE__ */ React.createElement("progress", { "aria-label": "正在只读盘点" }), /* @__PURE__ */ React.createElement("p", null, "按病例分组，逐份核对 DICOM 序列头与 NIfTI 数据。大批量影像可能需要几分钟，完成后会自动显示清单。"), /* @__PURE__ */ React.createElement("div", { className: "note" }, "只读检查，原文件保持不变。")), data?.cases && /* @__PURE__ */ React.createElement("div", { className: "rd-list-pane", hidden: !!active }, /* @__PURE__ */ React.createElement(Inventory, { data, inspectRemoved, change, pick, busy: busy || exporting, download, limit, more })));
     }
-    function CaseBrowser({ data, chosen, pick, preview }) {
-      const r = data.cases[chosen];
-      const [selected, setSeries] = state(null), [query, search] = state("");
+    function SeriesList({ row: r, image, dicom, select, missing }) {
+      const studies = studiesOf(r);
+      const sections = /* @__PURE__ */ new Map();
+      const sources = r.images.filter((i) => !isCandidateOverlay(i));
+      for (const item of sources) {
+        const key = item.studyKey || "";
+        if (!sections.has(key)) sections.set(key, /* @__PURE__ */ new Map());
+        const group2 = sections.get(key);
+        const phase = phaseTitle(item);
+        if (!group2.has(phase)) group2.set(phase, []);
+        group2.get(phase).push(item);
+      }
+      const hasPhase = sources.some(phaseTitle);
+      const nav = ref(null);
+      effect(() => {
+        nav.current?.querySelector("[aria-pressed=true]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }, [image]);
+      function button(s) {
+        const selected = s === image;
+        const name = short(s.path).replace(/\.nii(\.gz)?$/i, "");
+        const layers = isDicom(s) && [
+          r.masks.some((m) => m.dicomImage === s.path) && "可叠加 Mask",
+          r.images.some((i) => isCandidateOverlay(i) && i.dicomImage === s.path) && "有候选层"
+        ].filter(Boolean).join(" · ");
+        return isDicom(s) ? /* @__PURE__ */ React.createElement("button", { key: s.path, className: "rd-series", title: [s.seriesDescription, s.path].filter(Boolean).join(" · "), "aria-pressed": selected, onClick: () => select(s) }, /* @__PURE__ */ React.createElement("strong", null, s.modality || "DICOM", " · 第 ", dicom.indexOf(s) + 1, " 套"), !!s.seriesDescription && /* @__PURE__ */ React.createElement("span", { className: "rd-series-description" }, s.seriesDescription), /* @__PURE__ */ React.createElement("small", null, s.seriesNumber ? "序列 " + s.seriesNumber : "DICOM", " · ", s.fileCount, " 个文件"), /* @__PURE__ */ React.createElement("small", { title: layers }, layers || (s.previewable ? "可预览" : "仅序列头"))) : /* @__PURE__ */ React.createElement("button", { key: s.path, className: unknownRole(s) ? "rd-candidate" : "", title: s.path, "aria-pressed": selected, onClick: () => select(s) }, /* @__PURE__ */ React.createElement("strong", null, seriesTitle(s)), /* @__PURE__ */ React.createElement("small", null, name === s.modality ? "NIfTI" : name), r.masks.some((m) => m.image === s.path) && /* @__PURE__ */ React.createElement("span", null, "Mask"));
+      }
+      return /* @__PURE__ */ React.createElement("div", { className: "rd-sequences", ref: nav }, /* @__PURE__ */ React.createElement("h2", null, hasPhase ? "期相与序列" : dicom.length ? "序列" : "模态", " ", /* @__PURE__ */ React.createElement("small", null, sources.length)), [...sections].map(([study, group2]) => /* @__PURE__ */ React.createElement(React.Fragment, { key: study }, sections.size > 1 && /* @__PURE__ */ React.createElement("div", { className: "rd-study" }, studyTitle(studies, { studyKey: study })), [...group2].map(([phase, items]) => /* @__PURE__ */ React.createElement(React.Fragment, { key: phase }, hasPhase && /* @__PURE__ */ React.createElement("div", { className: "rd-phase" }, phase || "期相待核"), items.filter(isDicom).map(button), items.filter((s) => !isDicom(s) && !unknownRole(s)).map(button), items.filter(unknownRole).map(button))))), !r.absent && missing.map((m) => /* @__PURE__ */ React.createElement("button", { disabled: true, key: m }, dicom.length ? "NIfTI " : "", m, " 缺失")), !r.images.length && /* @__PURE__ */ React.createElement("p", { className: "note" }, fileProblemText(r.fileProblems) || r.sidecarCount ? "无可读影像" : "未收到影像"));
+    }
+    const needsPairing = (m) => !maskTarget(m) && m.eligible?.length && m.nonzero !== 0 && !m.overLimit && ["ambiguous", "unmatched"].includes(m.state);
+    function CaseBrowser({ data, chosen, pick, preview, focus, assign, busy, excluded }) {
+      const r = excluded?.row || data.cases[chosen];
+      const [selected, setSeries] = state(focus), [query, search] = state("");
       const linked = defaultImage(r);
       const image = r.images.find((i) => selected?.id === r.id && i.path === selected.path) || r.images.find((i) => i.path === linked) || r.images.find((i) => i.format === "NIfTI") || r.images[0];
       const dicom = r.images.filter(isDicom);
       const dicomIndex = dicom.indexOf(image);
-      const bound = r.masks.filter((m) => image && maskTarget(m) === image.path);
-      const nearby = r.masks.filter((m) => !maskTarget(m) && m.dicomFolderHint && m.dicomFolderHint === image?.path);
-      const unbound = r.masks.filter((m) => !maskTarget(m) && !m.dicomFolderHint);
+      const bound = image ? overlaysFor(r, image.path) : [];
+      const nearby = isDicom(image) ? nearbyFor(r, image.path) : [];
+      const pending = r.id === "未分组" ? [] : r.masks.filter(needsPairing);
+      const unbound = r.masks.filter((m) => !maskTarget(m) && !m.dicomFolderHint && !pending.includes(m));
+      const applicable = pending.filter((m) => !unknownRole(image) && (!m.studyKey || m.studyKey === image?.studyKey) && (!m.phase || m.phase === image?.phase));
+      const reviewing = selected?.id === r.id && applicable.find((m) => m.path === selected.review) || applicable[0];
+      const choice = selected?.id === r.id && selected.review === reviewing?.path && selected.candidate || "";
+      const trial = reviewing && choice && choice === image?.path ? {
+        path: reviewing.path,
+        checked: (ok) => setSeries((prev) => prev?.id === r.id && prev.review === reviewing.path && prev.candidate === choice && prev.verified !== ok ? { ...prev, verified: ok } : prev)
+      } : null;
+      const reviewPanel = reviewing && /* @__PURE__ */ React.createElement("section", { className: "rd-manual" }, /* @__PURE__ */ React.createElement("div", { className: "between" }, /* @__PURE__ */ React.createElement("b", null, applicable.length, " 份 Mask 待确认对应关系"), /* @__PURE__ */ React.createElement("small", null, reviewing.eligible.length, " 套候选")), applicable.length > 1 ? /* @__PURE__ */ React.createElement(
+        "select",
+        {
+          "aria-label": "待复核标注",
+          value: reviewing.path,
+          disabled: busy,
+          onChange: (e) => setSeries({ id: r.id, path: image?.path, review: e.target.value })
+        },
+        applicable.map((m) => /* @__PURE__ */ React.createElement("option", { key: m.path, value: m.path }, m.path))
+      ) : /* @__PURE__ */ React.createElement("div", { className: "note" }, reviewing.path), /* @__PURE__ */ React.createElement(
+        AssignMask,
+        {
+          mask: reviewing,
+          paths: reviewing.eligible,
+          choice,
+          busy,
+          assign,
+          ready: !!trial && selected.verified === true,
+          choose: (path) => setSeries({ id: r.id, path: path || image?.path, candidate: path, review: reviewing.path })
+        }
+      ), /* @__PURE__ */ React.createElement("p", null, !choice ? "选择底图后可试叠加，确认前不会更改清单。" : selected.verified === false ? "暂不能确认这组对应关系，请查看底图和检查原因。" : selected.verified ? "可试叠加查看位置。请核对采集来源，确认后会重查并更新会话清单。" : "正在检查候选影像与标注的空间关系…"));
       const relevant = /* @__PURE__ */ new Set([image?.path, ...bound.map((m) => m.path)]);
       const issues = r.issues.filter((i) => !i.file || relevant.has(i.file) || i.code === "zero_byte" || i.code === "invalid_dicom");
       const selectedMask = selected?.id === r.id && bound.find((m) => m.path === selected.mask) || bound[0];
-      const maskPicker = image && (!isDicom(image) || !!bound.length) && /* @__PURE__ */ React.createElement("section", { className: "box rd-masks" }, /* @__PURE__ */ React.createElement("h2", null, image.modality || "当前序列", " Mask ", /* @__PURE__ */ React.createElement("small", null, bound.length)), !bound.length && /* @__PURE__ */ React.createElement("p", { className: "note" }, "当前序列没有已配对的 Mask"), bound.map((m) => /* @__PURE__ */ React.createElement(
+      const hasCandidates = bound.some((m) => m.maskCandidate);
+      const maskPicker = image && (!isDicom(image) || !!bound.length) && /* @__PURE__ */ React.createElement("section", { className: "box rd-masks" }, /* @__PURE__ */ React.createElement("h2", null, image.modality || "当前序列", " ", hasCandidates ? "叠加层" : "Mask", " ", /* @__PURE__ */ React.createElement("small", null, bound.length)), !bound.length && /* @__PURE__ */ React.createElement("p", { className: "note" }, "当前序列没有已配对的 Mask"), bound.map((m) => /* @__PURE__ */ React.createElement(
         "button",
         {
           key: m.path,
           title: m.path,
+          className: m.maskCandidate ? "rd-overlay-candidate" : "",
           "aria-pressed": m === selectedMask,
           onClick: () => setSeries({ id: r.id, path: image.path, mask: m.path })
         },
         /* @__PURE__ */ React.createElement("span", null, short(m.path)),
-        /* @__PURE__ */ React.createElement("small", null, m.cropOffset ? "疑似裁剪" : maskStatus(m), m.labels?.length ? " · 非零值 " + m.labels.slice(0, 12).join("、") + (m.labels.length > 12 ? " 等 " + m.labels.length + " 种" : "") : "")
+        /* @__PURE__ */ React.createElement("small", null, m.maskCandidate ? "候选 · 用途待确认" : m.cropOffset ? "疑似裁剪" : maskStatus(m), m.labels?.length ? " · 非零值 " + m.labels.slice(0, 12).join("、") + (m.labels.length > 12 ? " 等 " + m.labels.length + " 种" : "") : "")
       )));
-      const missing = data.config.required.filter((m) => !r.images.some((i) => i.format === "NIfTI" && i.modality === m));
-      const options = data.cases.map((item, i) => ({ item, i })).filter(({ item }) => item.id.toLowerCase().includes(query.trim().toLowerCase()));
+      const missing = data.config.required.filter((m) => !r.images.some((i) => !unknownRole(i) && !i.phaseConflict && i.format === "NIfTI" && i.modality === m));
+      const options = data.cases.map((item, i) => ({ item, i })).filter(({ item }) => matchesId(item, query));
       const first = Math.max(0, options.findIndex((o) => o.i === chosen) - 100);
       const list = options.length <= 500 ? options : options.slice(first, first + 201);
       const nav = ref(null);
       effect(() => {
         nav.current?.querySelector("[aria-pressed=true]")?.scrollIntoView({ block: "nearest" });
       }, [chosen, query]);
-      return /* @__PURE__ */ React.createElement("div", { className: "rd-explorer" }, /* @__PURE__ */ React.createElement("div", { className: "rd-case-list", ref: nav }, /* @__PURE__ */ React.createElement("h2", null, "病例 ", /* @__PURE__ */ React.createElement("small", null, data.cases.length)), /* @__PURE__ */ React.createElement("input", { type: "search", "aria-label": "搜索病例", placeholder: "查编号", value: query, onChange: (e) => search(e.target.value) }), list.map(({ item, i }) => /* @__PURE__ */ React.createElement("button", { key: item.id, title: item.id + " · " + label(item), "aria-pressed": chosen === i, onClick: () => pick(i) }, /* @__PURE__ */ React.createElement("i", { className: "rd-dot " + group(item) }), /* @__PURE__ */ React.createElement("span", null, item.id))), !list.length && /* @__PURE__ */ React.createElement("p", { className: "note" }, "未找到编号"), list.length < options.length && /* @__PURE__ */ React.createElement("p", { className: "note" }, "输入编号查找其他病例")), /* @__PURE__ */ React.createElement("div", { className: "rd-sequences" }, /* @__PURE__ */ React.createElement("h2", null, dicom.length ? "序列" : "模态", " ", /* @__PURE__ */ React.createElement("small", null, r.images.length)), r.images.filter((s) => !isDicom(s)).map((s) => /* @__PURE__ */ React.createElement("button", { key: s.path, title: s.path, "aria-pressed": s.path === image?.path, onClick: () => setSeries({ id: r.id, path: s.path }) }, /* @__PURE__ */ React.createElement("strong", null, s.modality || "未知"), /* @__PURE__ */ React.createElement("small", null, short(s.path).replace(/\.nii(\.gz)?$/i, "") === s.modality ? "NIfTI" : short(s.path).replace(/\.nii(\.gz)?$/i, "")), r.masks.some((m) => m.image === s.path) && /* @__PURE__ */ React.createElement("span", null, "Mask"))), dicom.map((s, k) => /* @__PURE__ */ React.createElement("button", { key: s.path, className: "rd-series", title: [s.seriesDescription, s.path].filter(Boolean).join(" · "), "aria-pressed": s === image, onClick: () => setSeries({ id: r.id, path: s.path }) }, /* @__PURE__ */ React.createElement("strong", null, s.modality || "DICOM", " · 第 ", k + 1, " 套"), !!s.seriesDescription && /* @__PURE__ */ React.createElement("span", { className: "rd-series-description" }, s.seriesDescription), /* @__PURE__ */ React.createElement("small", null, s.seriesNumber ? "序列 " + s.seriesNumber : "DICOM", " · ", s.fileCount, " 个文件"), /* @__PURE__ */ React.createElement("small", null, r.masks.some((m) => m.dicomImage === s.path) ? "可叠加 Mask" : s.previewable ? "可预览" : "仅序列头"))), !r.absent && missing.map((m) => /* @__PURE__ */ React.createElement("button", { disabled: true, key: m }, dicom.length ? "NIfTI " : "", m, " 缺失")), !r.images.length && /* @__PURE__ */ React.createElement("p", { className: "note" }, fileProblemText(r.fileProblems) ? "无可读影像" : "未收到影像")), /* @__PURE__ */ React.createElement("div", { className: "rd-readout", key: r.id + ":" + (image?.path || "") }, /* @__PURE__ */ React.createElement(
+      return /* @__PURE__ */ React.createElement("div", { className: "rd-explorer" + (excluded ? " rd-excluded" : "") }, !excluded && /* @__PURE__ */ React.createElement("div", { className: "rd-case-list", ref: nav }, /* @__PURE__ */ React.createElement("h2", null, "病例 ", /* @__PURE__ */ React.createElement("small", null, data.cases.length)), /* @__PURE__ */ React.createElement("input", { type: "search", "aria-label": "搜索病例", placeholder: "查编号", value: query, onChange: (e) => search(e.target.value) }), list.map(({ item, i }) => /* @__PURE__ */ React.createElement("button", { key: item.id, title: item.id + " · " + label(item), "aria-pressed": chosen === i, onClick: () => pick(i) }, /* @__PURE__ */ React.createElement("i", { className: "rd-dot " + group(item) }), /* @__PURE__ */ React.createElement("span", null, item.id, patientId(item) && /* @__PURE__ */ React.createElement("small", null, patientId(item)), /* @__PURE__ */ React.createElement(LocalLabels, { row: item, fields: data.labelFields })))), !list.length && /* @__PURE__ */ React.createElement("p", { className: "note" }, "未找到编号"), list.length < options.length && /* @__PURE__ */ React.createElement("p", { className: "note" }, "输入编号查找其他病例")), /* @__PURE__ */ React.createElement(SeriesList, { row: r, image, dicom, missing, select: (s) => setSeries({ id: r.id, path: s.path }) }), /* @__PURE__ */ React.createElement("div", { className: "rd-readout", key: r.id + ":" + (image?.path || "") }, /* @__PURE__ */ React.createElement(
         Detail,
         {
           key: JSON.stringify([image?.path, selectedMask?.path]),
           seriesMode: true,
           labelLevel: data.config.layout?.labelLevel,
-          r: { ...r, issues, images: image ? [image] : [], masks: selectedMask ? [selectedMask] : [] },
+          caseRow: r,
+          reviewPanel,
+          assign,
+          busy,
+          trial,
+          excluded,
+          r: { ...r, issues, images: image ? [image] : [], masks: selectedMask && !trial ? [selectedMask] : [] },
           maskPicker: isDicom(image) && maskPicker,
           token: data.token,
-          manual: {},
+          manual: data.manual || {},
           labelFields: data.labelFields,
           total: data.cases.length,
           at: chosen,
@@ -472,29 +830,110 @@ window.__ModuleLoader__.load({
           focusTable: () => pick(null),
           call: preview
         }
-      ), !isDicom(image) && maskPicker, !!nearby.length && /* @__PURE__ */ React.createElement("section", { className: "box rd-unbound" }, /* @__PURE__ */ React.createElement("h2", null, "本序列同目录的 Mask · ", nearby.length, " 份"), nearby.map((m) => /* @__PURE__ */ React.createElement("div", { key: m.path }, /* @__PURE__ */ React.createElement("b", null, short(m.path)), /* @__PURE__ */ React.createElement("p", null, m.dicomReason || "仅在相同目录下，未验证空间对应关系，不能叠加。"), m.labels?.length ? " · 非零值 " + m.labels.slice(0, 12).join("、") : "", r.issues.filter((i) => i.file === m.path && i.code !== "unmatched_mask").map((issue, i) => /* @__PURE__ */ React.createElement("p", { key: i }, issue.message))))), !!unbound.length && /* @__PURE__ */ React.createElement("details", { className: "box rd-unbound", open: isDicom(image) || !image }, /* @__PURE__ */ React.createElement("summary", null, "未关联到影像的 Mask · ", unbound.length, " 份待核"), unbound.map((m) => /* @__PURE__ */ React.createElement("div", { key: m.path }, /* @__PURE__ */ React.createElement("b", null, short(m.path)), " · ", m.dicomReason || maskStatus(m), m.labels?.length ? " · 非零值 " + m.labels.slice(0, 12).join("、") : "", r.issues.filter((i) => i.file === m.path).map((issue, i) => /* @__PURE__ */ React.createElement("p", { key: i }, issue.message)))))));
+      ), !isDicom(image) && !unknownRole(image) && !trial && maskPicker, !!nearby.length && /* @__PURE__ */ React.createElement("section", { className: "box rd-unbound" }, /* @__PURE__ */ React.createElement("h2", null, "本序列无法叠加 · ", nearby.length, " 份"), nearby.map((m) => /* @__PURE__ */ React.createElement("div", { key: m.path }, /* @__PURE__ */ React.createElement("b", null, short(m.path)), /* @__PURE__ */ React.createElement("p", null, m.dicomReason || "仅在相同目录下，未验证空间对应关系，不能叠加。"), m.labels?.length ? " · 非零值 " + m.labels.slice(0, 12).join("、") : "", r.issues.filter((i) => i.file === m.path && i.code !== "unmatched_mask").map((issue, i) => /* @__PURE__ */ React.createElement("p", { key: i }, issue.message))))), !!unbound.length && /* @__PURE__ */ React.createElement("details", { className: "box rd-unbound", open: isDicom(image) || !image }, /* @__PURE__ */ React.createElement("summary", null, "未关联到影像的 Mask · ", unbound.length, " 份待核"), unbound.map((m) => /* @__PURE__ */ React.createElement("div", { key: m.path }, /* @__PURE__ */ React.createElement("b", null, short(m.path)), " · ", m.dicomReason || maskStatus(m), m.labels?.length ? " · 非零值 " + m.labels.slice(0, 12).join("、") : "", r.issues.filter((i) => i.file === m.path).map((issue, i) => /* @__PURE__ */ React.createElement("p", { key: i }, issue.message)))))));
     }
-    function Inventory({ data: d, change, pick, busy, limit, more }) {
+    function Step({ step: s, index, busy, inspectRemoved }) {
+      const [show, expand] = state(false), [limit, more] = state(50);
+      return /* @__PURE__ */ React.createElement("details", { className: "rd-step", onToggle: (e) => expand(e.currentTarget.open) }, /* @__PURE__ */ React.createElement("summary", null, index + 1, ". ", s.label, " ", /* @__PURE__ */ React.createElement("b", null, s.before, " → ", s.remaining, " 组"), " · 排除 ", s.excluded, " 组"), show && /* @__PURE__ */ React.createElement("div", { className: "rd-step-body" }, /* @__PURE__ */ React.createElement("p", null, s.reasons.map((v) => v.reason + " " + v.count + " 组").join("　") || "这一步没有排除数据。"), !!s.removed.length && /* @__PURE__ */ React.createElement("div", { className: "rd-removed", "aria-label": "本步排除明细" }, s.removed.slice(0, limit).map((v) => /* @__PURE__ */ React.createElement("div", { key: v.id }, /* @__PURE__ */ React.createElement("b", null, v.id), /* @__PURE__ */ React.createElement("span", null, v.reason), v.reviewable === true && /* @__PURE__ */ React.createElement(
+        "button",
+        {
+          className: "rd-review",
+          disabled: busy,
+          title: "复核 " + v.id,
+          onClick: (e) => inspectRemoved({ ...v, label: s.label }, e.currentTarget)
+        },
+        "复核"
+      ))), s.removed.length > limit && /* @__PURE__ */ React.createElement("button", { onClick: () => more((n) => n + 50) }, "显示更多"))));
+    }
+    function FilterSummary({ data: d, busy, change, inspectRemoved }) {
+      const { cases, filters, steps = [], filteredTotals: t } = d;
+      const active = !!filters.length;
+      return /* @__PURE__ */ React.createElement("section", { className: "rd-active-filters" + (active ? " box" : "") }, /* @__PURE__ */ React.createElement("div", { className: "between rd-filter" }, /* @__PURE__ */ React.createElement("strong", null, "当前 ", cases.length, " / ", d.total, " 组"), active ? /* @__PURE__ */ React.createElement("button", { className: "rd-clear", disabled: busy, onClick: () => change({ action: "clear" }) }, "清除全部") : /* @__PURE__ */ React.createElement("span", null, "点击编号查看详情")), active && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "rd-chips", "aria-label": "当前筛选" }, filters.map((f, i) => {
+        const label2 = steps[i]?.label || filterLabel(f);
+        return /* @__PURE__ */ React.createElement("button", { key: i, className: "rd-chip", "aria-label": "移除第 " + (i + 1) + " 个条件", title: "移除「" + label2 + "」", disabled: busy, onClick: () => change({ action: "remove", index: i }) }, /* @__PURE__ */ React.createElement("span", null, label2), /* @__PURE__ */ React.createElement(Icon, { n: "cross", size: 12 }));
+      })), t && /* @__PURE__ */ React.createElement("div", { className: "rd-filtered-counts" }, "未见异常 ", t.pass, "　有缺项 ", t.miss, "　待复核 ", t.review), !!steps.length && /* @__PURE__ */ React.createElement("details", { className: "rd-steps" }, /* @__PURE__ */ React.createElement("summary", null, "筛选过程 · 共 ", steps.length, " 步"), /* @__PURE__ */ React.createElement("p", null, "从整批 ", d.total, " 组开始，每一步只核对上一步保留的数据。展开可查看排除原因。"), steps.map((s, i) => /* @__PURE__ */ React.createElement(Step, { key: i + ":" + s.label, step: s, index: i, busy, inspectRemoved }))), /* @__PURE__ */ React.createElement("span", { className: "note" }, "按研究编号统计候选组数，实际入组人数需另行确认。")));
+    }
+    function Readiness({ data: d }) {
+      const t = d.filteredTotals;
+      if (t?.usableImageGroups == null) return null;
+      const split = d.totals.splitTrain || d.totals.splitValidation || d.totals.splitTest;
+      return /* @__PURE__ */ React.createElement("details", { className: "rd-ready" }, /* @__PURE__ */ React.createElement("summary", null, "实验前核对 ", /* @__PURE__ */ React.createElement("span", null, "当前 ", d.cases.length, " 组 · 有底图 ", t.usableImageGroups, " · 有配对 ", t.confirmedPairGroups)), /* @__PURE__ */ React.createElement("div", { className: "rd-fact" }, /* @__PURE__ */ React.createElement("b", null, "影像组学"), /* @__PURE__ */ React.createElement("span", null, t.confirmedPairGroups, " 组至少有一套底图通过配对检查。核对 ROI 的部位、期相和含义后再决定纳入。")), !!d.totals.phaseGroups && /* @__PURE__ */ React.createElement("div", { className: "rd-fact" }, /* @__PURE__ */ React.createElement("b", null, "同次双期"), /* @__PURE__ */ React.createElement("span", null, t.dualPhaseStudies, " 次检查有动静脉双期影像，涉及 ", t.dualPhaseGroups, " 组。", t.pairedPhaseGroups, " 组两期均通过配对。", !!t.pendingStudyGroups && " " + t.pendingStudyGroups + " 组检查归属待核。", !!t.separateStudyGroups && " " + t.separateStudyGroups + " 组两期来自不同检查。")), /* @__PURE__ */ React.createElement("div", { className: "rd-fact" }, /* @__PURE__ */ React.createElement("b", null, "深度学习"), /* @__PURE__ */ React.createElement("span", null, t.usableImageGroups, " 组有可读底图。", !!t.distinctShapes && "矩阵 " + t.distinctShapes + " 种，间距 " + t.distinctSpacings + " 种。", split ? "训练 " + t.splitTrain + " · 验证 " + t.splitValidation + " · 测试 " + t.splitTest + " · 未划分 " + t.splitUnknown : "未指定数据划分。")), /* @__PURE__ */ React.createElement("div", { className: "rd-fact" }, /* @__PURE__ */ React.createElement("b", null, "编号复查"), /* @__PURE__ */ React.createElement("span", null, "编号冲突 ", t.identityConflicts, " 组 · 患者编号重复 ", t.repeatedPatientGroups, " 组", !!split && " · 跨集合重叠 " + t.splitOverlapGroups + " 组", "。划分前需核实同一患者的多次检查。")), !!t.phaseConflicts && /* @__PURE__ */ React.createElement("p", { className: "hint" }, t.phaseConflicts, " 组期相线索冲突。请核对目录和序列描述。"), /* @__PURE__ */ React.createElement("p", { className: "note" }, "只计可读的 NIfTI 底图和支持预览、未发现缺层的 DICOM 序列。单层 DICOM 像素按需解码。用途待确认的文件不计入配对。"));
+    }
+    function Conditions({ modalities, fields, control, config, totals: t }) {
+      const rows = ["images", "annotated", "nonempty", "aligned"];
+      const names = { images: "有影像", annotated: "有标注", nonempty: "标注非空", aligned: "空间一致", fields: "字段已填" };
+      return /* @__PURE__ */ React.createElement("details", { className: "rd-conditions" }, /* @__PURE__ */ React.createElement("summary", null, "研究条件"), /* @__PURE__ */ React.createElement("p", null, "不同条件取交集。数字按整批组数统计。", !!t.phaseGroups && "期相条件单选，双期需核实来自同次检查。"), /* @__PURE__ */ React.createElement("div", { className: "rd-condition-row" }, /* @__PURE__ */ React.createElement("b", null, "基础检查"), /* @__PURE__ */ React.createElement("div", { className: "rd-chips" }, /* @__PURE__ */ React.createElement("button", { ...control("issue", "usable_image") }, "有可读底图 ", t.usableImageGroups), /* @__PURE__ */ React.createElement("button", { ...control("issue", "verified_pair") }, "有通过检查的配对 ", t.confirmedPairGroups))), !!t.phaseGroups && /* @__PURE__ */ React.createElement("div", { className: "rd-condition-row" }, /* @__PURE__ */ React.createElement("b", null, "期相"), /* @__PURE__ */ React.createElement("div", { className: "rd-chips" }, [
+        ["arterial", "动脉期", t.arterialGroups],
+        ["venous", "静脉期", t.venousGroups],
+        ["dual", "同次双期", t.dualPhaseGroups],
+        ["arterial_paired", "动脉期配对", t.arterialPairGroups],
+        ["venous_paired", "静脉期配对", t.venousPairGroups],
+        ["dual_paired", "同次双期配对", t.pairedPhaseGroups]
+      ].map(([key, label2, n]) => /* @__PURE__ */ React.createElement("button", { key, ...control("phase", key) }, label2, " ", /* @__PURE__ */ React.createElement("b", null, n))))), !!config.required.length && /* @__PURE__ */ React.createElement("div", { className: "rd-condition-row" }, /* @__PURE__ */ React.createElement("b", null, "课题检查"), /* @__PURE__ */ React.createElement("div", { className: "rd-chips" }, /* @__PURE__ */ React.createElement("button", { ...control("issue", "missing_modality") }, "缺必需序列"), /* @__PURE__ */ React.createElement("button", { ...control("issue", "complete_modalities") }, "必需序列齐全"), !!config.maskFor && /* @__PURE__ */ React.createElement("button", { ...control("issue", "missing_mask") }, "缺指定标注"))), [...rows, "fields"].map((key) => {
+        const options = key === "fields" ? fields : modalities;
+        return !!options.length && /* @__PURE__ */ React.createElement("div", { key, className: "rd-condition-row" }, /* @__PURE__ */ React.createElement("b", null, names[key]), /* @__PURE__ */ React.createElement("div", { className: "rd-chips" }, options.map((value) => /* @__PURE__ */ React.createElement("button", { key: value, ...control(key, value, true), "aria-label": value + " " + names[key] }, value))));
+      }), !fields.length && /* @__PURE__ */ React.createElement("p", null, "要按字段筛选，请先在对话中指定病例表和要检查的列。"));
+    }
+    function Checks({ checks, config: cfg }) {
+      return /* @__PURE__ */ React.createElement("div", { className: "rd-checks" }, ["required", "maskFor"].map((key) => {
+        const c = checks[key];
+        const label2 = key === "required" ? cfg.required.length ? "必需影像 " + cfg.required.join("、") : "未指定必需序列" : cfg.maskFor ? cfg.maskFor + " 标注" : "标注要求";
+        return /* @__PURE__ */ React.createElement("div", { key, "data-check": key, className: c.state }, /* @__PURE__ */ React.createElement("b", null, label2), /* @__PURE__ */ React.createElement("span", null, c.state === "unset" ? "尚未设置，无法判断" : c.state === "complete" ? "已检查，无缺失" : "有缺失，涉及 " + c.missing + " 组"));
+      }));
+    }
+    function NextCheck({ data: d, pick, busy, inspectRemoved }) {
+      const index = d.cases.findIndex((r) => r.id !== "未分组" && r.masks.some(needsPairing));
+      if (index >= 0) return /* @__PURE__ */ React.createElement("div", { className: "rd-next" }, /* @__PURE__ */ React.createElement("span", null, "有 Mask 对应关系待确认，请核对底图。"), /* @__PURE__ */ React.createElement("button", { disabled: busy, onClick: () => pick(index) }, "查看 ", d.cases[index].id));
+      for (const step of d.steps || []) {
+        const item = step.removed.find((v) => v.reviewable);
+        if (item) return /* @__PURE__ */ React.createElement("div", { className: "rd-next" }, /* @__PURE__ */ React.createElement("span", null, "已排除 · ", item.reason), /* @__PURE__ */ React.createElement("button", { disabled: busy, onClick: (e) => inspectRemoved({ ...item, label: step.label }, e.currentTarget) }, "复核 ", item.id));
+      }
+      const example = d.cases.findIndex((r) => r.images.some(isCandidateOverlay));
+      if (example >= 0) return /* @__PURE__ */ React.createElement("div", { className: "rd-next" }, /* @__PURE__ */ React.createElement("span", null, "当前 ", d.filteredTotals.dicomCandidateGroups, " 组可在 DICOM 上试叠加，标注用途待确认。"), /* @__PURE__ */ React.createElement("button", { disabled: busy, onClick: () => pick(example) }, "查看叠加"));
+      const row = d.cases.find((r) => group(r) === "review" || r.phaseChecks?.pendingStudy) || d.cases.find((r) => group(r) === "miss");
+      if (!row) return null;
+      const reason = row.identityConflict ? "编号冲突，需核对资料归属。" : row.splitOverlap ? studyRisks(row) : row.phaseChecks?.pendingStudy ? "双期归属待核，请确认是否来自同次检查。" : row.images.some(unknownRole) ? "文件用途待核，可在对话中说明哪些是标注。" : concerns(row)[0]?.message;
+      return /* @__PURE__ */ React.createElement("div", { className: "rd-next" }, /* @__PURE__ */ React.createElement("span", null, reason), /* @__PURE__ */ React.createElement("button", { disabled: busy, onClick: () => pick(d.cases.indexOf(row)) }, "查看 ", row.id));
+    }
+    function Inventory({ data: d, change, pick, busy, limit, more, inspectRemoved, download }) {
       const { config: cfg, totals: t, cases, filters, labelFields } = d;
       const modalities = Object.entries(t.modalityCounts);
       const dicom = Object.entries(t.dicomModalities || {});
       const unknownDicom = t.dicomSeries - dicom.reduce((sum, [, n]) => sum + n, 0);
       if (unknownDicom > 0) dicom.push(["未知模态", unknownDicom]);
       const problems = fileProblemText(t);
-      const onlyProblems = problems && !t.images && !t.masks && !t.dicomSeries;
-      const metrics = onlyProblems ? [[d.received, "发现分组"], [d.fileCount, "扫描文件"], [zeroFiles(t), "零字节文件"], [t.invalidDicom || 0, "DICOM 头异常"]] : [[d.received, t.zeroOnlyCases ? "发现分组" : "实收组"], t.dicomSeries ? [t.dicomSeries, "DICOM 序列（套）"] : [d.fileCount, "影像及标注文件"], [t.images, "NIfTI 影像"], [t.masks, "Mask 文件"]];
-      const active = filters.length === 0 ? "all" : filters.length === 1 && !filters[0].query ? filters[0].issue || filters[0].status : null;
-      const paired = filters.length === 1 ? filters[0].paired || [] : [];
-      const selected = filters.length === 1 ? filters[0].directoryLabel || filters[0].folderGroup : null;
-      const updateChoice = (value, seq) => change(value || seq.length ? { ...value ? { directoryLabel: value } : {}, ...seq.length ? { paired: seq } : {} } : "all");
+      const onlyProblems = problems && !t.images && !t.masks && !t.dicomSeries && !t.maskCandidates && !t.unknownRoles;
+      const metrics = [[d.received, "实收"], [t.usableImageGroups, "有底图"], [t.confirmedPairGroups, "有配对"], [t.review, "待复核"]];
+      const splits = [["train", t.splitTrain], ["validation", t.splitValidation], ["test", t.splitTest]].filter(([, n]) => n);
+      function control(key, value, array = false) {
+        const index = filters.findIndex((f) => array ? f[key]?.includes(value) : f[key] === value);
+        const clear = key === "status" && value === "all";
+        return {
+          "data-filter": key,
+          "data-value": value,
+          "aria-pressed": clear ? !filters.length : index >= 0,
+          disabled: busy,
+          onClick: () => change(clear ? { action: "clear" } : index >= 0 ? { action: "remove", index } : { action: "add", filter: { [key]: array ? [value] : value } })
+        };
+      }
       const shortcuts = [
         ...cfg.useDirectoryLabels ? [] : Object.entries(t.folderCounts).map(([name, n]) => [name, name, n]),
+        ["unmatched_table", "病例表未匹配", t.tableUnmatched],
+        ["missing_label", "匹配后字段未填", t.tableBlank],
         ...cfg.useDirectoryLabels ? [["missing_directory_label", "缺目录标签", d.total - d.directoryCoverage]] : [],
+        ["mask_candidate", "疑似标注", t.maskCandidateGroups],
+        ["unknown_role", "用途未知", t.unknownRoleGroups],
+        ["sidecar", "疑似辅助文件", t.sidecarGroups],
+        ["identity_conflict", "编号冲突", t.identityConflicts],
+        ["repeated_patient", "患者编号重复", t.repeatedPatientGroups],
+        ["split_overlap", "跨集合重复", t.splitOverlapGroups],
+        ["pending_study", "双期检查待核", t.pendingStudyGroups],
         ["zero_byte", "零字节文件", t.zeroByteCases],
         ["zero_only", "仅零字节", t.zeroOnlyCases],
         ["invalid_dicom", "序列头异常", t.invalidDicomCases],
         ["dicom_inventory", "有 DICOM 序列", t.dicomCases],
         ["dicom_overlay", "DICOM 可叠加 Mask", t.dicomOverlayCases],
+        ["dicom_candidate", "DICOM 可试叠加", t.dicomCandidateGroups],
         ["volume_limit", "整卷未检查", t.overLimitCases],
         ["crop_candidate", "疑似裁剪", t.cropGroups],
         ["missing_observed", "缺常见序列", d.missingObserved],
@@ -504,61 +943,41 @@ window.__ModuleLoader__.load({
         ["unmatched_mask", "未配对", t.unmatchedMask]
       ].filter((a) => a[2]);
       const rules = cfg.required.length ? (t.dicomSeries ? "NIfTI " : "") + cfg.required.join("、") + (cfg.maskFor ? " + " + cfg.maskFor + " 标注" : "") : "仅盘点 · 未指定必需序列";
-      return /* @__PURE__ */ React.createElement("div", { className: "rd-inventory", "aria-busy": busy }, /* @__PURE__ */ React.createElement("header", null, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("h1", { title: cfg.title }, cfg.title), /* @__PURE__ */ React.createElement("p", null, cfg.source === "demo" ? "合成示例" : "本机只读", " · ", d.expectedCount == null ? "无应收名单" : "应收 " + d.expectedCount + " 组", !!t.dicomSeries && " · 整批 " + d.fileCount + " 个文件")), /* @__PURE__ */ React.createElement("button", { title: "仅导出当前筛选结果", disabled: !cases.length || busy, onClick: () => exportList(d, cfg, {}) }, /* @__PURE__ */ React.createElement(Icon, { n: "upload", size: 14 }), "导出当前")), cfg.layout && /* @__PURE__ */ React.createElement("div", { className: "rd-plan-summary" }, /* @__PURE__ */ React.createElement("b", null, "本次整理规则"), /* @__PURE__ */ React.createElement("span", null, layoutText(cfg.layout))), /* @__PURE__ */ React.createElement("section", { className: "box rd-overview", "aria-label": "整批盘点" }, /* @__PURE__ */ React.createElement("div", { className: "rd-totals" }, metrics.map(([v, n]) => /* @__PURE__ */ React.createElement("div", { key: n }, /* @__PURE__ */ React.createElement("b", null, v), /* @__PURE__ */ React.createElement("span", null, n)))), !!problems && /* @__PURE__ */ React.createElement("div", { className: "hint" }, onlyProblems && /* @__PURE__ */ React.createElement("strong", null, "未检出可用的影像或标注。 "), !!zeroFiles(t) && /* @__PURE__ */ React.createElement("div", null, "零字节 ", zeroFiles(t), " 个（DICOM ", t.emptyDicom || 0, "，NIfTI ", t.emptyNifti || 0, "），涉及 ", t.zeroByteCases, " 组，已排除。"), !!t.zeroOnlyCases && /* @__PURE__ */ React.createElement("div", null, "其中 ", t.zeroOnlyCases, " 组的影像和标注文件全是零字节，已保留目录分组供核对。"), !!t.invalidDicom && /* @__PURE__ */ React.createElement("div", null, t.invalidDicom, " 个非空 DICOM 文件读头失败，未计入序列。")), !!t.overLimitCases && /* @__PURE__ */ React.createElement("div", { className: "hint" }, "超过单体积读取上限 · ", t.overLimitImages, " 份 NIfTI 影像和 ", t.overLimitMasks, " 份 Mask 未做整卷检查。文件完整性和整卷标签统计待核实。"), !!t.dicomSeries && /* @__PURE__ */ React.createElement("div", { className: "rd-fact" }, /* @__PURE__ */ React.createElement("b", null, "DICOM"), /* @__PURE__ */ React.createElement("span", null, dicom.map(([k, v]) => k + " " + v + " 套").join("　"), " · ", t.dicomCases, " 组 · ", t.dicomFiles, " 个文件", /* @__PURE__ */ React.createElement("br", null), t.dicomPreviewableSeries || 0, " 套支持逐层预览 · ", t.dicomOverlayMasks || 0, " 份 Mask 可叠加", /* @__PURE__ */ React.createElement("br", null), "清点时核对序列头和空间几何，预览时按需读取像素。")), !!t.images && /* @__PURE__ */ React.createElement("div", { className: "rd-fact" }, /* @__PURE__ */ React.createElement("b", null, t.dicomSeries || !modalities.length ? "NIfTI" : modalities.length + " 种序列"), /* @__PURE__ */ React.createElement("span", null, modalities.map(([k, v]) => k + " " + v + " 组").join("　") || "无已识别的 NIfTI 序列")), cfg.useDirectoryLabels ? /* @__PURE__ */ React.createElement("div", { className: "rd-labels" }, /* @__PURE__ */ React.createElement("div", { className: "rd-fact" }, /* @__PURE__ */ React.createElement("b", null, "病例标签"), /* @__PURE__ */ React.createElement("span", null, "来自", directoryTitle(cfg.layout?.labelLevel), " · ", d.directoryCoverage, " / ", d.total, " 组")), /* @__PURE__ */ React.createElement("div", { className: "rd-chips" }, d.directoryOptions.map(({ value, count }) => /* @__PURE__ */ React.createElement(
-        "button",
-        {
-          key: value,
-          disabled: busy,
-          "aria-pressed": selected === value,
-          onClick: () => updateChoice(selected === value ? null : value, paired)
-        },
-        value,
-        " ",
-        count,
-        " 组"
-      )))) : !!t.inventoryGroups && /* @__PURE__ */ React.createElement("div", { className: "rd-fact" }, /* @__PURE__ */ React.createElement("b", null, "目录分组"), /* @__PURE__ */ React.createElement("span", null, Object.entries(t.folderCounts).map(([g, n]) => g + " " + n + " 组").join("　"))), !onlyProblems && /* @__PURE__ */ React.createElement("div", { className: "rd-fact" }, /* @__PURE__ */ React.createElement("b", null, "Mask"), /* @__PURE__ */ React.createElement("span", null, t.maskCases, " 组有标注", t.images ? " · " + t.usableMaskCases + " 组可叠加到 NIfTI" : "", " · ", d.emptyMasks, " 组空标注")), !!t.masks && !!t.images && /* @__PURE__ */ React.createElement("div", { className: "rd-fact" }, /* @__PURE__ */ React.createElement("b", null, "逐份检查"), /* @__PURE__ */ React.createElement("span", null, t.usableMasks, " 可叠加到 NIfTI · ", t.shapeFailures, " 尺寸不同 · ", t.coordinateFailures, " 空间校验失败 · ", t.unmatchedFiles, " 未配对")), !!t.cropCandidates && /* @__PURE__ */ React.createElement("div", { className: "rd-fact" }, /* @__PURE__ */ React.createElement("b", null, "疑似裁剪"), /* @__PURE__ */ React.createElement("span", null, "尺寸不同的标注中有 ", t.cropCandidates, " 份可定位预览，仍需复核")), !!t.masks && /* @__PURE__ */ React.createElement("div", { className: "rd-fact" }, /* @__PURE__ */ React.createElement("b", null, "Mask 值"), /* @__PURE__ */ React.createElement("span", null, d.maskValues.length ? d.maskValues.slice(0, 12).join("、") + (d.maskValues.length > 12 ? " 等 " + d.maskValues.length + " 种" : "") + " · " + t.labelCases + " 组有前景" : t.overLimitMasks ? "超限部分未做整卷统计" : "未检出")), /* @__PURE__ */ React.createElement("div", { className: "rd-fact" }, /* @__PURE__ */ React.createElement("b", null, "病例表"), /* @__PURE__ */ React.createElement("span", null, cfg.manifest && cfg.manifest + " · ", labelFields.length ? d.labelCount ? labelFields.map((f, j) => f + " " + d.coverage[j] + "/" + d.labelCount).join("　") + " 已填" : "未匹配到编号" : cfg.manifest ? "未识别标签列，可指定列名" : "未核对 · 可在对话中指定名单")), /* @__PURE__ */ React.createElement("div", { className: "rd-rules" }, /* @__PURE__ */ React.createElement(Icon, { n: "list", size: 14 }), rules, !!cfg.required.length && " · " + d.completeModalities + " 组必需序列齐全")), !!t.masks && !!modalities.length && /* @__PURE__ */ React.createElement("section", { className: "box rd-pairing" }, /* @__PURE__ */ React.createElement("h2", null, "按", t.dicomSeries ? " NIfTI " : "", "序列筛选配对候选"), /* @__PURE__ */ React.createElement("div", { className: "rd-chips" }, modalities.map(([m]) => /* @__PURE__ */ React.createElement(
-        "button",
-        {
-          key: m,
-          disabled: busy,
-          "aria-pressed": paired.includes(m),
-          onClick: () => {
-            const next = paired.includes(m) ? paired.filter((k) => k !== m) : [...paired, m];
-            updateChoice(cfg.useDirectoryLabels ? selected : null, next);
-          }
-        },
-        m,
-        " ",
-        /* @__PURE__ */ React.createElement("b", null, t.pairedCounts[m])
-      ))), /* @__PURE__ */ React.createElement("div", { className: "note" }, paired.length ? (selected ? selected + " 中" : "") + "同时满足 " + paired.join(" + ") + " 的有 " + cases.length + " 组。" : "", "按钮数字按整批统计，多选取交集。每项需唯一影像与非空、网格一致的 Mask。")), !!d.warnings.length && /* @__PURE__ */ React.createElement("details", { className: "hint" }, /* @__PURE__ */ React.createElement("summary", null, t.duplicateGroups ? "发现跨目录重复编号，已分开保留 · " : "", "查看 ", d.warnings.length, " 条盘点说明"), d.warnings.map((w, i) => /* @__PURE__ */ React.createElement("div", { key: i }, w))), !!shortcuts.length && /* @__PURE__ */ React.createElement("div", { className: "rd-chips" }, shortcuts.map(([key, name, n]) => /* @__PURE__ */ React.createElement(
+      return /* @__PURE__ */ React.createElement("div", { className: "rd-inventory", "aria-busy": busy }, /* @__PURE__ */ React.createElement("header", null, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("h1", { title: cfg.title }, cfg.title), /* @__PURE__ */ React.createElement("p", null, cfg.source === "demo" ? "合成示例" : "本机只读", " · ", d.expectedCount == null ? "无应收名单" : "应收 " + d.expectedCount + " 组")), /* @__PURE__ */ React.createElement("button", { title: "核对最新清单后导出，含编号和相对路径", disabled: !cases.length || busy, onClick: download }, /* @__PURE__ */ React.createElement(Icon, { n: "upload", size: 14 }), "导出当前")), !!d.invalidatedFilters?.length && /* @__PURE__ */ React.createElement("section", { className: "hint rd-invalidated" }, /* @__PURE__ */ React.createElement("b", null, "以下筛选条件已失效"), d.invalidatedFilters.map((item, i) => /* @__PURE__ */ React.createElement("div", { key: i }, item.label, " · ", item.reason))), /* @__PURE__ */ React.createElement(FilterSummary, { data: d, busy, change, inspectRemoved }), /* @__PURE__ */ React.createElement(NextCheck, { data: d, pick, busy, inspectRemoved }), /* @__PURE__ */ React.createElement("section", { className: "box rd-overview", "aria-label": "整批盘点" }, /* @__PURE__ */ React.createElement("h2", null, "整批盘点 ", /* @__PURE__ */ React.createElement("small", null, d.total, " 组")), /* @__PURE__ */ React.createElement("div", { className: "rd-totals" }, metrics.map(([v, n]) => /* @__PURE__ */ React.createElement("div", { key: n }, /* @__PURE__ */ React.createElement("b", null, v), /* @__PURE__ */ React.createElement("span", null, n)))), !!labelFields.length && /* @__PURE__ */ React.createElement("div", { className: "rd-fact rd-table" }, /* @__PURE__ */ React.createElement("b", null, "病例表"), /* @__PURE__ */ React.createElement("span", null, "匹配 ", t.tableMatched, " 组 · 未匹配 ", t.tableUnmatched, " 组 · 匹配后字段未填 ", t.tableBlank, " 组", /* @__PURE__ */ React.createElement("br", null), labelFields.map((f, j) => f + " 已填 " + (d.receivedCoverage || d.coverage)[j] + "/" + d.received).join("　"), "（按实收）", d.binaryLabels?.map((counts, j) => counts && /* @__PURE__ */ React.createElement(React.Fragment, { key: j }, /* @__PURE__ */ React.createElement("br", null), labelFields[j], " 0 有 ", counts[0], " 组 · 1 有 ", counts[1], " 组")))), /* @__PURE__ */ React.createElement("details", { className: "rd-breakdown" }, /* @__PURE__ */ React.createElement("summary", null, "文件、检查与归组依据 ", /* @__PURE__ */ React.createElement("span", null, d.fileCount, " 个文件")), /* @__PURE__ */ React.createElement("div", { className: "rd-breakdown-body" }, !!(t.mixedGroups || t.dicomOnlyGroups || t.sidecarGroups) && /* @__PURE__ */ React.createElement("div", { className: "rd-fact" }, /* @__PURE__ */ React.createElement("b", null, "格式分布"), /* @__PURE__ */ React.createElement("span", null, t.sidecarGroups > 0 && t.mixedCandidateGroups != null && /* @__PURE__ */ React.createElement(React.Fragment, null, "按文件名 · 混合 ", t.mixedCandidateGroups, " 组，纯 DICOM ", t.dicomOnlyCandidateGroups, " 组，纯 NIfTI ", t.niftiOnlyCandidateGroups, " 组", /* @__PURE__ */ React.createElement("br", null), "排除辅助文件后 · "), "混合 ", t.mixedGroups, " 组，纯 DICOM ", t.dicomOnlyGroups, " 组，纯 NIfTI ", t.niftiOnlyGroups, " 组", !!t.sidecarOnlyGroups && "，仅辅助文件 " + t.sidecarOnlyGroups + " 组")), !!t.dicomSeries && /* @__PURE__ */ React.createElement("div", { className: "rd-fact" }, /* @__PURE__ */ React.createElement("b", null, "DICOM"), /* @__PURE__ */ React.createElement("span", null, t.dicomPatients, " 个患者编号 · ", t.dicomStudies, " 次检查 · ", t.dicomSeries, " 套序列", /* @__PURE__ */ React.createElement("br", null), t.dicomFiles, " 个文件读头成功 · ", dicom.map(([k, v]) => k + " " + v + " 套").join("　"), /* @__PURE__ */ React.createElement("br", null), t.dicomPreviewableSeries || 0, " 套支持逐层预览 · 已确认用途的 Mask 可叠加 ", t.dicomOverlayMasks || 0, " 份", !!t.dicomCandidateOverlays && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("br", null), t.dicomCandidateGroups, " 组有候选叠加，共 ", t.dicomCandidateOverlays, " 份。用途待确认，未计入配对。"))), !!(t.images || t.masks || t.maskCandidates || t.unknownRoles) && /* @__PURE__ */ React.createElement("div", { className: "rd-fact" }, /* @__PURE__ */ React.createElement("b", null, "NIfTI"), /* @__PURE__ */ React.createElement("span", null, "读头成功 ", t.niftiHeaders, " 份 · 整卷可读 ", t.readableNifti, " 份 · 影像文件 ", t.images, " 份", !!modalities.length && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("br", null), modalities.map(([k, v]) => k + " " + v + " 组").join("　")))), !!t.unknownRoles && /* @__PURE__ */ React.createElement("div", { className: "hint" }, t.unknownRoles, " 份 NIfTI 用途不明，未计入实验底图。可打开文件核对后在对话中说明。"), !!t.maskCandidates && /* @__PURE__ */ React.createElement("div", { className: "hint" }, /* @__PURE__ */ React.createElement("b", null, "用途待确认 · ", t.maskCandidates, " 份 NIfTI"), /* @__PURE__ */ React.createElement("br", null), "文件名疑似标注 ", t.candidateNamed, " 份，二值数据 ", t.candidateBinary, " 份，两者可重叠。", !!t.candidateOnlyGroups && "其中 " + t.candidateOnlyGroups + " 组缺少已核实的底图。", "请核对原图与标注的来源。"), /* @__PURE__ */ React.createElement(Sidecars, { counts: d.sidecars }), !!problems && /* @__PURE__ */ React.createElement("div", { className: "hint" }, onlyProblems && /* @__PURE__ */ React.createElement("strong", null, "未检出可用的影像或标注。 "), !!zeroFiles(t) && /* @__PURE__ */ React.createElement("div", null, "零字节 ", zeroFiles(t), " 个（DICOM ", t.emptyDicom || 0, "，NIfTI ", t.emptyNifti || 0, "），涉及 ", t.zeroByteCases, " 组，已排除。"), !!t.zeroOnlyCases && /* @__PURE__ */ React.createElement("div", null, "其中 ", t.zeroOnlyCases, " 组的影像和标注文件全是零字节，已保留目录分组供核对。"), !!t.invalidDicom && /* @__PURE__ */ React.createElement("div", null, t.invalidDicom, " 个非空 DICOM 文件读头失败，未计入序列。")), !!t.overLimitCases && /* @__PURE__ */ React.createElement("div", { className: "hint" }, "超过单体积读取上限 · ", t.overLimitImages, " 份 NIfTI 影像和 ", t.overLimitMasks, " 份 Mask 未做整卷检查。文件完整性和整卷标签统计待核实。"), !cfg.useDirectoryLabels && !!t.inventoryGroups && /* @__PURE__ */ React.createElement("div", { className: "rd-fact" }, /* @__PURE__ */ React.createElement("b", null, "目录分组"), /* @__PURE__ */ React.createElement("span", null, Object.entries(t.folderCounts).map(([g, n]) => g + " " + n + " 组").join("　"))), !!t.masks && /* @__PURE__ */ React.createElement("div", { className: "rd-fact" }, /* @__PURE__ */ React.createElement("b", null, "Mask"), /* @__PURE__ */ React.createElement("span", null, t.maskCases, " 组有标注", t.images ? " · " + t.usableMaskCases + " 组可叠加到 NIfTI" : "", " · ", d.emptyMasks, " 组空标注")), !!t.masks && !!t.images && /* @__PURE__ */ React.createElement("div", { className: "rd-fact" }, /* @__PURE__ */ React.createElement("b", null, "逐份检查"), /* @__PURE__ */ React.createElement("span", null, t.usableMasks, " 可叠加到 NIfTI · ", t.shapeFailures, " 尺寸不同 · ", t.coordinateFailures, " 空间校验失败 · ", t.unmatchedFiles, " 未配对")), !!t.cropCandidates && /* @__PURE__ */ React.createElement("div", { className: "rd-fact" }, /* @__PURE__ */ React.createElement("b", null, "疑似裁剪"), /* @__PURE__ */ React.createElement("span", null, "尺寸不同的标注中有 ", t.cropCandidates, " 份可定位预览，仍需复核")), !!t.masks && /* @__PURE__ */ React.createElement("div", { className: "rd-fact" }, /* @__PURE__ */ React.createElement("b", null, "Mask 值"), /* @__PURE__ */ React.createElement("span", null, d.maskValues.length ? d.maskValues.slice(0, 12).join("、") + (d.maskValues.length > 12 ? " 等 " + d.maskValues.length + " 种" : "") + " · " + t.labelCases + " 组有前景" : t.overLimitMasks ? "超限部分未做整卷统计" : "未检出")), /* @__PURE__ */ React.createElement("div", { className: "rd-fact" }, /* @__PURE__ */ React.createElement("b", null, "表格来源"), /* @__PURE__ */ React.createElement("span", null, cfg.manifest || "可在对话中指定名单", cfg.manifest && !labelFields.length && " · 未识别标签列，可指定列名")), /* @__PURE__ */ React.createElement("div", { className: "rd-basis" }, /* @__PURE__ */ React.createElement("b", null, "归组依据"), /* @__PURE__ */ React.createElement("p", null, cfg.layout ? layoutText(cfg.layout) : "依据目录和文件名分组", "。", d.expectedCount != null && "已对照应收名单。"), !!cfg.layout?.splitOrder?.length && /* @__PURE__ */ React.createElement("p", null, "按已确认的目录顺序划分为 ", cfg.layout.splitOrder.map((key) => splitNames[key]).join("、"), "。"), !!t.dicomSeries && /* @__PURE__ */ React.createElement("p", null, "PatientID 用于核对编号，检查按 DICOM 检查标识区分。不同来源的重号需复核。患者编号仅在本机显示。"), /* @__PURE__ */ React.createElement("p", null, "目录与命名提供线索，影像与标注需核对内容、空间和来源。已人工指定 ", Object.keys(d.manual || {}).length, " 份。")), d.requirementChecks ? /* @__PURE__ */ React.createElement(Checks, { checks: d.requirementChecks, config: cfg }) : /* @__PURE__ */ React.createElement("div", { className: "rd-rules" }, /* @__PURE__ */ React.createElement(Icon, { n: "list", size: 14 }), rules, !!cfg.required.length && " · " + d.completeModalities + " 组必需序列齐全"))), !!splits.length && /* @__PURE__ */ React.createElement("div", { className: "rd-labels" }, /* @__PURE__ */ React.createElement("div", { className: "rd-fact" }, /* @__PURE__ */ React.createElement("b", null, "数据划分"), /* @__PURE__ */ React.createElement("span", null, t.splitUnknown ? "未识别 " + t.splitUnknown + " 组" : "整批已划分")), /* @__PURE__ */ React.createElement("div", { className: "rd-chips" }, splits.map(([key, n]) => /* @__PURE__ */ React.createElement("button", { key, ...control("split", key) }, splitNames[key], " ", n, " 组")))), cfg.useDirectoryLabels && /* @__PURE__ */ React.createElement("div", { className: "rd-labels" }, /* @__PURE__ */ React.createElement("div", { className: "rd-fact" }, /* @__PURE__ */ React.createElement("b", null, "病例标签"), /* @__PURE__ */ React.createElement("span", null, "来自", directoryTitle(cfg.layout?.labelLevel), " · ", d.directoryCoverage, " / ", d.total, " 组")), /* @__PURE__ */ React.createElement("div", { className: "rd-chips" }, d.directoryOptions.map(({ value, count }) => /* @__PURE__ */ React.createElement("button", { key: value, ...control("directoryLabel", value) }, value, " ", count, " 组"))))), /* @__PURE__ */ React.createElement("section", { className: "box rd-research" }, /* @__PURE__ */ React.createElement(Readiness, { data: d }), !!t.masks && !!modalities.length && /* @__PURE__ */ React.createElement("div", { className: "rd-pairing" }, /* @__PURE__ */ React.createElement("h2", null, "按", t.dicomSeries ? " NIfTI " : "", "序列筛选配对候选"), /* @__PURE__ */ React.createElement("div", { className: "rd-chips" }, modalities.map(([m]) => /* @__PURE__ */ React.createElement("button", { key: m, ...control("paired", m, true) }, m, " ", /* @__PURE__ */ React.createElement("b", null, t.pairedCounts[m] || 0)))), /* @__PURE__ */ React.createElement("div", { className: "note" }, "按钮数字按整批统计。配对要求影像与标注对应明确，标注非空且空间一致。")), /* @__PURE__ */ React.createElement(Conditions, { modalities: modalities.map(([m]) => m), fields: labelFields, control, config: cfg, totals: t })), !!d.warnings.length && /* @__PURE__ */ React.createElement("details", { open: !!d.reviewReset, className: "hint" }, /* @__PURE__ */ React.createElement("summary", null, d.reviewReset ? "部分人工对应需要重新确认 · " : t.duplicateGroups ? "发现跨目录重复编号，已分开保留 · " : "", "查看 ", d.warnings.length, " 条盘点说明"), d.warnings.map((w, i) => /* @__PURE__ */ React.createElement("div", { key: i }, w))), !!shortcuts.length && /* @__PURE__ */ React.createElement("div", { className: "rd-chips" }, shortcuts.map(([key, name, n]) => /* @__PURE__ */ React.createElement(
         "button",
         {
           key,
-          disabled: busy,
-          "aria-pressed": active === key,
-          title: key === "missing_observed" ? "整批覆盖至少 80% 的序列有 " + d.observed.join("、") : name,
-          onClick: () => change(active === key ? "all" : key)
+          ...control(["HGG", "LGG"].includes(key) ? "folderGroup" : "issue", key),
+          title: key === "missing_observed" ? "整批覆盖至少 80% 的序列有 " + d.observed.join("、") : name
         },
         name,
         " ",
         /* @__PURE__ */ React.createElement("b", null, n)
-      ))), /* @__PURE__ */ React.createElement("div", { className: "tabs", "aria-label": "整批分组" }, Object.entries(buckets).map(([k, name]) => /* @__PURE__ */ React.createElement("button", { key: k, className: k, disabled: busy, "aria-pressed": k === active, onClick: () => change(k) }, name, " ", /* @__PURE__ */ React.createElement("b", null, k === "all" ? d.total : t[k])))), /* @__PURE__ */ React.createElement("div", { className: "between rd-filter" }, /* @__PURE__ */ React.createElement("strong", null, "当前 ", cases.length, " / ", d.total, " 组"), /* @__PURE__ */ React.createElement("span", null, filters.map(filterLabel).join(" + ") || "点击编号查看影像")), /* @__PURE__ */ React.createElement("div", { className: "box rd-items" }, cases.slice(0, limit).map((r, i) => {
-        const seq = [...new Set(r.images.filter((img) => !isDicom(img)).map((img) => img.modality || "未知"))];
+      ))), /* @__PURE__ */ React.createElement("div", { className: "tabs", "aria-label": "整批分组" }, Object.entries(buckets).map(([k, name]) => /* @__PURE__ */ React.createElement("button", { key: k, className: k, ...control("status", k) }, name, " ", /* @__PURE__ */ React.createElement("b", null, k === "all" ? d.total : t[k])))), /* @__PURE__ */ React.createElement("div", { className: "box rd-items" }, cases.slice(0, limit).map((r, i) => {
+        const seq = [...new Set(r.images.filter((img) => !isDicom(img) && !unknownRole(img)).map((img) => img.modality || "NIfTI"))];
         const series = r.images.filter(isDicom);
+        const candidates = r.images.filter(unknownRole);
+        const trials = candidates.filter(isCandidateOverlay).length;
         if (series.length) seq.push("DICOM " + series.length + " 套 " + [...new Set(series.map((img) => img.modality || "未知"))].join("、"));
         const errors = fileProblemText(r.fileProblems);
         const overlays = r.masks.filter((m) => m.dicomImage).length;
-        const mask = !r.masks.length ? "无 Mask" : overlays ? overlays + " 份 Mask 可叠加到 DICOM" : r.masks.find((m) => m.state !== "ok") ? maskStatus(r.masks.find((m) => m.state !== "ok")) : "Mask 可叠加";
-        const table = r.tableLabels ? r.tableLabels.every(Boolean) ? "病例标签已填" : "缺 " + labelFields.filter((_, j) => !r.tableLabels[j]).join("、") : labelFields.length ? "未匹配到表行" : "";
+        const mask = !r.masks.length ? candidates.length ? "" : "无 Mask" : overlays ? overlays + " 份 Mask 可叠加到 DICOM" : r.masks.find((m) => m.state !== "ok") ? maskStatus(r.masks.find((m) => m.state !== "ok")) : "Mask 可叠加";
+        const table = r.tableLabels ? r.tableLabels.every(Boolean) ? labelFields.some((_, j) => localValue(r, j) !== null) ? "" : "病例标签已填" : "缺 " + labelFields.filter((_, j) => !r.tableLabels[j]).join("、") : labelFields.length ? "未匹配到表行" : "";
         const good = Object.entries(r.sequences).filter(([, v]) => v.paired).map(([m]) => m);
         const line = [
-          r.absent ? "未收到文件" : seq.join(" / ") || (errors ? "无可读影像" : "无影像"),
+          splitTitle(r),
+          studyRisks(r),
+          r.absent ? "未收到文件" : seq.join(" / ") || "无可读底图",
           errors,
+          phaseCheck(r),
+          r.sidecarCount && "疑似辅助文件 " + r.sidecarCount + " 个",
+          candidates.length && "用途待确认 " + candidates.length + " 份",
+          trials && "可试叠加 " + trials + " 份",
           !r.absent && (r.images.length || r.masks.length) && (good.length ? "配对 " + good.join(" / ") : mask),
           table
         ].filter(Boolean).join(" · ");
-        return /* @__PURE__ */ React.createElement("button", { className: "rd-case", key: r.id, onClick: () => pick(i), disabled: busy }, /* @__PURE__ */ React.createElement("span", null, /* @__PURE__ */ React.createElement("strong", { title: r.id }, r.id), /* @__PURE__ */ React.createElement("small", { title: line }, line)), r.directoryLabel && /* @__PURE__ */ React.createElement("span", { className: "rd-class", title: "病例标签 · " + r.directoryLabel }, r.directoryLabel), /* @__PURE__ */ React.createElement("span", { className: "tag " + group(r) }, label(r)), /* @__PURE__ */ React.createElement(Icon, { n: "next", size: 14 }));
-      }), !cases.length && /* @__PURE__ */ React.createElement("div", { className: "empty" }, d.total ? "没有符合条件的记录" : "未找到可分组的资料", filters.length > 0 && /* @__PURE__ */ React.createElement("p", null, /* @__PURE__ */ React.createElement("button", { onClick: () => change("all") }, "显示全部"))), cases.length > limit && /* @__PURE__ */ React.createElement("button", { className: "rd-more", onClick: () => more(limit + 80) }, "显示更多")), /* @__PURE__ */ React.createElement("div", { className: "note" }, "按编号分组，未核实患者身份。", d.expectedCount == null ? "没有应收名单，无法判断是否整例未收。" : "", "标签值与表格填写情况均需核实含义。"));
+        return /* @__PURE__ */ React.createElement("button", { className: "rd-case", key: r.id, onClick: () => pick(i), disabled: busy }, /* @__PURE__ */ React.createElement("span", null, /* @__PURE__ */ React.createElement("strong", { title: r.id }, r.id), patientId(r) && /* @__PURE__ */ React.createElement("small", null, "PatientID ", patientId(r)), /* @__PURE__ */ React.createElement(LocalLabels, { row: r, fields: labelFields }), /* @__PURE__ */ React.createElement("small", { title: line }, line)), r.directoryLabel && /* @__PURE__ */ React.createElement("span", { className: "rd-class", title: "病例标签 · " + r.directoryLabel }, r.directoryLabel), /* @__PURE__ */ React.createElement("span", { className: "tag " + group(r) }, label(r)), /* @__PURE__ */ React.createElement(Icon, { n: "next", size: 14 }));
+      }), !cases.length && /* @__PURE__ */ React.createElement("div", { className: "empty" }, d.total ? "没有符合条件的记录" : "未找到可分组的资料", filters.length > 0 && /* @__PURE__ */ React.createElement("p", null, /* @__PURE__ */ React.createElement("button", { disabled: busy, onClick: () => change({ action: "clear" }) }, "显示全部"))), cases.length > limit && /* @__PURE__ */ React.createElement("button", { className: "rd-more", onClick: () => more(limit + 80) }, "显示更多")), /* @__PURE__ */ React.createElement("div", { className: "note" }, "按编号分组，未核实患者身份。", d.expectedCount == null ? "没有应收名单，无法判断是否整例未收。" : "", "标签值与表格填写情况均需核实含义。"));
     }
     function registerSession(ctx, call, Report2) {
       const rail = ctx.sidebarRight, id = "dsh-research-data/report", kind = "researchData";
@@ -577,7 +996,17 @@ window.__ModuleLoader__.load({
         const { tab } = useTabInfo();
         const status = useStatus(sessionId);
         const revision = status === void 0 ? tab.navigation.params?.revision || "" : status?.revision || "";
-        return /* @__PURE__ */ React.createElement(Report2, { key: sessionId, call, sessionId, revision, progress: status?.progress });
+        return /* @__PURE__ */ React.createElement(
+          Report2,
+          {
+            key: sessionId,
+            call,
+            sessionId,
+            revision,
+            progress: status?.progress,
+            isForeground: () => rail.mounted.getSnapshot() === sessionId && !document.hidden
+          }
+        );
       }
       function Reopen({ sessionId }) {
         const status = useStatus(sessionId);
@@ -587,7 +1016,7 @@ window.__ModuleLoader__.load({
           {
             type: "button",
             "aria-label": title2(),
-            title: status.planning ? "查看目录结构" : status.loading ? "正在本机检查影像" : "打开影像清单 · 显示 " + status.shown + " / " + status.total + " 例",
+            title: status.planning ? "查看目录结构" : status.loading ? "正在本机检查影像" : "打开影像清单 · 显示 " + status.shown + " / " + status.total + " 组",
             style: {
               display: "inline-flex",
               alignItems: "center",

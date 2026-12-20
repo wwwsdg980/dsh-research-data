@@ -5,11 +5,15 @@ import {buildLayoutProfile} from '../layout-profile.mjs'
 const nii = path=>({path,format:'NIfTI'})
 const dcm = path=>({path,format:'DICOM'})
 const sequence = 'T1 T1C T1CE T2 T2F FLAIR DWI ADC CT PET SWI PD T2STAR MRA DCE MR MRI'.split(' ')
-const roles = new Set([...sequence,...'SITE TIME CASE CLASS IMAGE MASK HGG LGG UNK MORE'.split(' ')])
+const concepts = ['TUMOR','LESION','PERITUMOR','ROI']
+const roles = new Set([...sequence,...concepts,...'SITE TIME CASE CLASS IMAGE MASK HGG LGG UID UNK MORE'.split(' '),
+  ...'ARTERIAL VENOUS PORTAL PLAIN DELAYED TRAIN VALIDATION TEST PREOP POSTOP BENIGN MALIGNANT'.split(' ')])
 const hints = new Set([...sequence,'image','mask','unknown'])
 
 function checkSafe({profile,dictionary}) {
-  assert.deepEqual(Object.keys(profile).sort(),['dicom','files','levels','nifti','patterns','tokens'])
+  assert.deepEqual(Object.keys(profile).sort(),
+    ['candidateMaskSidecars','candidateMasks','dicom','files','levels','nifti','patterns','tokens'])
+  assert.ok(profile.candidateMaskSidecars<=profile.candidateMasks && profile.candidateMasks<=profile.nifti)
   assert.equal(profile.files,profile.nifti+profile.dicom)
   assert.ok(profile.levels.length<=10)
   assert.ok(profile.patterns.length<=24)
@@ -18,12 +22,16 @@ function checkSafe({profile,dictionary}) {
   for (const row of profile.levels) {
     for (const n of Object.values(row)) assert.ok(Number.isSafeInteger(n) && n>=0)
     assert.ok(row.distinct<=row.groups && row.groups<=row.files)
+    assert.equal(row.mixedGroups+row.dicomOnlyGroups+row.niftiOnlyGroups,row.groups)
+    assert.ok(row.dualPhaseGroups<=row.groups)
   }
   for (const [i,t] of profile.tokens.entries()) {
     assert.equal(t.code,'K'+(i+1))
     assert.ok(dictionary.has(t.code))
     assert.ok(hints.has(t.hint))
-    assert.ok(t.cases>=2 && t.cases<=t.count)
+    assert.ok(t.cases<=t.count)
+    if (t.concept) assert.ok(concepts.includes(t.concept)&&t.hint==='mask')
+    else assert.ok(t.cases>=2)
     assert.ok(t.directoryFiles<=t.count && t.nameFiles<=t.count)
   }
   for (const {pattern,count} of profile.patterns) {
@@ -38,7 +46,8 @@ function checkSafe({profile,dictionary}) {
 
 test('an empty inventory contains no paths, tokens or phantom folders',()=>{
   const result=buildLayoutProfile([])
-  assert.deepEqual(result.profile,{files:0,nifti:0,dicom:0,levels:[],patterns:[],tokens:[]})
+  assert.deepEqual(result.profile,{files:0,nifti:0,dicom:0,candidateMasks:0,candidateMaskSidecars:0,
+    levels:[],patterns:[],tokens:[]})
   checkSafe(result)
 })
 
@@ -65,6 +74,92 @@ test('directory counts distinguish paths from repeated names, hint roles and dir
     'SITE/HGG/CASE/TIME/T2/MASK.nii':1,
     'SITE/LGG/CASE/CT/CASE.dcm':1
   })
+})
+
+test('phase names preserve mixed-format directory counts including sidecars without asserting study or mask matches',()=>{
+  const result=buildLayoutProfile([
+    dcm('P001/动脉期/1.dcm'),nii('P001/动脉期/动脉期_001_瘤体.nii.gz'),
+    dcm('P001/静脉期/2.dcm'),nii('P001/静脉期/静脉期_001_瘤体.nii.gz'),
+    nii('P002/arterial/T2.nii'),{...nii('P002/venous/lesion.nii'),sidecar:true},
+    dcm('P003/平扫/3.dcm'),dcm('P003/门静脉期/4.dcm')
+  ])
+  checkSafe(result)
+  const {levels,patterns,tokens,candidateMasks,candidateMaskSidecars}=result.profile
+  assert.deepEqual([levels[0].groups,levels[0].mixedGroups,levels[0].niftiOnlyGroups,
+    levels[0].dicomOnlyGroups,levels[0].dualPhaseGroups],[3,1,1,1,2])
+  assert.deepEqual([levels[1].phaseHints,levels[1].sequenceHints,levels[1].groups],[8,0,6])
+  assert.deepEqual([candidateMasks,candidateMaskSidecars],[3,1])
+  assert.deepEqual(tokens.map(t=>[t.concept,t.hint,t.nameFiles]),[['TUMOR','mask',2],['LESION','mask',1]])
+  assert.ok(patterns.some(p=>p.pattern==='CASE/ARTERIAL/ARTERIAL_CASE_TUMOR.nii'))
+  assert.ok(patterns.some(p=>p.pattern==='CASE/VENOUS/LESION.nii'))
+  assert.doesNotMatch(JSON.stringify(patterns),/K\d|P00|瘤体|动脉期|MASK/)
+})
+
+test('separate visits cannot make a complete pair of phase folders',()=>{
+  const result=buildLayoutProfile([
+    dcm('patient-1/术前/动脉期/1.dcm'),dcm('patient-1/术后/静脉期/2.dcm'),
+    dcm('patient-2/术前/动脉期/3.dcm'),dcm('patient-2/术前/静脉期/4.dcm')
+  ])
+  checkSafe(result)
+  assert.deepEqual(result.profile.levels.map(row=>row.dualPhaseGroups),[0,1,0])
+  assert.equal(result.profile.levels[1].timeHints,4)
+  assert.match(JSON.stringify(result.profile.patterns),/CASE\/POSTOP\/VENOUS/)
+})
+
+test('repeated short directories remain distinct and scoped filename counts exclude conflicts and directory-only hits',()=>{
+  const result=buildLayoutProfile(['PT-001','PT-002'].flatMap(id=>[
+    ...['Q','J','X'].map(folder=>nii(id+'/'+folder+'/CT.nii')),
+    nii(id+'/动脉期/动脉期_瘤体_瘤体.nii'),nii(id+'/静脉期/瘤体.nii'),
+    nii(id+'/静脉期/动脉期_瘤体.nii'),nii(id+'/瘤体/CT.nii'),nii(id+'/瘤体.nii')
+  ]))
+  checkSafe(result)
+  const branches=result.profile.patterns.filter(p=>/^CASE\/K\d+\/CT.nii$/.test(p.pattern))
+  assert.deepEqual(branches.map(p=>p.count),[2,2,2])
+  assert.doesNotMatch(JSON.stringify(result.profile),/PT-00|\/[QJX]\/|瘤体|动脉期|静脉期/)
+  const tumor=result.profile.tokens.find(t=>t.concept==='TUMOR')
+  assert.deepEqual([tumor.count,tumor.nameFiles,tumor.directoryFiles,tumor.cases],[10,8,2,2])
+  assert.deepEqual(tumor.phaseFiles,[{phase:'arterial',count:2},{phase:'venous',count:2}])
+})
+
+test('composite patient identifiers stay intact and visit dates are summarized without revealing them',()=>{
+  const result=buildLayoutProfile([
+    nii('PT-001_2024-10-19_T2_lesion.nii'),nii('PT-002_20241019_T2_lesion.nii'),
+    nii('PT-001/2024.12.01/pre-op_T2.nii'),nii('PT-002/20241201/post-op_T2.nii')
+  ])
+  checkSafe(result)
+  assert.equal(result.profile.tokens.find(t=>t.concept==='LESION').cases,2)
+  assert.equal(result.profile.levels[1].timeHints,2)
+  assert.deepEqual(result.profile.patterns.map(p=>p.pattern),
+    ['CASE_TIME_T2_LESION.nii','CASE/TIME/PREOP_T2.nii','CASE/TIME/POSTOP_T2.nii'])
+  assert.doesNotMatch(JSON.stringify(result.profile),/PT-00|2024/)
+})
+
+test('four NIfTI groups preserve the independent data split, clinical class and case levels',()=>{
+  const result=buildLayoutProfile([
+    nii('训练集/良性/001/T2.nii.gz'),nii('训练集/恶性/002/T2.nii.gz'),
+    nii('验证集/良性/003/T2.nii.gz'),nii('验证集/恶性/004/T2.nii.gz')
+  ])
+  checkSafe(result)
+  const {levels,patterns}=result.profile
+  assert.deepEqual(levels.map(l=>[l.groups,l.splitHints,l.classHints,l.caseHints]),
+    [[2,4,0,0],[4,0,4,0],[4,0,0,4]])
+  assert.deepEqual(patterns.filter(p=>p.pattern==='VALIDATION/MALIGNANT/CASE/T2.nii').map(p=>p.count),[1])
+  assert.deepEqual(result.profile.tokens,[])
+})
+
+test('short identifiers after a known site stay local, and two opaque levels do not force a case or class',()=>{
+  const named=buildLayoutProfile([nii('siteOne/A/T1.nii'),nii('siteTwo/B/T1.nii')])
+  checkSafe(named)
+  assert.deepEqual(named.profile.patterns,[{pattern:'SITE/CASE/T1.nii',count:2}])
+  const result=buildLayoutProfile([
+    nii('zebra/jelly/T2.nii'),nii('zebra/kiwi/T2.nii'),
+    nii('apple/alice/T2.nii'),nii('apple/bob/T2.nii')
+  ])
+  checkSafe(result)
+  assert.deepEqual(result.groups[0].names,['apple','zebra'])
+  assert.deepEqual(result.profile.levels.map(r=>[r.groups,r.classHints,r.caseHints,r.splitHints]),
+    [[2,0,0,0],[4,0,0,0]])
+  assert.doesNotMatch(JSON.stringify(result.profile),/apple|zebra|alice|bob/i)
 })
 
 test('token codes stay local and require separate cases, counting files rather than repetitions',()=>{

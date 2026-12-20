@@ -4,7 +4,7 @@
 .rd-root :is(h1,h2,p){margin:0;padding:0;letter-spacing:0;color:inherit}
 .rd-root h1{font-size:21px;font-weight:680;line-height:1.35}
 .rd-root h2{font-size:16px;line-height:1.5;font-weight:650;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:230px}
-.rd-root :is(header,.row,.between,.tools,.tabs,.chips){display:flex;align-items:center;gap:8px;min-width:0}
+.rd-root :is(header,.row,.between,.tools,.tabs){display:flex;align-items:center;gap:8px;min-width:0}
 .rd-root :is(header,.between,.tools){justify-content:space-between}
 .rd-root .brand{gap:12px}
 .rd-root .logo{background:var(--teal);border-radius:12px;display:grid;place-items:center;color:white;width:43px;height:43px}
@@ -20,12 +20,12 @@
 .rd-root .accent{background:var(--teal);color:white;border-color:var(--teal)}
 .rd-root button.accent:not(:disabled):hover{background:#065b51;color:white}
 .rd-root .source{padding:9px 12px 9px 15px;background:#e9f0f0;border-radius:10px}
+.rd-root .rd-independent{border-left:3px solid #b2d6ce;padding-left:10px}
 .rd-root .source .small{flex-wrap:wrap;gap:7px 13px;font-size:13px;color:#415c62}
 .rd-root .small i{height:11px;width:1px;background:#bdcccc}
 .rd-root .small strong{font-weight:600;max-width:180px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rd-root .sourceLabel{border:1px solid #c3ddd9;color:#13695e;background:#f8fffe;font-weight:600;border-radius:5px;padding:2px 7px;font-size:12px}
 .rd-root .source button,.rd-root .roster .between button,.rd-root .undo{font-size:12px;height:29px;padding:0 7px;border-color:transparent;background:transparent;color:#355c60}
-.rd-root .source button+button{background:#fff;border-color:var(--bd)}
 .rd-root .error,.rd-root .hint,.rd-root .alerts{padding:10px 12px;font-size:12px;line-height:1.65;background:#fff6e8;color:#865621;border-radius:7px;overflow-wrap:anywhere}
 .rd-root .error,.rd-root .alerts.miss{background:#fdf0ec;color:#973e33}
 .rd-root main{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(335px,1fr);gap:16px;align-items:start;min-height:0;flex:1}
@@ -35,7 +35,7 @@
 .rd-root .tabs{gap:3px;flex-wrap:wrap}
 .rd-root .tabs button{font-size:12px;gap:5px;height:30px;padding:0 8px;background:transparent;border:1px solid transparent;border-radius:7px;color:var(--muted)}
 .rd-root .tabs button b{font-weight:650;font-size:13px}
-.rd-root .tabs button[aria-pressed=true],.rd-root .chips button[aria-pressed=true]{color:var(--teal);background:var(--light);border-color:#bde4d9}
+.rd-root .tabs button[aria-pressed=true]{color:var(--teal);background:var(--light);border-color:#bde4d9}
 .rd-root .tabs .review b{color:var(--amber)}
 .rd-root .tabs .miss b{color:var(--pink)}
 .rd-root .tabs .pass b{color:var(--teal)}
@@ -94,14 +94,14 @@
 .rd-root .assign label{font-size:12px;display:block;margin-bottom:7px}
 .rd-root .veil{position:absolute;inset:0;background:#152c3650;display:flex;align-items:flex-start;justify-content:center;z-index:30;padding:5vh 12px;min-height:100%}
 .rd-root .dialog{width:min(100%,540px);padding:21px 24px;box-shadow:0 20px 70px #0f2b332b;max-height:90vh;overflow:auto}
+.rd-root .rd-frame>.dialog{margin:clamp(12px,9vh,96px) auto 0;box-shadow:0 5px 18px #0f2b3308;max-height:none}
 .rd-root .dialog h2{font-size:18px}
 .rd-root .dialog label{display:block;font-weight:600;font-size:13px;margin:18px 0 7px}
 .rd-root .dialog .note{margin-top:8px}
-.rd-root .dialog .chips{flex-wrap:wrap;gap:5px}
-.rd-root .dialog .chips button{height:30px;padding:0 8px}
-.rd-root .dialog .foot{justify-content:flex-end;margin-top:19px}
-.rd-root .dialog .error{margin-top:10px}
-.rd-root .cols{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.rd-root .dialog .rd-pick{margin-top:18px;width:100%;height:40px}
+.rd-root .dialog .foot{justify-content:space-between;flex-wrap:wrap;margin-top:20px}
+.rd-root .dialog .foot [role=status]{font-size:13px;color:var(--teal)}
+.rd-root .dialog :is(.error,.hint){margin-top:12px}
 .rd-root .toast{position:fixed;left:50%;bottom:36px;transform:translateX(-50%);background:#193a3a;color:white;font-size:13px;border-radius:10px;padding:12px 20px;box-shadow:0 3px 12px #15222220;z-index:4}
 .rd-root button.mobile{display:none}
 @container rd (max-width: 900px){.rd-root main{grid-template-columns:minmax(0,1fr) 321px;gap:10px}.rd-root .rd-frame{padding:14px;gap:12px}.rd-root .detailBody{padding:12px}.rd-root .q{width:100%}.rd-root :is(th,td){padding-left:5px;padding-right:5px}.rd-root .inspector h2{max-width:120px}}

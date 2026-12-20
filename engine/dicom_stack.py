@@ -14,7 +14,7 @@ from ra_core import GRID_TOLERANCE_MM, ensure_unlinked, member, series_scope
 HEADER = ["Modality", "SeriesInstanceUID", "SeriesNumber", "SeriesDescription",
           "Rows", "Columns", "NumberOfFrames", "SamplesPerPixel", "PhotometricInterpretation",
           "BitsAllocated", "ImageOrientationPatient", "ImagePositionPatient", "PixelSpacing",
-          "FrameOfReferenceUID", "StudyInstanceUID", "SliceThickness", "SpacingBetweenSlices"]
+          "FrameOfReferenceUID", "StudyInstanceUID", "StudyDate", "SliceThickness", "SpacingBetweenSlices"]
 PIXELS = HEADER + ["BitsStored", "PixelRepresentation", "HighBit", "PixelData",
                    "RescaleSlope", "RescaleIntercept", "WindowWidth", "WindowCenter", "VOILUTFunction"]
 CHANGED = "序列文件已变化，请重新整理后再预览。"
@@ -45,7 +45,9 @@ class Plane:
     position: tuple
     spacing: tuple
     context: tuple
+    study_date: str
     thickness: float
+    interval: float
     stamp: tuple
     truncated: bool
 
@@ -60,7 +62,7 @@ def _geometry(ds, stamp, pixel_tag=None):
         raise ViewError("单层过大，无法预览。")
     # stop_before_pixels leaves the stream at the pixel element. No pixels are
     # read. Native payload bytes have a lower bound, encapsulated data do not.
-    truncated = False
+    truncated = pixel_tag is not None and pixel_tag >= stamp[0]
     syntax = ds.file_meta.TransferSyntaxUID
     if pixel_tag is not None and not syntax.is_compressed and not syntax.is_deflated:
         offset = pixel_tag + (8 if syntax.is_implicit_VR else 12)
@@ -68,15 +70,18 @@ def _geometry(ds, stamp, pixel_tag=None):
     return Plane(size, tuple(map(float, ds.ImageOrientationPatient)),
                  tuple(map(float, ds.ImagePositionPatient)), tuple(map(float, ds.PixelSpacing))[::-1],
                  (str(ds.get('FrameOfReferenceUID', '')), str(ds.get('StudyInstanceUID', '')),
-                  str(ds.Modality), str(ds.PhotometricInterpretation)),
-                 float(ds.get('SpacingBetweenSlices') or ds.get('SliceThickness') or 0), stamp, truncated)
+                  str(ds.Modality), str(ds.PhotometricInterpretation), int(ds.BitsAllocated)),
+                 str(ds.get('StudyDate') or ''),
+                 float(ds.get('SliceThickness') or 0), abs(float(ds.get('SpacingBetweenSlices') or 0)),
+                 stamp, truncated)
 
 
 def header(path):
     import pydicom
     stamp = signature(path)
     with path.open("rb") as stream:
-        ds = pydicom.dcmread(stream, stop_before_pixels=True, specific_tags=HEADER)
+        ds = pydicom.dcmread(stream, stop_before_pixels=True,
+                            specific_tags=HEADER + ["PatientID", "IssuerOfPatientID"])
         pixel_tag = stream.tell()
     uid = str(ds.get("SeriesInstanceUID", "") or "")
     mod = str(ds.get("Modality", "")).upper()
@@ -92,8 +97,14 @@ def header(path):
         geometry = str(exc)
     except Exception:
         geometry = "缺少可用的切片方位、位置、间距或灰度信息。"
+    def value(name):
+        text = str(ds.get(name, "") or "").strip()
+        return text if text.isprintable() and len(text) <= 64 else ""
+    study = value("StudyInstanceUID")
+    identity = (value("PatientID"), value("IssuerOfPatientID"),
+                study if study and pydicom.uid.UID(study).is_valid else "")
     return (uid, mod, number if re.fullmatch(r'-?[0-9]{1,12}', number) else "",
-            ''.join(ch for ch in description[:96] if ch.isprintable()).strip(), geometry)
+            ''.join(ch for ch in description[:96] if ch.isprintable()).strip(), identity, geometry)
 
 
 @dataclass
@@ -120,7 +131,7 @@ def make_stack(root, uid, frames):
         if series_scope(rel) and series_scope(rel).name != uid:
             raise ViewError("目录与序列标识冲突，不能预览。")
     image, first = frames[0]
-    if any(g.size != first.size or g.context != first.context for _, g in frames):
+    if any(g.size != first.size or g.context != first.context or g.study_date != first.study_date for _, g in frames):
         raise ViewError("尺寸、检查或参考坐标系不一致，不能作为一套序列。")
     orientation = np.asarray([g.orientation for _, g in frames])
     positions = np.asarray([g.position for _, g in frames])
@@ -142,7 +153,7 @@ def make_stack(root, uid, frames):
     gaps = np.diff(locations[order])
     if np.any(gaps < 1e-4):
         raise ViewError("序列内存在重复层位，不能确定切片顺序。")
-    dz = float(np.median(gaps)) if len(gaps) else first.thickness
+    dz = float(np.median(gaps)) if len(gaps) else first.interval or first.thickness
     if not np.isfinite(dz) or dz <= 0:
         dz = 0.
     # NIfTI maps (column, row, slice) to RAS mm. DICOM provides LPS, with
@@ -154,7 +165,11 @@ def make_stack(root, uid, frames):
     expected = points[0] + np.arange(len(frames))[:, None] * affine[:3, 2]
     residual = np.linalg.norm(points - expected, axis=1)
     issue = ""
-    if not dz or residual.max() > GRID_TOLERANCE_MM:
+    # Regular positions alone cannot detect every other slice missing. Compare
+    # centre spacings where declared, never confuse them with slice thickness.
+    intervals = [g.interval for _, g in frames if g.interval]
+    if (not dz or residual.max() > GRID_TOLERANCE_MM
+            or (intervals and not np.allclose(intervals, dz, atol=GRID_TOLERANCE_MM, rtol=1e-5))):
         issue = "层间距不规则、可能缺层或层厚未知，仅预览现有切片。"
         affine = None
     else:

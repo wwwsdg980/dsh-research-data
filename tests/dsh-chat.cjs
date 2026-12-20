@@ -52,6 +52,7 @@ function prepareDicom(){
   const empty=path.join(target,emptyCase,'1.2.840.3.4.5.7')
   fs.mkdirSync(empty,{recursive:true})
   for(const name of ['empty.dcm','empty.nii.gz'])fs.writeFileSync(path.join(empty,name),'')
+  fs.writeFileSync(path.join(target,'cohort_visit.csv'),'patient_id,label\n'+ctCase+',0\n'+emptyCase+',1\n')
 }
 function prepare(port){
   fs.mkdirSync(home,{recursive:true})
@@ -153,6 +154,16 @@ const mock=http.createServer(async(req,res)=>{
       if(name&&last?.role==='user'&&!calls[current]&&tools.includes(name)){
         calls[current]=name
         call=request(name,args)
+      } else if(last?.role==='tool'&&turns[current].organize&&!turns[current].organized){
+        const profile=JSON.parse(last.content)
+        assert.ok(profile.layoutId && tools.includes('organize_imaging_data'))
+        turns[current].organized=true
+        call=request('organize_imaging_data',{...turns[current].organize(profile),layoutId:profile.layoutId})
+      } else if(last?.role==='tool'&&turns[current].reset&&!turns[current].resetSent){
+        const {layoutId}=JSON.parse(last.content)
+        assert.ok(layoutId && tools.includes('organize_imaging_data'))
+        turns[current].resetSent=true
+        call=request('organize_imaging_data',{layoutId,caseLevel:1,labelLevel:0,clearRequirements:true})
       } else if(last?.role==='tool'&&turns[current]===layout&&probeResult===undefined){
         // The organization call must use the handle from the preceding
         // probe in this same turn. Never synthesize it in the fixture.
@@ -249,13 +260,15 @@ async function go(){
         const allowed=['probe_imaging_layout','organize_imaging_data','describe_imaging_data','filter_imaging_data']
         assert.deepEqual(info.tools.filter(t=>!allowed.includes(t)),[],'Unexpected tools during imaging organization')
         assert.ok(probeResult,'Expected a layout profile before organization')
-        assert.doesNotMatch(probeResult,/alpha|beta|siteA|T2(?:_mask)?\.nii\.gz|资料（2/i)
+        // "dualPhase" itself contains "alpha". Ignore just the two schema
+        // keys, still checking every value and all other keys for leaks.
+        assert.doesNotMatch(probeResult.replace(/"dualPhaseGroups"\s*:/g,''),/alpha|beta|siteA|T2(?:_mask)?\.nii\.gz|资料（2/i)
         const profile=JSON.parse(probeResult)
-        assert.equal(profile.files,dicom?11:4)
+        assert.equal(profile.files,dicom?14:4)
         if(dicom){
-          assert.deepEqual([profile.dicom,profile.nifti],[7,4])
+          assert.deepEqual([profile.dicom,profile.nifti],[7,7])
           assert.deepEqual([profile.emptyDicom,profile.emptyNifti],[1,1])
-          assert.equal(profile.levels.find(l=>l.level===2)?.uidHints,11)
+          assert.equal(profile.levels.find(l=>l.level===2)?.uidHints,14)
           assert.ok(profile.patterns.some(p=>p.pattern.includes('/UID/')&&p.pattern.endsWith('.dcm')),
             'Expected a redacted UID folder in the DICOM layout')
         }else assert.deepEqual(profile.levels.map(l=>[l.level,l.distinct]),[[1,1],[2,2],[3,2]])
@@ -263,7 +276,8 @@ async function go(){
         assert.equal(organizeArgs?.layoutId,profile.layoutId)
       }
       assert.ok(results[i],'Expected a tool response')
-      assert.doesNotMatch(results[i],/P00\d|nii\.gz|[\\/]示例|alpha|beta|siteA|资料（2/i)
+      assert.doesNotMatch(results[i].replace(/"dualPhase(?:Groups|Studies)"\s*:/g,''),/P00\d|nii\.gz|[\\/]示例|alpha|beta|siteA|资料（2/i)
+      assert.ok(!results[i].startsWith('Error:'),clean(results[i]))
       const summary=JSON.parse(results[i])
       assert.equal(summary.total,total)
       if(i===0)assert.deepEqual([summary.received,summary.completeModalities,summary.tableLabels],[8,7,8])
@@ -271,6 +285,17 @@ async function go(){
       if(i===0)assert.deepEqual([summary.pass,summary.miss,summary.review],[3,3,3])
       console.log('Turn',firstRequest.filter(Boolean).length,turns[i]===layout?'probe_imaging_layout → organize_imaging_data':name,summary.shown,'/',summary.total)
       return summary
+    }
+    if(process.argv.includes('--rapid')){
+      await ask(0)
+      await checkRapidExports(page,ask)
+      assert.deepEqual(hashFiles(),original)
+      return
+    }
+    if(process.argv.includes('--corrections')){
+      await require('./dsh-corrections.cjs')({page,ask,turns,send,results,firstRequest,run,target,root,workspace,downloadCsv,hashFiles})
+      assert.deepEqual(hashFiles(),original)
+      return
     }
     if(fresh||dicom){
       // The first message in a brand-new conversation must work without
@@ -288,6 +313,14 @@ async function go(){
         if(i===0){
           await page.waitForFunction(()=>document.querySelector('.rd-report')?.getBoundingClientRect().right<=window.innerWidth+1)
           const pane=page.locator('.rd-report')
+          const readiness=pane.locator('.rd-ready')
+          await readiness.locator('summary').click()
+          assert.match(await readiness.innerText(),/当前 9 组.*有底图 8.*有配对 4/)
+          assert.match(await readiness.innerText(),/深度学习/)
+          assert.match(await readiness.innerText(),/未指定数据划分/)
+          await page.screenshot({path:path.join(run,'preflight.png')})
+          await readiness.locator('summary').click()
+          console.log('PASS experiment preflight uses actual images and verified pairs')
           const t1=pane.getByRole('button',{name:/^T1\s*0$/})
           const t2=pane.getByRole('button',{name:/^T2\s*4$/})
           for(const [button,n] of [[t2,4],[t1,0],[t1,4],[t2,9]]){
@@ -296,6 +329,7 @@ async function go(){
             assert.equal(await t1.getAttribute('aria-pressed'),String(n===0))
             assert.equal(await t2.getAttribute('aria-pressed'),String(n!==9))
             if(n===4)assert.deepEqual(await pane.locator('.rd-case strong').allTextContents(),['P001','P002','P003','P008'])
+            if(n===4)assert.match(await readiness.locator('summary').innerText(),/当前 4 组.*有底图 4.*有配对 4/)
             if(n===0)assert.equal(await pane.getByText('导出当前',{exact:true}).isDisabled(),true)
           }
           console.log('PASS T2 and T1 pairing intersection and deselection')
@@ -309,6 +343,8 @@ async function go(){
     }
     if(!noPane) {
       const pane=page.locator('.rd-report')
+      await checkWorkflow(page,ask)
+      await checkContinuity(page,ask,send)
       await pane.locator('.rd-case').filter({hasText:'P001'}).click()
       await pane.locator('.inspector img.overlay').waitFor()
       await page.screenshot({path:path.join(run,'overlay.png')})
@@ -327,7 +363,7 @@ async function go(){
       await pane.getByText(/11\.5 mm/).waitFor()
       assert.equal(await pane.locator('.inspector button[role=switch]').isDisabled(),true)
       await choose('P007')
-      await pane.getByText(/outcome 缺失/).waitFor()
+      await pane.getByText(/outcome 未填写/).waitFor()
       assert.equal(await pane.locator('.rd-masks button').count(),0)
       await choose('P006')
       assert.equal(await pane.locator('.rd-sequences button').count(),3)
@@ -344,10 +380,11 @@ async function go(){
       await pane.locator('.tabs .all').click()
       await pane.getByText('当前 9 / 9 组',{exact:true}).waitFor()
       const serialBefore=serial
-      for(const [args,n] of [['缺标签',1],['缺项',3],[target,9]]){
+      for(const [args,n] of [['缺标签',1],['替换 缺项',3],[target,9]]){
         await send('/imaging '+args)
         await pane.getByText('当前 '+n+' / 9 组',{exact:true}).waitFor()
       }
+      await pane.locator('.rd-breakdown > summary').click()
       await pane.getByText(/未指定必需序列/).waitFor()
       assert.equal(await pane.getByText(/没有应收名单/).count(),0)
       await send('/imaging 缺标签')
@@ -379,6 +416,323 @@ async function go(){
     }
   }finally{await browser?.close();server?.kill();mock.closeAllConnections();mock.close()}
 }
+async function checkRapidExports(page,ask) {
+  const pane=page.locator('.rd-report')
+  const button=pane.getByText('导出当前',{exact:true})
+  const pending=['P004','P005','P006'], missing=['P003','P007','P009']
+  const before=['P001','P002','P003','P008'], after=['P001','P002','P003','P006','P008']
+  const downloads=[]
+  page.on('download',d=>downloads.push(d))
+  await pane.getByText('当前 9 / 9 组',{exact:true}).waitFor()
+  await page.waitForFunction(()=>document.querySelector('.rd-report')?.getBoundingClientRect().right<=window.innerWidth+1)
+  await page.screenshot({path:path.join(run,'inventory-064.png')})
+  for(const delay of [0,100,500,1500]){
+    const check=async(label,ids,stage)=>{
+      // Do not wait for the sidebar poll before downloading. In the zero
+      // delay case click in the browser immediately after the reply.
+      const event=page.waitForEvent('download')
+      const n=downloads.length
+      if(delay)await page.waitForTimeout(delay)
+      await button.evaluate(el=>el.click())
+      const filename=path.join(run,'rapid-'+delay+'-'+stage+'.csv')
+      await (await event).saveAs(filename)
+      const [header,...rows]=fs.readFileSync(filename,'utf8').trim().split(/\r?\n/).map(line=>
+        Array.from(line.matchAll(/"((?:[^"]|"")*)"/g),m=>m[1].replaceAll('""','"')))
+      const column=name=>rows.map(row=>row[header.indexOf(name)])
+      assert.deepEqual(column('研究编号'),ids)
+      assert.deepEqual(column('当前条件'),ids.map(()=>label))
+      assert.deepEqual(column('当前候选组数'),ids.map(()=>String(ids.length)))
+      assert.deepEqual(column('人工指定对应'),ids.map(id=>stage==='confirm'&&id==='P006'?
+        'P006/T2_mask.nii.gz → P006/T2_b.nii.gz':''))
+      await pane.locator('.rd-chip').getByText(label,{exact:true}).waitFor()
+      assert.deepEqual(await pane.locator('.rd-case strong').allTextContents(),ids)
+      assert.equal(downloads.length,n+1)
+    }
+    for(const [args,label,ids,stage] of [
+      [{status:'miss'},'有缺项',missing,'missing'],
+      [{status:'review'},'待复核',pending,'review'],
+      [{paired:['T2']},'T2 配对',before,'pair']
+    ]){
+      const i=turns.push({name:'filter_imaging_data',args:{action:'replace',...args},
+        prompt:'重新从整批筛选，只保留'+label+'的组。',shown:ids.length,
+        reply:'已更新清单，第 '+(turns.length+1)+' 轮共有 '+ids.length+' 组。'})-1
+      await ask(i)
+      await check(label,ids,stage)
+    }
+    await pane.locator('.rd-next button').filter({hasText:'P006'}).click()
+    await pane.locator('.rd-excluded #rd-choose').selectOption('P006/T2_b.nii.gz')
+    await pane.locator('.rd-excluded .rd-manual .accent').click()
+    await pane.locator('.inspector .undo').waitFor()
+    await pane.getByText('返回',{exact:true}).click()
+    await check('T2 配对',after,'confirm')
+    await pane.locator('.rd-case').filter({hasText:'P006'}).click()
+    await pane.locator('.rd-sequences button').filter({hasText:'T2_b'}).click()
+    await pane.locator('.inspector .undo').click()
+    await button.waitFor()
+    await check('T2 配对',before,'undo')
+    console.log('PASS rapid CSV after filters, equal-count replacement, confirmation and undo at',delay,'ms')
+  }
+  assert.equal(downloads.length,20)
+  // The original incident was a non-empty selection becoming empty.
+  // Single phases remain eligible, but no conversion links the two phases
+  // to the same exam. Never emit the old CSV while the sidebar catches up.
+  const source=require('./fixtures/review.cjs')(workspace)(4)
+  const initial=hashFiles(source)
+  await ask(turns.push({name:'probe_imaging_layout',args:{},organize:()=>({caseLevel:1,labelLevel:0}),
+    prompt:'请整理 '+source+' 这个文件夹里的影像，在右侧展示。',reply:'已盘点三组。',
+    shown:3,total:3})-1)
+  await pane.getByText('当前 3 / 3 组',{exact:true}).waitFor()
+  await ask(turns.push({name:'filter_imaging_data',args:{phase:'arterial_paired'},
+    prompt:'只保留动脉期配对的。',reply:'动脉期有三组配对。',shown:3,total:3})-1)
+  const arterial=await downloadCsv(page,'arterial.csv')
+  assert.deepEqual(arterial.match(/(?<=^")P00\d/gm),['P001','P002','P003'])
+  assert.equal(arterial.match(/"动脉期配对"/g)?.length,3)
+  await pane.locator('.rd-chip span').filter({hasText:'动脉期配对'}).waitFor()
+  await ask(turns.push({name:'filter_imaging_data',args:{phase:'dual_paired'},
+    prompt:'改为只保留同次检查双期均配对的。',reply:'同次检查的双期配对为零组。',shown:0,total:3})-1)
+  await button.evaluate(el=>el.click())
+  await pane.getByText('当前 0 / 3 组',{exact:true}).waitFor()
+  assert.equal(await button.isDisabled(),true)
+  await page.waitForTimeout(1500)
+  assert.equal(downloads.length,21)
+  assert.deepEqual(hashFiles(source),initial)
+  console.log('PASS 04 same IDs with new condition, then empty selection suppresses stale CSV')
+}
+async function checkWorkflow(page,ask) {
+  const pane=page.locator('.rd-report')
+  const size=n=>pane.getByText('当前 '+n+' / 9 组',{exact:true}).waitFor()
+  const rows=()=>pane.locator('.rd-case strong').allTextContents()
+  const open=id=>pane.locator('.rd-case').filter({hasText:id}).click()
+  const back=()=>pane.getByText('返回',{exact:true}).click()
+  const select=(key,value)=>pane.locator('[data-filter="'+key+'"][data-value="'+value+'"]')
+  const clear=async()=>{await pane.locator('.rd-clear').click();await size(9)}
+  const step=async(prompt,name,args,shown,reply)=>{
+    const index=turns.push({prompt,name,args,shown,reply})-1
+    const result=await ask(index)
+    assert.ok(firstRequest[index].injected && !firstRequest[index].tools.includes('pwsh'))
+    if(prompt.includes('排除了这些数据'))assert.deepEqual(firstRequest[index].tools,['describe_imaging_data'])
+    assert.doesNotMatch(results[index],/removed|\.nii|P00\d|T2_b|\.csv|sessionId|revision/)
+    return result
+  }
+  const miss=select('status','miss'), pair=select('paired','T2')
+  for(const [a,b,n] of [[miss,pair,3],[pair,miss,4]]){
+    await a.click();await size(n)
+    await b.click();await size(1)
+    assert.deepEqual(await rows(),['P003'])
+    assert.equal(await pane.locator('.rd-chip').count(),2)
+    await pane.locator('.rd-chip').last().click();await size(n)
+    await clear()
+  }
+  await pane.locator('.rd-conditions > summary').click()
+  await select('images','T1').click();await size(7)
+  await select('images','T2').click()
+  await pane.locator('.rd-chip').nth(1).waitFor()
+  await select('fields','outcome').click();await size(6)
+  await pair.click();await size(3)
+  assert.deepEqual(await rows(),['P001','P002','P008'])
+  await pane.locator('.rd-conditions > summary').click()
+  await pane.locator('.rd-steps > summary').click()
+  await pane.locator('.rd-step > summary').last().click()
+  const excluded=pane.locator('.rd-removed')
+  await excluded.waitFor()
+  assert.deepEqual(await excluded.locator('b').allTextContents(),['P004','P005','P006'])
+  await excluded.scrollIntoViewIfNeeded()
+  const candidates=await downloadCsv(page,'candidates.csv')
+  assert.match(candidates,/筛选过程/)
+  assert.deepEqual(candidates.match(/(?<=^")P00\d/gm),['P001','P002','P008'])
+  const described=await step('刚才主要是因为什么原因排除了这些数据？','describe_imaging_data',{},3,
+    '当前有 3 组候选。最后一步分别因空间不符、标注为空和对应待定排除了 1 组。')
+  assert.deepEqual(described.steps.map(s=>s.remaining),[7,7,6,3])
+  assert.deepEqual([described.review,described.batch.review,described.batch.pairedCounts.T2],[0,3,4])
+  assert.equal(described.steps.at(-1).reasons.length,3)
+  await pane.locator('.rd-items').scrollIntoViewIfNeeded()
+  await page.screenshot({path:path.join(run,'workflow.png')})
+  const proposal=await step('如果不要求 T1，还剩多少组？','simulate_imaging_data',{action:'remove',images:['T1']},4,
+    '试算为 4 组。右栏仍为 3 组，筛选和导出范围未改变。')
+  assert.deepEqual(firstRequest[current].tools.sort(),['describe_imaging_data','simulate_imaging_data'])
+  assert.equal(proposal.simulation,true)
+  assert.equal(proposal.currentShown,3)
+  assert.deepEqual(proposal.steps.map(s=>s.remaining),[8,7,4])
+  const live=await step('那实际清单还有几组？','describe_imaging_data',{includeSimulation:true},3,
+    '当前仍为 3 组。刚才试算的 4 组尚未应用。')
+  assert.equal(live.pendingSimulation.shown,4)
+  assert.deepEqual(live.steps,described.steps)
+  await size(3)
+  assert.deepEqual(await rows(),['P001','P002','P008'])
+  assert.equal(await pane.locator('.rd-chip').count(),4)
+  assert.equal(await downloadCsv(page,'simulation.csv'),candidates)
+  await page.screenshot({path:path.join(run,'simulation-062.png')})
+  await step('就按刚才的来。','filter_imaging_data',{applySimulation:true},4,'已应用试算，保留 4 组。')
+  await size(4)
+  assert.deepEqual(await rows(),['P001','P002','P003','P008'])
+  assert.equal(await pane.locator('.rd-chip').count(),3)
+  console.log('PASS read-only what-if, unchanged right pane/CSV, follow-up and explicit apply')
+  await size(4)
+  await clear()
+  await open('P006')
+  const chooser=pane.locator('.rd-manual #rd-choose')
+  for(const file of ['T2_a.nii.gz','T2_b.nii.gz']){
+    await chooser.selectOption('P006/'+file)
+    await pane.locator('.rd-current').filter({hasText:file}).waitFor()
+    await pane.locator('.viewer img').first().waitFor()
+    assert.equal(await pane.locator('.viewer img.overlay').count(),0)
+  }
+  await page.screenshot({path:path.join(run,'review-session.png')})
+  await pane.locator('.rd-manual').getByText('确认并复查',{exact:true}).click()
+  await pane.locator('.inspector .undo').waitFor()
+  await pane.locator('.viewer img.overlay').waitFor()
+  await page.screenshot({path:path.join(run,'confirmed-session.png')})
+  await back();await size(9)
+  assert.match(await pair.innerText(),/5/)
+  const updated=await step('现在还有多少组需要复核？','describe_imaging_data',{},9,'当前 2 组待复核，T2 配对候选共 5 组。')
+  assert.deepEqual([updated.pass,updated.miss,updated.review,updated.manualCount,updated.pairedCounts.T2],[4,3,2,1,5])
+  await step('再筛选 T2 配对标注。','filter_imaging_data',{paired:['T2'],action:'add'},5,'当前保留 5 组 T2 配对候选。')
+  await size(5)
+  assert.ok((await rows()).includes('P006'))
+  const output=path.join(run,'agent-export.csv')
+  const [download,summary]=await Promise.all([page.waitForEvent('download',{timeout:20000}),
+    step('导出当前筛选结果。','describe_imaging_data',{exportCurrent:true},5,'已请求在本机下载 5 组候选清单。')])
+  assert.ok(summary.exportRequested)
+  assert.deepEqual([summary.review,summary.batch.review,summary.batch.pairedCounts.T2],[0,2,5])
+  await download.saveAs(output)
+  const csv=fs.readFileSync(output,'utf8')
+  assert.deepEqual(csv.match(/(?<=^")P00\d/gm),['P001','P002','P003','P006','P008'])
+  assert.ok(csv.split(/\r?\n/).find(l=>l.startsWith('"P006",')).split('T2_mask.nii.gz → P006/T2_b.nii.gz').length>=3)
+  await open('P006')
+  await pane.locator('.rd-sequences button').filter({hasText:'T2_b'}).click()
+  await pane.locator('.inspector .undo').click()
+  await size(4)
+  assert.ok(!(await rows()).includes('P006'))
+  await clear()
+  const undone=await step('刚才撤销确认后有多少组待复核？','describe_imaging_data',{},9,'撤销后 3 组待复核，T2 配对候选恢复到 4 组。')
+  assert.deepEqual([undone.manualCount,undone.review,undone.pairedCounts.T2],[0,3,4])
+  console.log('PASS order-independent filters, exclusions, candidate CSV, shared manual review, Agent download and undo')
+}
+
+async function checkContinuity(page,ask,send) {
+  const pane=page.locator('.rd-report')
+  const size=n=>pane.getByText('当前 '+n+' / 9 组',{exact:true}).waitFor()
+  const rows=()=>pane.locator('.rd-case strong').allTextContents()
+  const chips=()=>pane.locator('.rd-chip span').allTextContents()
+  const command=async(args,n)=>{await send('/imaging '+args);await size(n)}
+  const query=async(prompt,shown,reply,extra={})=>{
+    const i=turns.push({name:'describe_imaging_data',args:{},prompt,shown,reply,...extra})-1
+    const result=await ask(i)
+    assert.ok(firstRequest[i].injected)
+    assert.doesNotMatch(results[i],/removed|reviewId|reviewSource|P00\d|\.nii|\.csv|revision/)
+    return result
+  }
+  const before=['P001','P002','P008'], after=['P001','P002','P006','P008']
+  const csvIds=csv=>csv.match(/(?<=^")P00\d/gm)
+  const trace=pane.locator('.rd-steps'), last=pane.locator('.rd-step').last()
+  const excluded=last.locator('.rd-removed'), review=excluded.locator('.rd-review')
+  const picker=pane.locator('.rd-excluded #rd-choose')
+  const demoFiles=hashFiles(path.join(root,'demo-data'))
+  await command('示例',9)
+  await command('影像 T1+T2',7)
+  await pane.locator('.rd-chip').nth(1).waitFor()
+  await command('字段 结局',6)
+  await command('配对 T2',3)
+  assert.deepEqual(await rows(),before)
+  const filters=await chips()
+  assert.deepEqual(filters,['有 T1 影像','有 T2 影像','结局已填写','T2 配对'])
+  await trace.locator('> summary').click()
+  await last.locator('> summary').click()
+  await excluded.waitFor()
+  assert.deepEqual(await excluded.locator('b').allTextContents(),['P004','P005','P006'])
+  assert.deepEqual(await review.allTextContents(),['复核'])
+  assert.equal(await review.getAttribute('title'),'复核 P006')
+  const pending=await query('为什么最后一步排除了这些数据？',3,
+    '最后一步从 6 组筛到 3 组。网格不符、标注无前景和对应关系待确认各 1 组。可以在筛选过程中直接复核对应关系。')
+  assert.deepEqual(pending.steps.map(s=>s.remaining),[7,7,6,3])
+  assert.equal(pending.steps.at(-1).reasons.length,3)
+  await pane.locator('.rd-items').scrollIntoViewIfNeeded()
+  await page.screenshot({path:path.join(run,'steps-061.png')})
+  await review.click()
+  await picker.waitFor()
+  await pane.locator('.rd-cancel').click()
+  await size(3)
+  assert.ok(await review.isVisible())
+  assert.deepEqual(await rows(),before)
+  assert.deepEqual(await chips(),filters)
+  await review.click()
+  for(const file of ['T2_a.nii.gz','T2_b.nii.gz']){
+    await picker.selectOption('P006/'+file)
+    await pane.locator('.rd-current').filter({hasText:file}).waitFor()
+    await pane.locator('.rd-trial-toggle').click()
+    await pane.locator('.rd-trial-label').waitFor()
+    await pane.locator('.viewer img.overlay').waitFor()
+  }
+  await page.screenshot({path:path.join(run,'trial-061.png')})
+  const exportByChat=async(n,filename)=>{
+    const [download,result]=await Promise.all([page.waitForEvent('download',{timeout:18000}),
+      query('导出当前符合条件的数据清单。',n,'已请求导出当前 '+n+' 组候选到本机。',{args:{exportCurrent:true}})])
+    assert.ok(result.exportRequested)
+    const output=path.join(run,filename)
+    await download.saveAs(output)
+    return fs.readFileSync(output,'utf8')
+  }
+  // A pending preview is not a candidate or a saved mapping.
+  const during=await exportByChat(3,'during.csv')
+  assert.deepEqual(csvIds(during),before)
+  assert.doesNotMatch(during,/P006/)
+  await pane.locator('.rd-excluded .rd-manual .accent').click()
+  await pane.locator('.inspector .undo').waitFor()
+  await pane.locator('.rd-notice').filter({hasText:'由 3 组更新为 4 组'}).waitFor()
+  await pane.getByText('返回',{exact:true}).click()
+  await size(4)
+  assert.deepEqual(await rows(),after)
+  assert.deepEqual(await chips(),filters)
+  assert.deepEqual(await excluded.locator('b').allTextContents(),['P004','P005'])
+  const now=await query('目前符合这些研究条件的还有多少组？',4,'当前符合研究条件的有 4 组。')
+  assert.deepEqual(now.steps.map(s=>s.remaining),[7,7,6,4])
+  assert.deepEqual([now.batch.review,now.batch.pairedCounts.T2,now.manualCount],[2,5,1])
+  const included=await query('刚才人工确认的数据是否已经纳入？',4,'刚才人工确认的那组已纳入当前候选，清单共 4 组。')
+  assert.deepEqual(included.lastReview,{action:'confirm',included:true})
+  await pane.locator('.rd-items').scrollIntoViewIfNeeded()
+  await page.screenshot({path:path.join(run,'result-061.png')})
+  const csv=await exportByChat(4,'after.csv')
+  assert.deepEqual(csvIds(csv),after)
+  assert.match(csv,/P006\/T2_mask.nii.gz → P006\/T2_b.nii.gz/)
+  await pane.locator('.rd-case').filter({hasText:'P006'}).click()
+  await pane.locator('.rd-sequences button').filter({hasText:'T2_b'}).click()
+  await pane.locator('.inspector .undo').click()
+  await size(3)
+  assert.deepEqual(await chips(),filters)
+  assert.deepEqual(await rows(),before)
+  assert.deepEqual(csvIds(await downloadCsv(page,'undo.csv')),before)
+  const undone=await query('撤销人工指定后，目前符合这些研究条件的还有多少组？',3,'撤销后恢复为 3 组。')
+  assert.deepEqual(undone.lastReview,{action:'undo',included:false})
+  assert.deepEqual([undone.batch.review,undone.batch.pairedCounts.T2,undone.manualCount],[3,4,0])
+  assert.deepEqual(hashFiles(path.join(root,'demo-data')),demoFiles)
+  console.log('PASS excluded review, trial, cancellation, agent, CSV and undo 9 -> 7 -> 6 -> 3 -> 4 -> 3')
+  await command('全部',9)
+  const scope=pane.locator('.rd-conditions')
+  await scope.locator('> summary').click()
+  for (const [label,id] of [['缺指定标注','P007'],['缺必需序列','P003']]){
+    const button=scope.getByText(label,{exact:true})
+    await button.click();await size(1)
+    assert.deepEqual(await rows(),[id])
+    await button.click();await size(9)
+  }
+  await scope.getByText('必需序列齐全',{exact:true}).click()
+  await size(7)
+  await command('配对 T2',3)
+  const updated=await query('重新整理当前目录，明确清除课题检查要求。',4,'已取消课题要求，保留独立的 T2 配对条件，共 4 组。',
+    {name:'probe_imaging_layout',reset:true})
+  assert.deepEqual(updated.invalidatedFilters.map(f=>f.label),['必需序列齐全'])
+  await size(4)
+  assert.deepEqual(await chips(),['T2 配对'])
+  assert.deepEqual(await rows(),['P001','P002','P003','P008'])
+  await pane.locator('.rd-invalidated').filter({hasText:'必需序列齐全'}).waitFor()
+  assert.equal(await pane.locator('.rd-checks').getByText('尚未设置，无法判断',{exact:true}).count(),2)
+  const retained=await downloadCsv(page,'retained.csv')
+  assert.deepEqual(csvIds(retained),await rows())
+  assert.doesNotMatch(retained,/必需序列齐全/)
+  await command('示例',9)
+  console.log('PASS invalidated dependent filter only; independent T2 and CSV retained')
+}
+
 // Sample the decoded PNG at six fixed coordinates. Each synthetic physical
 // slice has exactly one bright marker, in a different row for each series.
 async function checkMarker(image,position,overlay=false){
@@ -408,6 +762,9 @@ async function checkDicom(page,ask){
     [2,6,1,{CT:2}])
   assert.deepEqual([summary.masks,summary.maskCases],[3,1])
   assert.deepEqual([summary.dicomPreviewableSeries,summary.dicomOverlayMasks,summary.dicomOverlayCases],[2,2,1])
+  assert.deepEqual([summary.dicomCandidateOverlays,summary.dicomCandidateGroups],[2,1])
+  assert.deepEqual([summary.tableMatched,summary.tableFilled],[2,2])
+  assert.doesNotMatch(results[turns.indexOf(layout)],/tableValues|binaryLabels|cohort_visit/)
   assert.deepEqual([summary.emptyDicom,summary.emptyNifti,summary.zeroByteCases,summary.invalidDicom],[1,1,1,0])
   assert.equal(summary.zeroOnlyCases,1)
   console.log('PASS anonymized DICOM probe and same-turn CT and zero-byte counts')
@@ -415,14 +772,36 @@ async function checkDicom(page,ask){
   const pane=page.locator('.rd-report')
   await pane.getByText('当前 2 / 2 组',{exact:true}).waitFor()
   assert.deepEqual((await pane.locator('.rd-case strong').allTextContents()).sort(),[ctCase,emptyCase])
+  assert.match(await pane.locator('.rd-table').innerText(),/label 0 有 1 组 · 1 有 1 组/)
+  await pane.getByRole('button',{name:'查看叠加',exact:true}).waitFor()
+  for(const [id,value] of [[ctCase,'0'],[emptyCase,'1']]){
+    const row=pane.locator('.rd-case').filter({hasText:id})
+    assert.equal(await row.locator('.rd-local-label').innerText(),'label '+value)
+  }
+  const initial=await downloadCsv(page,'dicom.csv')
+  const [header,...rows]=initial.trim().split(/\r?\n/).map(line=>
+    Array.from(line.matchAll(/"((?:[^"]|"")*)"/g),m=>m[1].replaceAll('""','"')))
+  assert.deepEqual(rows.map(row=>row[header.indexOf('label 填写情况')]),['已填','已填'])
+  assert.ok(!header.includes('label'))
+  for(const row of rows)assert.doesNotMatch(row[header.indexOf('标注 → 影像')],/瘤体|瘤周/)
+  await pane.locator('.rd-breakdown > summary').click()
   await pane.getByText(/零字节 2 个（DICOM 1，NIfTI 1）/).waitFor()
+  await pane.locator('.rd-breakdown > summary').click()
   const paired=pane.getByRole('button',{name:/DICOM 可叠加 Mask/})
+  const candidates=pane.getByRole('button',{name:/DICOM 可试叠加/})
+  await candidates.click()
+  await pane.getByText('当前 1 / 2 组',{exact:true}).waitFor()
+  assert.equal(await paired.getAttribute('aria-pressed'),'false')
+  assert.deepEqual(await pane.locator('.rd-case strong').allTextContents(),[ctCase])
+  await candidates.click()
+  await pane.getByText('当前 2 / 2 组',{exact:true}).waitFor()
   await paired.click()
   await pane.getByText('当前 1 / 2 组',{exact:true}).waitFor()
   assert.deepEqual(await pane.locator('.rd-case strong').allTextContents(),[ctCase])
   await paired.click()
   await pane.getByText('当前 2 / 2 组',{exact:true}).waitFor()
   await pane.locator('.rd-case').filter({hasText:ctCase}).click()
+  await pane.locator('.rd-table-detail').filter({hasText:'label 0'}).waitFor()
   const detail=pane.locator('.inspector .rd-dicom')
   const series=pane.locator('.rd-sequences button.rd-series')
   const viewer=pane.locator('.inspector .viewer')
@@ -445,11 +824,13 @@ async function checkDicom(page,ask){
     if(shifted)assert.equal(await overlay.count(),0,'A shifted Mask was overlaid on the CT')
     else await checkMarker(overlay,z-1,true)
   }
+  await detail.getByText(ctSeries[0].description,{exact:true}).waitFor()
   await selectSeries(ctSeries[0])
   assert.equal(await series.count(),2)
   await frame(2) // maximum Mask area
   const choices=pane.locator('.rd-masks button')
-  assert.equal(await choices.count(),2)
+  assert.equal(await choices.count(),4)
+  assert.equal(await pane.locator('.rd-overlay-candidate').count(),2)
   await toggle.click()
   await overlay.waitFor({state:'hidden'})
   assert.equal(await toggle.getAttribute('aria-checked'),'false')
@@ -473,23 +854,37 @@ async function checkDicom(page,ask){
   assert.equal(await overlay.count(),0)
   await pane.getByRole('button',{name:'下一标注层'}).click()
   await frame(3)
+  for(const [file,z] of [['瘤体.nii.gz',1],['瘤周5mm.nii.gz',3]]){
+    await choices.filter({hasText:file}).click()
+    await frame(z)
+    await viewer.getByText('候选叠加 · 用途待确认',{exact:true}).waitFor()
+    assert.match(await detail.innerText(),/36 个非零体素/)
+    assert.equal(await pane.locator('.rd-manual,.inspector .undo').count(),0)
+  }
+  await pane.screenshot({path:path.join(run,'candidate-overlay.png')})
   await choices.filter({hasText:'aligned_mask'}).click()
   await frame(2)
+  assert.equal(await viewer.locator('.rd-candidate-label').count(),0)
   await selectSeries(ctSeries[1])
   await frame(2,true)
   assert.equal(await pane.locator('.rd-masks button').count(),0)
   const refused=pane.locator('.rd-unbound').filter({hasText:'shifted_mask.nii.gz'})
   await refused.waitFor()
+  assert.match(await refused.innerText(),/瘤体\.nii\.gz/)
   assert.match(await refused.innerText(),/物理|坐标|空间|原点|网格|位置|不一致|不匹配|无法叠加/)
   await page.screenshot({path:path.join(run,'shifted-ct.png')})
   await selectSeries(ctSeries[0])
   await frame(2)
+  await pane.getByText('返回',{exact:true}).click()
+  assert.equal(await downloadCsv(page,'dicom-after.csv'),initial)
+  await pane.locator('.rd-case').filter({hasText:ctCase}).click()
   await pane.locator('.rd-case-list button').filter({hasText:emptyCase}).click()
+  await pane.locator('.rd-table-detail').filter({hasText:'label 1'}).waitFor()
   await pane.locator('.inspector .empty').filter({hasText:'零字节 2 个'}).waitFor()
   assert.equal(await detail.count(),0)
   assert.equal(await viewer.locator('img').count(),0)
   await page.screenshot({path:path.join(run,'empty-files.png')})
-  console.log('PASS CT series switching, physical slice order, wheel, Mask controls, origin mismatch and zero-byte case')
+  console.log('PASS CT series, physical slices, Mask and candidate switching, origin checks, local labels and unchanged CSV')
 }
 async function checkLayoutChain(page,ask,send){
   const cases=[['HGG','alpha'],['LGG','beta']]

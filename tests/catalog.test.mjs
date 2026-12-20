@@ -243,7 +243,7 @@ test('the local slash command publishes to the same owner-only RPC as the pane',
   assert.match(denied.error.message, /所有者/)
   assert.equal((await query('owner','other')).ok, false)
   assert.equal((await query('owner')).value.cases.length, 9)
-  for (const [input,expected] of [['缺标签','P007'],['空标注','P005'],['整例未收','P009']]) {
+  for (const [input,expected] of [['缺标签','P007'],['替换 空标注','P005'],['替换 整例未收','P009']]) {
     assert.equal((await send(input)).kind, 'success')
     assert.deepEqual(ids((await query('owner')).value), [expected])
   }

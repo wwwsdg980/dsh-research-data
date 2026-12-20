@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import path from 'node:path'
 import {tmpdir} from 'node:os'
-import {copyFile,realpath,rm,mkdtemp,mkdir,utimes,stat} from 'node:fs/promises'
+import {copyFile,cp,realpath,rm,mkdtemp,mkdir,utimes,stat} from 'node:fs/promises'
 import {createService} from '../index.mjs'
 import {registerCommands} from '../commands.mjs'
 import {registerTools} from '../host-tools.mjs'
@@ -122,6 +122,70 @@ test('changed files invalidate a plan and a different session cannot inherit a p
   await assert.rejects(apply(plan(p)),/过期/)
 })
 
+test('correcting the label layer keeps confirmed mappings only for the same session and root',async t=>{
+  const {probe,apply,data,report}=await fixture(t)
+  await apply(plan(await probe({path:data})))
+  const first=await report()
+  const correct=async (path,session)=>{
+    const {layoutId}=await probe(path?{path}:{},session)
+    return apply({layoutId,caseLevel:3,labelLevel:0},session)
+  }
+  const corrected=await correct()
+  assert.equal(corrected.hasDirectoryLabels,false)
+  assert.equal(corrected.pairedCounts.T2,2)
+  assert.deepEqual((await report()).config.layout,{...first.config.layout,labelLevel:0})
+  assert.doesNotMatch(JSON.stringify(corrected),/localword|outline/i)
+  assert.equal((await correct(data,'B')).masks,0)
+  const different=path.join(path.dirname(data),'other')
+  await cp(data,different,{recursive:true})
+  assert.equal((await correct(different)).masks,0)
+})
+
+function phaseDraft({extra=false,alias='dark',mark='drawn'}={}) {
+  const files=['P001','P002'].flatMap(id=>['image','image_'+mark].map(stem=>
+    ({path:'HGG/'+id+'/'+alias+'/'+stem+'.nii',format:'NIfTI'})))
+  if(extra) for(const id of ['P001','P002','P003'])
+    files.push({path:'HGG/'+id+'/bright/image.nii',format:'NIfTI'})
+  const draft=createDraft('private',{files,layoutHash:'a'.repeat(64)})
+  const code=term=>[...draft.dictionary].find(([,word])=>word===term)[0]
+  const args={layoutId:draft.data.layoutId,caseLevel:2,labelLevel:0}
+  return {draft,code,args}
+}
+
+test('partial corrections rebind by local word after token reranking and permit independent explicit clears',()=>{
+  const first=phaseDraft()
+  const previous=compileLayout(first.draft,{...first.args,labelLevel:1,sequenceLevel:3,
+    aliases:[{code:first.code('dark'),modality:'T2'}],maskCodes:[first.code('drawn')]})
+  const {draft,code,args}=phaseDraft({extra:true})
+  assert.notEqual(code('dark'),first.code('dark'))
+  assert.notEqual(code('drawn'),first.code('drawn'))
+  const expected={caseLevel:2,labelLevel:0,sequenceLevel:3,aliases:{dark:'T2'},maskTokens:['drawn']}
+  assert.deepEqual(compileLayout(draft,args,previous),expected)
+  assert.deepEqual(compileLayout(draft,{...args,aliases:[]},previous),{...expected,aliases:{}})
+  assert.deepEqual(compileLayout(draft,{...args,maskCodes:[],sequenceLevel:0},previous),
+    {...expected,maskTokens:[],sequenceLevel:0})
+  assert.throws(()=>compileLayout(draft,{...args,caseLevel:3},previous),/序列目录/)
+  assert.throws(()=>compileLayout(draft,{...args,maskCodes:[code('dark')]},previous),/词码/)
+  const swap=[{code:code('drawn'),modality:'CT'}]
+  assert.throws(()=>compileLayout(draft,{...args,aliases:swap},previous),/词码/)
+  assert.deepEqual(compileLayout(draft,{...args,aliases:swap,maskCodes:[]},previous),
+    {...expected,aliases:{drawn:'CT'},maskTokens:[]})
+  assert.deepEqual(compileLayout(draft,args),{...expected,aliases:{},maskTokens:[],sequenceLevel:0})
+})
+
+test('missing or incompatible prior words require a fresh mapping without disclosing any raw names',()=>{
+  const previous={sequenceLevel:3,aliases:{dark:'T2'},maskTokens:['drawn']}
+  const safeError=e=>/无法沿用/.test(e.message)&&!/dark|drawn|light|outline|bright/.test(e.message)
+  const {draft,code,args}=phaseDraft({alias:'light'})
+  assert.throws(()=>compileLayout(draft,args,previous),safeError)
+  const next=compileLayout(draft,{...args,aliases:[{code:code('light'),modality:'T1'}]},previous)
+  assert.deepEqual(next.aliases,{light:'T1'})
+  const missingMask=phaseDraft({mark:'outline'})
+  assert.throws(()=>compileLayout(missingMask.draft,missingMask.args,previous),safeError)
+  assert.deepEqual(compileLayout(missingMask.draft,{...missingMask.args,maskCodes:[]},previous).maskTokens,[])
+  assert.throws(()=>compileLayout(missingMask.draft,missingMask.args,{aliases:{outline:'T2'}}),safeError)
+})
+
 test('profiles reject arbitrary text and stale handles before applying any rules',()=>{
   const d=createDraft('private',{files:[{path:'P001/T2.nii',format:'NIfTI'}],layoutHash:'a'.repeat(64)})
   const safe=publicProfile({...d.data,private:'private',rawPaths:['P001']})
@@ -131,6 +195,51 @@ test('profiles reject arbitrary text and stale handles before applying any rules
   }
   d.expires=Date.now()-1
   assert.throws(()=>compileLayout(d,{layoutId:d.data.layoutId,caseLevel:1,labelLevel:0}),/过期/)
+})
+
+test('public semantic summary projects only bounded counts and fixed concepts, with confirmation separate from naming',()=>{
+  const make=(path,sidecar=false)=>({path,sidecar,format:path.endsWith('.dcm')?'DICOM':'NIfTI'})
+  const draft=createDraft('privateRoot',{layoutHash:'f'.repeat(64),files:[
+    make('P01/动脉期/1.dcm'),make('P01/动脉期/动脉期_瘤体.nii'),
+    make('P01/静脉期/2.dcm',true),make('P01/静脉期/静脉期_瘤体.nii',true)
+  ],sidecars:{nifti:1,dicom:1,folders:1,other:6,raw:'secretField'}})
+  const data=publicProfile({...draft.data,groups:draft.groups,dictionary:draft.dictionary})
+  assert.deepEqual(data,draft.data)
+  assert.deepEqual(data.sidecars,{nifti:1,dicom:1,folders:1,other:6})
+  assert.deepEqual([data.nifti,data.dicom,data.candidateMasks,data.candidateMaskSidecars],[2,2,2,1])
+  assert.deepEqual(data.tokens.map(t=>t.concept),['TUMOR'])
+  assert.doesNotMatch(JSON.stringify(data),/privateRoot|secretField|P01|瘤体|动脉期|静脉期/)
+  const args={layoutId:data.layoutId,caseLevel:1,labelLevel:0}
+  assert.deepEqual(compileLayout(draft,args).maskTokens,[])
+  const masks=compileLayout(draft,{...args,maskCodes:[data.tokens[0].code]}).maskTokens
+  assert.deepEqual(masks,['瘤体'])
+  assert.throws(()=>compileLayout(draft,{...args,caseLevel:2}),/采集期相/)
+  for(const bad of [{concept:'secret'},{concept:'TUMOR',hint:'unknown'}]){
+    assert.throws(()=>publicProfile({...data,tokens:[{...data.tokens[0],...bad}]}))
+  }
+  assert.throws(()=>publicProfile({...data,sidecars:{...data.sidecars,folders:'secret'}}))
+})
+
+test('an explicitly ordered partition can be corrected and cleared independently of a clinical label',()=>{
+  const draft=createDraft('private',{layoutHash:'b'.repeat(64),files:[
+    {path:'Zebra/良性/001/T2.nii',format:'NIfTI'},
+    {path:'Apple/恶性/002/T2.nii',format:'NIfTI'}
+  ]})
+  assert.deepEqual(draft.groups[0].names,['Apple','Zebra'])
+  assert.doesNotMatch(JSON.stringify(draft.data),/apple|zebra/i)
+  const args={layoutId:draft.data.layoutId,caseLevel:3,labelLevel:2}
+  const base=compileLayout(draft,args)
+  assert.ok(!Object.hasOwn(base,'splitLevel'))
+  const split=compileLayout(draft,{...args,splitLevel:1,splitOrder:['validation','train']},base)
+  assert.deepEqual(split,{...base,splitLevel:1,splitOrder:['validation','train']})
+  assert.deepEqual(compileLayout(draft,{...args,labelLevel:0},split),{...split,labelLevel:0})
+  assert.deepEqual(compileLayout(draft,{...args,splitLevel:0},split),base)
+  assert.deepEqual(compileLayout(draft,{...args,splitOrder:[]},split),{...base,splitLevel:1})
+  for(const bad of [{splitLevel:2},{splitLevel:3},{splitLevel:4},{splitLevel:-1},
+    {splitOrder:['train','test']},{splitLevel:1,splitOrder:['test']},
+    {splitLevel:1,splitOrder:['train','train']},{splitLevel:1,splitOrder:['train','unknown']}]){
+    assert.throws(()=>compileLayout(draft,{...args,...bad}),/划分/)
+  }
 })
 
 test('DSH skill is model-invocable and loads from its bundled resource',async()=>{
@@ -159,4 +268,19 @@ test('a mixed UID tree retains zero-byte counts, never names a UID as a case and
   const plan={layoutId:p.layoutId,caseLevel:1,labelLevel:0}
   for(const sequenceLevel of [0,2])assert.equal(compileLayout(d,{...plan,sequenceLevel}).sequenceLevel,sequenceLevel)
   assert.throws(()=>compileLayout(d,{...plan,caseLevel:2}),/UID/)
+})
+
+test('a UID can be nested below confirmed visit and phase directories, not an arbitrary patient folder',()=>{
+  const make=folder=>createDraft('private',{layoutHash:'a'.repeat(64),files:[
+    {path:'P001/'+folder+'/动脉期/1.2.3.4.5/1.dcm',format:'DICOM'},
+    {path:'P001/'+folder+'/静脉期/1.2.3.4.6/1.dcm',format:'DICOM'}
+  ]})
+  const d=make('术前')
+  const plan={layoutId:d.data.layoutId,caseLevel:1,labelLevel:0,sequenceLevel:0}
+  assert.equal(compileLayout(d,plan).caseLevel,1)
+  assert.throws(()=>compileLayout(d,{...plan,caseLevel:2}),/时间点/)
+  assert.throws(()=>compileLayout(d,{...plan,caseLevel:3}),/期相/)
+  assert.throws(()=>compileLayout(d,{...plan,caseLevel:4}),/UID/)
+  const unknown=make('opaque')
+  assert.throws(()=>compileLayout(unknown,{...plan,layoutId:unknown.data.layoutId}),/UID/)
 })

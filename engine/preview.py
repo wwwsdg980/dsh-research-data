@@ -10,10 +10,11 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from ra_core import (check_grid, check_root, crop_offset, describe, folder_series_identity,
-                     labels_of, load_volume, member, series_variant)
+from ra_core import (check_grid, check_root, crop_offset, describe, labels_of, load_volume,
+                     member, series_scope)
 from layout import Layout, series_case
-from ra_core import series_scope
+from preflight import candidate_name
+from scan import checked_review
 from dicom_stack import ViewError, recover_stack, read_slice
 from dicom_overlay import overlay as dicom_overlay
 
@@ -61,9 +62,25 @@ def preview(root: Path, image: str, mask: str = "", index: int | None = None, re
         if review_offset is not None:
             raise ValueError("DICOM 预览不允许手动偏移。")
         return _dicom_preview(root, image, mask, index, stack_key, dicom_key)
+    return _nifti_preview(root, image, mask, index, review_offset, layout)
+
+
+def review_preview(root, arg):
+    """Inspect a single pending pair. Do not apply a choice or decode the other candidates."""
+    image, mask = arg.get('image'), arg.get('mask')
+    if (not isinstance(image, str) or not image or not isinstance(mask, str) or not mask
+            or arg.get('reviewOffset') is not None or arg.get('reviewCrop') or arg.get('stackKey')
+            or arg.get('dicomKey') or 'choices' in arg):
+        raise ValueError("仅可预览指定的 NIfTI 候选影像和标注，不支持裁剪偏移。")
+    with checked_review(root, arg, {mask: image}) as extra:
+        return _nifti_preview(root, image, mask, arg.get('index'), None, arg.get('layout'),
+                              extra=extra, candidate=True)
+
+
+def _nifti_preview(root, image, mask, index, review_offset, layout, *, extra=(), candidate=False):
     base = member(root, image)
     rules = Layout(layout) if layout is not None else None
-    (case, mod, is_mask, _), image_id = rules.describe(image) if rules else (describe(image), '')
+    (case, mod, is_mask, _), image_id = rules.describe(image, extra) if rules else (describe(image, extra), '')
     scope = series_scope(image)
     if scope:
         case = series_case(scope, rules)
@@ -76,43 +93,26 @@ def preview(root: Path, image: str, mask: str = "", index: int | None = None, re
     depth = vol.shape[2]
     if index is not None and (type(index) is not int or not 0 <= index < depth):
         raise ValueError("切片序号超出范围。")
-    overlay = ""
+    overlay, issue = "", ""
     if mask:
         other = member(root, mask)
-        (mc, mm, flag, _), mask_id = rules.describe(mask) if rules else (describe(mask), '')
+        (mc, mm, flag, _), mask_id = rules.describe(mask, extra) if rules else (describe(mask, extra), '')
         if series_scope(mask):
             mc = series_case(series_scope(mask), rules)
-        same_group = case != "未分组" and case == mc and image_id == mask_id
-        if not (rules and rules.case):
-            a, b = folder_series_identity(image), folder_series_identity(mask)
-            if a or b:
-                same_group = a == b
-        if (not flag or not same_group or series_scope(mask) != scope or (mod and mm and mod != mm)
-                or series_variant(image) != series_variant(mask) or other == base):
+        pairing = rules or Layout({})
+        group = pairing.pair_scope(image, case)
+        if (not flag or group is None or group != pairing.pair_scope(mask, mc)
+                or image_id != mask_id or (mod and mm and mod != mm) or other == base):
             raise ValueError("底图与标注不属于同一候选分组或模态。")
+        image_role = dict(path=image, modality=mod, roleConfirmed=pairing.role(image) == 'image')
+        candidate_name(image_role)
+        if image_role.get('maskCandidate') or image_role.get('roleUnknown'):
+            raise ValueError("底图用途尚未确认，不能作为配对影像叠加。")
+        if not np.any(data):
+            raise ValueError("底图像素全零，不能作为配对影像叠加。")
         before = _signature(other)
         mvol, labels = load_volume(other)
-        x, y, z = 0, 0, 0
-        if review_offset is None:
-            check_grid(vol, mvol)
-        else:
-            verified = crop_offset(vol, mvol)
-            if verified is None or verified != review_offset:
-                raise ValueError("无法验证标注的裁剪位置，请重新扫描。")
-            x, y, z = verified
-        if not labels_of(labels):
-            raise ValueError("标注无前景，无法叠加。")
-        if index is None:
-            counts = np.count_nonzero(labels, axis=(0, 1))
-            best = np.flatnonzero(counts == counts.max())
-            index = int(best[len(best) // 2]) + z
-        # Only materialize a single plane. Never create a restored label volume.
-        rgba = np.zeros((vol.shape[1], vol.shape[0], 4), dtype=np.uint8)
-        if z <= index < z + mvol.shape[2]:
-            foreground = labels[:, :, index - z].T > 0
-            patch = rgba[y:y + mvol.shape[1], x:x + mvol.shape[0]]
-            patch[foreground] = [224, 149, 38, 255] if review_offset is not None else [34, 197, 173, 255]
-        overlay = _png(rgba)
+        overlay, index, issue = _mask_slice(vol, mvol, labels, index, review_offset, candidate)
         if _signature(member(root, mask)) != before:
             raise ValueError("标注已变化，请重新扫描。")
     if index is None:
@@ -123,4 +123,37 @@ def preview(root: Path, image: str, mask: str = "", index: int | None = None, re
     png = _png(gray.astype(np.uint8))
     if _signature(member(root, image)) != signature:
         raise ValueError("影像已变化，请重新扫描。")
-    return {"png": png, "overlay": overlay, "index": index, "depth": depth}
+    result = {"png": png, "overlay": overlay, "index": index, "depth": depth}
+    if issue:
+        result["overlayIssue"] = issue
+    return result
+
+
+def _mask_slice(vol, mvol, labels, index, review_offset, candidate):
+    x, y, z = 0, 0, 0
+    if review_offset is None:
+        try:
+            check_grid(vol, mvol)
+        except ValueError:
+            if not candidate:
+                raise
+            reason = "尺寸不同" if vol.shape != mvol.shape else "空间坐标未通过一致性检查"
+            return "", index, f"标注与底图{reason}，仅显示底图。"
+    else:
+        verified = crop_offset(vol, mvol)
+        if verified is None or verified != review_offset:
+            raise ValueError("无法验证标注的裁剪位置，请重新扫描。")
+        x, y, z = verified
+    if not labels_of(labels):
+        raise ValueError("标注无前景，无法叠加。")
+    if index is None:
+        counts = np.count_nonzero(labels, axis=(0, 1))
+        best = np.flatnonzero(counts == counts.max())
+        index = int(best[len(best) // 2]) + z
+    # Only materialize a single plane. Never create a restored label volume.
+    rgba = np.zeros((vol.shape[1], vol.shape[0], 4), dtype=np.uint8)
+    if z <= index < z + mvol.shape[2]:
+        foreground = labels[:, :, index - z].T > 0
+        patch = rgba[y:y + mvol.shape[1], x:x + mvol.shape[0]]
+        patch[foreground] = [224, 149, 38, 255] if review_offset is not None else [34, 197, 173, 255]
+    return _png(rgba), index, ""

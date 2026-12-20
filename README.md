@@ -1,43 +1,75 @@
-# 影像数据集盘点 · Imaging Dataset Inventory
+# 影像数据集盘点
 
-收到一批科研影像，合作方想知道还缺哪些文件，课题组想知道有多少组可以先做 T2 分析。**缺少 T1 的那一组，已有的 T2 和标注还能用吗？**
+面向医学影像科研的 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）插件。用一句话指定数据目录，在会话右栏核对影像、分割标注（Mask）和病例表。你可以直接查看原图，按研究条件筛选，再把候选清单导出为 CSV。
 
-**影像数据集盘点** 是一个 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）插件。用一句话指定目录，Agent 根据目录结构和你的说明组织资料，本机插件只读核对影像、分割标注（Mask）和病例表。你可以在会话右栏翻片、叠加标注、查看排除原因，再把当前候选导出为 CSV。
+[下载安装](#windows-快速开始) · [试用合成示例](#试用合成示例) · [使用指南](./docs/使用指南.md) · [产品设计](./docs/产品与交互.md)
 
-**[体验 v0.6.4 开发版，查看完整演示与安装说明](https://github.com/wwwsdg980/dsh-research-data/tree/feat/v0.6-dataset-workflow)** · [下载开发版 ZIP](https://github.com/wwwsdg980/dsh-research-data/archive/refs/heads/feat/v0.6-dataset-workflow.zip) · [使用当前 main 分支的 v0.5.0](#试用合成示例)
+> 帮我整理 "D:\科研数据\第一批" 里的影像和标注，在右侧展示。
 
-## 同样是 4 组，为什么多出来的资料不同？
+![DSH 会话左侧展示筛选结果，右栏切换两套 T2 影像并试叠加青绿色分割标注](./docs/dsh-review-session.png)
 
-一项研究要求同时有 T1、T2、已填写的结局，以及能和 T2 配对的标注。合成示例中应收 9 组、实收 8 组，逐步筛选后留下 **3 组**。
+*同一研究编号下有两套 T2 影像。切换底图、翻看切片、调整标注透明度，核实标注来源后再确认对应关系。截图使用内置合成数据和模拟对话。*
 
-- **改研究条件。** 问「如果不要求 T1，还剩多少组？」试算为 4 组。P003 缺 T1，已有的 T2 和标注能配对。你可以先看影响，原清单仍保留 3 组。
-- **核实标注来源。** 保留 T1 要求，从排除明细打开 P006。这个编号下有两套 T2。向标注者核实使用的是 T2_b 并确认后，候选变为 4 组。这次多出来的是 P006。
+## 处理自己的数据
 
-[![DSH 会话右栏展示 P006 的两套 T2 底图和青绿色 Mask 试叠加](https://raw.githubusercontent.com/wwwsdg980/dsh-research-data/374fc74effd96b60ee8651ce96cc4fe3ab4079d0/docs/dsh-review-session.png)](https://github.com/wwwsdg980/dsh-research-data/tree/feat/v0.6-dataset-workflow#试用合成示例)
+Agent 根据目录结构和你的说明判断如何归组。插件在本机只读检查文件，按研究编号列出实收资料。第一次盘点无需预选序列，之后可以在同一会话里纠正归组、补充要求。
 
-*上图为 v0.6.4 开发版的 DSH Web 合成示例，对话由脚本模拟。右侧正在试叠加，尚未确认底图。*
+| 想做的事 | 可以直接说 |
+| --- | --- |
+| 纠正目录含义 | 第一层是中心，第二层才是研究编号。 |
+| 核对交付情况 | 对照 expected.csv 重新核对 T2 影像和标注，列出缺项。 |
+| 解释采集期相 | 每组下面的 A 是平扫，B 是动脉期，C 是静脉期。 |
+| 评估研究条件 | 有几组在同一次检查中同时有动脉期和静脉期影像？ |
+| 检查数据划分 | 训练集和验证集里有重复的编号或检查吗？ |
 
-开发版还可以[在 DICOM 上切换候选标注层](https://github.com/wwwsdg980/dsh-research-data/blob/feat/v0.6-dataset-workflow/docs/dsh-candidate-overlay.png)、核对病例表标签，并查看同次检查和训练集划分的复核线索。[查看开发版使用指南](https://github.com/wwwsdg980/dsh-research-data/blob/feat/v0.6-dataset-workflow/docs/使用指南.md) · [查看阶段测试记录](https://github.com/wwwsdg980/dsh-research-data/blob/feat/v0.6-dataset-workflow/docs/v0.6.4-测试报告.md)
+右栏支持预览 NIfTI 和经典单帧灰度 DICOM。空间核对通过后，可以在 DICOM 底图上[切换瘤体、瘤周等候选标注层](./docs/dsh-candidate-overlay.png)。试叠加只用于查看位置，文件用途仍由研究者确认。
+
+[查看整批盘点](./docs/dsh-inventory.png) · [查看实验前核对](./docs/dsh-preflight.png) · [了解支持的格式](./docs/使用指南.md#适用范围与隐私)
 
 ## 试用合成示例
 
-以下操作适用于当前 `main` 分支的 **v0.5.0**。[安装插件](#windows-快速开始)后，在 DSH 标准模式会话输入 `/imaging 示例`。示例自带[应收名单](./demo-data/expected.csv)，不用准备自己的数据或配置模型。
+[安装插件](#windows-快速开始)后，打开 DSH 标准模式会话，选择支持工具调用的模型。示例自带[应收名单](./demo-data/expected.csv)，可以直接试一次从收件到导出的流程。
 
-| 想知道什么 | 在对话框输入 | 预期结果 |
-| --- | --- | --- |
-| 该向合作方补要什么？ | `/imaging 缺项` | P003 缺 T1，P007 缺 T2 标注和结局，P009 整组未收到 |
-| 整批中哪些组的 T2 能配对？ | `/imaging 配对 T2` | P001、P002、P003、P008 共 4 组 |
-| 尺寸相同就能叠加吗？ | `/imaging 网格不符` | 点开 P004，查看影像与标注的物理位置偏差 |
+| 依次发送 | 当前清单 | 核对结果 |
+| --- | ---: | --- |
+| 帮我盘点内置影像合成示例 | 9 组 | 实收 8 组，P009 整组未收到 |
+| 只留同时有 T1 和 T2 影像的 | 7 组 | P003 缺少 T1 |
+| 再把结局没填的排除 | 6 组 | P007 的结局为空 |
+| 其中 T2 要能和 Mask 配对 | 3 组 | 保留 P001、P002、P008 |
 
-在 v0.5.0 中，上表的每条命令都从整批开始筛选。如果已配置支持工具调用的模型，先输入 `/imaging 缺项`，再问「在这几组里，只看 T2 影像和标注能配对的」。右栏只留下 **P003**。点开原图核对标注，返回列表导出时，清单仍保留缺 T1 的提醒。
+**从排除原因打开原图。** 在右栏展开[筛选过程](./docs/dsh-workflow.png)中的「T2 配对」。P004 的空间网格不一致，P005 的标注没有前景，P006 有两套候选底图。点 P006 旁的「复核」，就能进入上图的试叠加界面。
 
-[查看影像和 Mask 叠加](./docs/dsh-t2-review.png) · [查看单组 CSV](./docs/t2-review.csv) · [整批清单](./docs/initial.csv) · [产品设计](./docs/产品与交互.md)
+**确认后导出清单。** 假设标注者已核实使用的是 T2_b，选择它并点「确认并复查」。P006 通过后，当前清单变为 4 组。此时可以继续问 Agent，也可以点「导出当前」，在 CSV 中查看研究编号、相对路径、筛选条件和人工指定的对应关系。
+
+<details>
+<summary>想先试算，或者撤销刚才的决定？</summary>
+
+- 筛到 3 组时，问「如果不要求 T1，还剩多少组？」可以[预览条件变化的影响](./docs/dsh-simulation.png)。明确应用前，当前清单和导出范围保持不变。
+- 确认 P006 后，打开它的 T2_b，点「撤销人工指定」。当前条件会重新计算。
+
+</details>
+
+<details>
+<summary>没有配置模型？用本地命令试用</summary>
+
+在同一会话逐条输入以下命令，完成后可在右栏复核 P006 并导出。
+
+```text
+/imaging 示例
+/imaging 影像 T1+T2
+/imaging 字段 结局
+/imaging 配对 T2
+```
+
+[查看全部本地命令](./docs/使用指南.md#本地命令)
+
+</details>
 
 ## Windows 快速开始
 
-准备 DeepSeek Harness 桌面版和 Python（建议 3.10 及以上）。main 分支的 v0.5.0 面向 DSH 0.3.0-rc.3，仓库已包含编译好的界面和合成数据，试用无需安装 Node.js。
+准备 DSH 桌面版和 Python 3.10 或更高版本。插件已包含编译好的界面和合成示例，无需安装 Node.js。测试使用的 DSH 版本为 `0.3.0-rc.3`。
 
-1. [下载 main 分支 ZIP](https://github.com/wwwsdg980/dsh-research-data/archive/refs/heads/main.zip) 并完整解压，或用 Git 克隆。在包含 `package.json`、`client.js` 和 `engine` 的目录打开 PowerShell，执行以下命令。若电脑使用 `py`，第一行可改为 `py -3 -m venv .venv`。
+1. [下载 ZIP](https://github.com/wwwsdg980/dsh-research-data/archive/refs/heads/main.zip) 并完整解压。在包含 `package.json` 和 `engine` 的目录打开 PowerShell，运行以下命令。
 
    ```powershell
    python -m venv .venv
@@ -45,25 +77,16 @@
    (Get-Location).Path
    ```
 
-2. 在 DSH 左栏打开 **插件 → 添加插件**（或「安装第三方插件」），把最后一行输出的完整目录路径粘贴到包名框，点击「安装」和「立即启用」。按提示重启，安装后请保留该目录。插件显示为「影像数据集盘点」，安装包名为 `dsh-research-data`。
-3. 新建标准模式会话，输入 `/imaging 示例`。右栏显示「应收 9 组」即可开始。若右栏已关闭，点击会话右上角的「影像清单」图标。
+2. 在 DSH 左栏打开「插件 → 添加插件」，把最后一行输出的完整目录路径粘贴到包名框，安装并启用「影像数据集盘点」。按提示重启，保留解压目录。
+3. 新建标准模式会话，发送「帮我盘点内置影像合成示例」。如果右栏已关闭，点击会话右上角的「影像清单」图标。
 
-[浏览器试用、安装排错和开发测试](./docs/使用指南.md)
+[浏览器试用与安装排错](./docs/使用指南.md#浏览器试用和排错) · [开发与测试](./docs/使用指南.md#开发与测试) · [v0.6.4 测试记录](./docs/v0.6.4-测试报告.md)
 
-## 换成自己的数据
+## 使用研究数据时
 
-新建标准模式会话，选择支持工具调用的模型。先给出整理请求，再按需补充课题要求。
+- 清单按研究编号计组。入组前请核实患者、访视和标注来源，尤其留意复合编号、中文日期和跨中心重号。必需序列检查和按序列配对筛选适用于 NIfTI。
+- 普通对话中的文字和路径会发送给所选模型。希望路径留在本机时，可在目标工作区输入 `/imaging 数据/第一批`。导出的 CSV 含编号和相对路径，分享前请核对。
 
-> 帮我整理 "D:\示例\第一批" 的影像数据，在右侧展示。
+## 来源与许可
 
-> 对照 expected.csv，核对 T1、T2、T2 标注和结局字段。
-
-原始文件保留在本机。支持 NIfTI 和经典单帧灰度 DICOM 预览，必需序列检查针对 NIfTI。使用候选清单前请核实编号、访视与标注来源。
-
-普通对话中的文字和路径会发给所选模型。希望路径留在本机时，在目标工作区使用 `/imaging 数据/第一批`。导出的 CSV 含编号和相对路径，分享前请核对。
-
-[本地命令](./docs/使用指南.md#本地命令) · [DICOM 与标注](./docs/使用指南.md#dicom-和-nifti-放在同一个目录时) · [手动复核](./docs/使用指南.md#手动复核) · [格式与隐私](./docs/使用指南.md#适用范围与隐私)
-
-## 来源和许可
-
-这个插件从 [Research Agent](https://github.com/wwwsdg980/research-agent-showcase) 的影像工作流中独立出来。本仓库的插件代码和合成数据以 [MIT License](./LICENSE) 开源。项目由社区独立开发，与 DeepSeek 无官方隶属关系。截图中的宿主界面和商标归各自权利人所有。
+本插件源自 [Research Agent](https://github.com/wwwsdg980/research-agent-showcase) 的影像工作流。仓库中的插件代码和合成示例采用 [MIT 许可](./LICENSE)。项目由第三方独立开发，与 DeepSeek 无官方隶属关系。截图中的宿主界面和商标归各自权利人所有。

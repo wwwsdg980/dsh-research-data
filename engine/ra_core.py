@@ -23,15 +23,29 @@ MAX_DATA_BYTES = 256 * 1024**2
 MASK_TOKENS = {"mask", "masks", "seg", "segmentation", "segmentations", "label",
                "labels", "roi", "rois", "dseg", "labelstr", "annotation", "annotations",
                "勾画", "标注", "分割", "掩膜"}
+CANDIDATE_WORDS = {"瘤体", "病灶", "肿瘤", "瘤周", "tumor", "tumour", "lesion",
+                   "contour", "轮廓", "靶区"}
 COLLECTION = MASK_TOKENS | {"image", "images", "img", "imgs", "imagestr", "imagests",
                             "scans", "dicom", "nifti", "影像", "图像", "原图"}
 MODALITIES = {"T1", "T1C", "T1CE", "T2", "T2F", "FLAIR", "DWI", "ADC", "CT",
               "PET", "SWI", "PD", "T2STAR", "MRA", "DCE", "MR", "MRI"}
 ALIASES = {"T1W": "T1", "T2W": "T2", "T1WCE": "T1CE"}
-CASE_PATTERN = re.compile(r"^(?:(?:case|subject|patient|sub)[-_]?[a-z0-9]+|[a-z]{0,5}\d+)$", re.I)
-CASE_PREFIX = re.compile(r"^((?:sub|subject|patient|case)[-_]?[a-z0-9]+|[a-z]{0,5}\d+)(?=[-_. ]|$)", re.I)
+PHASES = {word: phase for phase, terms in {
+    "arterial": ("动脉", "动脉期", "arterial"),
+    "venous": ("静脉", "静脉期", "venous"),
+    "portal": ("门脉", "门脉期", "门静脉期", "portal"),
+    "plain": ("平扫", "平扫期", "plain", "noncontrast"),
+    "delayed": ("延迟", "延迟期", "delayed"),
+}.items() for word in terms}
+_CASE = r"(?:(?:case|subject|patient|sub)[-_]?[a-z0-9]+|(?:[a-z]{1,12}[-_.]?)?\d+)"
+CASE_PATTERN = re.compile(rf"^{_CASE}$", re.I)
+CASE_PREFIX = re.compile(rf"^({_CASE})(?=[-_. ]|$)", re.I)
+_ID_IN_FILENAME = re.compile(rf"(?:^|[-_. ])({_CASE})(?=[-_. ]|$)", re.I)
 CENTER_PATTERN = re.compile(r"^(?:(?:center|centre|site|hospital|institution)[-_ ]?.*|(?:中心|医院|院区).*)$", re.I)
-TIMEPOINT = re.compile(r"^(?:ses|session|visit|tp|timepoint)[-_]?[a-z0-9]+$", re.I)
+_VISIT = (r"(?:(?:session|ses|visit|tp|timepoint)[-_]?[a-z0-9]+|术前|术后|"
+          r"(?:pre|post)[-_]?op(?:erative)?|(?:19|20)\d{2}[-_.]?(?:0[1-9]|1[0-2])[-_.]?(?:0[1-9]|[12]\d|3[01]))")
+TIMEPOINT = re.compile(rf"^{_VISIT}$", re.I)
+_VISIT_IN_FILENAME = re.compile(rf"(?:^|[-_. ])({_VISIT})(?=[-_. ]|$)", re.I)
 NIFTI_SUFFIX = (".nii", ".nii.gz")
 UID_FOLDER = re.compile(r"[012](?:\.[0-9]+){3,}")
 
@@ -95,6 +109,62 @@ def tokens(stem: str) -> list[str]:
     return [t for t in re.split(r"[_\-. ]+", stem.casefold()) if t]
 
 
+def role_word(term):
+    """Only a complete distance-qualified ROI token can match the general term."""
+    return "瘤周" if re.fullmatch(r"瘤周[0-9]+(?:mm|毫米)", term) else term
+
+
+def role_words(stem):
+    words = set(tokens(stem))
+    return words | {role_word(word) for word in words}
+
+
+def file_visits(stem):
+    """Separate study dates and visits even when recorded only in a filename."""
+    return tuple(visit_key(m[1]) for m in _VISIT_IN_FILENAME.finditer(stem))
+
+
+def visit_key(value):
+    return re.sub(r'[-_.]', '', value.casefold())
+
+
+def file_subjects(stem, aliases=ALIASES):
+    """Keep explicit IDs even after a sequence name. Slice/version numbers alone are ambiguous."""
+    return {m[1].casefold() for m in _ID_IN_FILENAME.finditer(stem)
+            if not m[1].isdigit() and not TIMEPOINT.fullmatch(m[1])
+            and not modality(m[1], aliases=aliases)}
+
+
+def filename_id(stem, aliases=ALIASES, mask_tokens=MASK_TOKENS, extra=()):
+    """Retain the entire identifier up to a known file role, sequence or visit."""
+    boundary = _VISIT_IN_FILENAME.search(stem)
+    prefix = stem[:boundary.start()] if boundary else stem
+    for part in re.finditer(r"[^-_. ]+", prefix):
+        term = part[0].casefold()
+        if (term in COLLECTION or term in mask_tokens or role_word(term) in mask_tokens or term in PHASES or
+                (part.start() and part.end() == len(prefix) and role_word(term) in CANDIDATE_WORDS) or
+                term in {"volume", "original", "raw", "restored", "scan"} or
+                modality(term, extra, aliases)):
+            prefix = prefix[:part.start()].rstrip("-_. ")
+            break
+    return prefix
+
+
+def acquisition(rel, series_description="", *, mapped=()):
+    """Resolve a named phase, without treating it as a modality or a patient ID."""
+    path = PurePosixPath(rel)
+    words = [p.casefold() for p in path.parent.parts]
+    if path.name.lower().endswith(NIFTI_SUFFIX):
+        words.extend(tokens(path.name))
+    if series_description:
+        description = re.sub(r"portal[ _-]+venous", "portal", series_description, flags=re.I)
+        words.extend(tokens(description))
+    phases = {PHASES[w] for w in words if w in PHASES}.union(mapped)
+    if len(phases) > 1:
+        return "conflict"
+    return next(iter(phases), "")
+
+
 def modality(text: str, extra=(), aliases=ALIASES) -> str:
     hints = {aliases.get(x.upper(), x.upper()) for x in tokens(text)}
     known = MODALITIES.union(extra) & hints
@@ -107,8 +177,11 @@ def folder_series_identity(rel: str):
     folder = p.parent.name
     if not re.match(r"^[A-Za-z]{1,5}[0-9]{2,5}(?![0-9])", folder) or folder.upper() in MODALITIES or TIMEPOINT.fullmatch(folder):
         return None
-    number = re.match(r"^([0-9]{6,})[_-](?=[A-Za-z])", p.name)
-    if number and p.name.lower().endswith(NIFTI_SUFFIX):
+    if not p.name.lower().endswith(NIFTI_SUFFIX):
+        return None
+    stem = re.sub(r"\.nii(?:\.gz)?$", "", p.name, flags=re.I)
+    number = re.match(r"^([0-9]{6,})[_.-](?=[A-Za-z])", stem)
+    if number:
         return p.parent.as_posix(), number[1]
     return None
 
@@ -129,13 +202,15 @@ def describe(rel: str, extra=(), *, aliases=ALIASES, mask_tokens=MASK_TOKENS):
     stem = re.sub(r"\.(nii(?:\.gz)?|dcm|dicom)$", "", parts[-1], flags=re.I)
     names = tokens(stem)
     folders = parts[:-1]
-    is_mask = bool(set(names) & mask_tokens) or any(
+    mask_words = {t for t in names if t in mask_tokens or role_word(t) in mask_tokens}
+    is_mask = bool(mask_words) or any(
         d.casefold() in mask_tokens for d in folders)
-    key = "_".join(t for t in names if t not in mask_tokens | {"restored"})
+    key = "_".join(t for t in names if t not in mask_words | {"restored"})
     mod = modality(stem, extra, aliases)
     if not mod:
         mod = next((m for d in reversed(folders) if (m := modality(d, extra, aliases))), "")
     path = [d for d in folders if d.casefold() not in COLLECTION and d.casefold() not in mask_tokens
+            and d.casefold() not in PHASES
             and d.upper() not in MODALITIES.union(extra) and d.upper() not in aliases]
     # Keep an explicit site or enclosing cohort to avoid merging repeated IDs.
     # A leading one-digit class can itself look like a case. Only extend it
@@ -144,9 +219,10 @@ def describe(rel: str, extra=(), *, aliases=ALIASES, mask_tokens=MASK_TOKENS):
                    and CASE_PATTERN.fullmatch(path[1]) and not TIMEPOINT.fullmatch(path[1]))
     visits = [d for d in path if TIMEPOINT.fullmatch(d)]
     path = [d for d in path if d not in visits]
-    idx = 1 if class_child else next((i for i, d in enumerate(path) if CASE_PATTERN.fullmatch(d)), None)
-    prefix = CASE_PREFIX.match(stem)
-    case_hint = prefix[1] if prefix and not modality(prefix[1], extra, aliases) else ""
+    idx = 1 if class_child else next((i for i, d in enumerate(path)
+                                     if CASE_PATTERN.fullmatch(d) and not CENTER_PATTERN.fullmatch(d)), None)
+    first = filename_id(stem, aliases, mask_tokens, extra)
+    case_hint = first if CASE_PATTERN.fullmatch(first) and not modality(first, extra, aliases) else ""
     if idx is not None:
         group = path[:idx + 1]
         if case_hint and case_hint.casefold() != group[-1].casefold():
@@ -159,7 +235,6 @@ def describe(rel: str, extra=(), *, aliases=ALIASES, mask_tokens=MASK_TOKENS):
             group = path[:2] if CENTER_PATTERN.fullmatch(path[0]) else path[:1]
         else:
             # Flat collections can still be matched by an explicit non-modality stem.
-            first = re.split(r"[_\-. ]+", stem)[0]
             group = [first] if (first and first.casefold() not in COLLECTION
                                 and first.casefold() not in mask_tokens and not modality(first, extra, aliases)) else []
     return "/".join(group + visits) if group else "未分组", mod, is_mask, key
@@ -210,8 +285,6 @@ def open_volume(path, max_voxels, max_bytes):
             size = math.prod(shape)
             if len(shape) != 3 or min(shape) <= 0 or dtype.kind not in "iuf":
                 raise _VolumeError("仅支持三维标量影像。")
-            if size > max_voxels or size * dtype.itemsize > max_bytes:
-                raise VolumeLimitError("超过单体积读取上限，未核验像素，请单独复核。")
             offset = float(header["vox_offset"])
             if not n + 4 <= offset <= 8 * 1024**2 or not offset.is_integer():
                 raise _VolumeError("像素数据偏移异常。")
@@ -221,6 +294,8 @@ def open_volume(path, max_voxels, max_bytes):
             affine = np.asarray(header.get_best_affine(), dtype=float)
             if not np.isfinite(affine).all() or abs(np.linalg.det(affine[:3, :3])) < 1e-12:
                 raise _VolumeError("空间变换矩阵无效。")
+            if size > max_voxels or size * dtype.itemsize > max_bytes:
+                raise VolumeLimitError("超过单体积读取上限，未核验像素，请单独复核。")
             yield Volume(shape, spacing, header, affine), source, int(offset)
     except _VolumeError:
         raise

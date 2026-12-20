@@ -82,3 +82,15 @@ if __name__ == "__main__":
             sparse = nib.Nifti1Image(values[:, :, ::-1], original.affine @ flip)
             sparse.header.set_xyzt_units("mm")
             nib.save(sparse, folder / "sparse_mask.nii.gz")
+            # These binary files have no confirmed Mask role. Keep their
+            # foreground on different slices so every switch is observable.
+            for name, z in (("瘤体", 0), ("瘤周5mm", 2)):
+                pixels = np.asanyarray(original.dataobj).copy()
+                pixels[:, :, np.arange(3) != z] = 0
+                candidate = nib.Nifti1Image(pixels, original.affine)
+                candidate.header.set_xyzt_units("mm")
+                nib.save(candidate, folder / f"{name}.nii.gz")
+        elif i == 1:
+            # Same shape and a matching local name, but the origin differs.
+            shifted = nib.load(folder / "shifted_mask.nii.gz")
+            nib.save(shifted, folder / "瘤体.nii.gz")
