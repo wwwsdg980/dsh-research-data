@@ -27,7 +27,7 @@ const phases = ['arterial','venous']
 const overlapEvidence={mixed:'患者编号与另一组病例目录相同',patient:'患者编号相同',folder:'病例目录编号相同',study:'检查 UID 相同',series:'序列 UID 相同'}
 const containsBoth = set => phases.every(p=>set.has(p))
 export function validPair(c,i,m) {
-  if(!i || !m || !validImage(i) || c.absent || c.identityConflict || c.issues.some(x=>x.code==='unclassified')) return false
+  if(!i || !m || !validImage(i) || c.absent || c.sourceConflict || c.identityConflict || c.issues.some(x=>x.code==='unclassified')) return false
   if(!m.labels?.length || m.nonzero===0 || m.overLimit || m.phaseConflict ||
       (m.phase && i.phase && m.phase!==i.phase) || (m.studyKey && i.studyKey && m.studyKey!==i.studyKey)) return false
   return i.format==='DICOM' ? m.state==='dicom' && m.dicomImage===i.path : m.state==='ok' && m.image===i.path
@@ -53,7 +53,7 @@ export function assessCase(c) {
   }
   c.usableImage=false
   c.verifiedPair=false
-  const eligible=!c.identityConflict && !c.absent && !c.issues.some(i=>i.code==='unclassified')
+  const eligible=!c.identityConflict && !c.sourceConflict && !c.absent && !c.issues.some(i=>i.code==='unclassified')
   for(const i of c.images) {
     if (!eligible || !validImage(i)) continue
     c.usableImage=true
@@ -84,7 +84,7 @@ export function assessCase(c) {
 function addIssue(c,code,message) {
   if (!c.issues.some(i=>i.code===code)) c.issues.push({code,message})
 }
-export function annotateInventory(cases,layout,groups) {
+export function annotateInventory(cases,layout,groups,splitFolders) {
   const samePatient=new Map(), splitIds=new Map(), folders=new Map(), dicomIds=new Map()
   function record(map,key,row) {
     if(!key)return
@@ -98,7 +98,7 @@ export function annotateInventory(cases,layout,groups) {
     splitIds.get(k).rows.add(row)
   }
   const splitLevel=layout?.splitLevel
-  const names=groups?.find(g=>g.level===splitLevel)?.names ?? []
+  const names=splitFolders ?? groups?.find(g=>g.level===splitLevel)?.names ?? []
   const assigned=new Map(names.map((value,i)=>[value,layout?.splitOrder?.[i]]))
   for(const c of cases) {
     assessCase(c)
@@ -106,7 +106,8 @@ export function annotateInventory(cases,layout,groups) {
     const parts=c.id.split('/')
     if(splitLevel) {
       const key=parts[splitLevel-1]
-      c.split=assigned.get(key) ?? splitAliases.get(key?.toLowerCase())
+      c.split=assigned.get(key) ?? (layout.splitOrder ? undefined : splitAliases.get(key?.toLowerCase()))
+      if(!c.split && layout.splitOrder)addIssue(c,'split_unconfirmed','当前目录不在已确认的数据划分中，请核对后指定。')
     }
     if (c.patientKey && !c.identityConflict) {
       if (!samePatient.has(c.patientKey)) samePatient.set(c.patientKey,[])

@@ -49,7 +49,7 @@ test('no tool context, passive paths, code requests or unrelated chat can activa
   assert.equal(imagingIntent(message('把这批数据整理到右栏'),'draft').kind,'draft')
 })
 
-function fixture(){
+function fixture(management){
   const listeners={},definitions=new Map(),disposers=[]
   let guard,provider,stage,approvals=0
   const root=fileURLToPath(new URL('../demo-data/',import.meta.url))
@@ -76,7 +76,7 @@ function fixture(){
     }
     return {session:{id,header:{}},ctx:{tools}}
   }
-  const catalog={stage:()=>stage,activeRoot:()=>root}
+  const catalog={stage:()=>stage,activeRoot:()=>root,...management}
   registerImagingSkill(ctx)
   const turns=registerImagingTurns(ctx,catalog)
   registerTools(ctx,catalog,turns)
@@ -252,4 +252,98 @@ test('even late model discovery of a what-if keeps other tools out and cannot pu
   assert.equal(f.guard(f.exec(a,'simulate_imaging_data')),undefined)
   f.finish(a)
   assert.equal(f.guard(f.exec(a,'pwsh')),undefined)
+})
+
+test('one explicit source and a later user decision are required across management turns',async()=>{
+  const calls=[]
+  const f=fixture({
+    changeId:()=> 'host-issued',
+    async manage(req) {
+      calls.push(req)
+      return {total:4,shown:2,pass:2,miss:0,review:0,datasetVersion:1,
+        changeState:'resultsPreview',incomingResults:3,externalResults:0,
+        cohortCounts:[{position:1,shown:2,projected:3,blocked:false,projectedBlocked:false,name:'secret'}],
+        name:'secret',sources:[{root:f.root}],privateId:'a-private-id'}
+    }
+  })
+  const a=f.agent('library')
+  const manage=args=>f.call(a,'manage_imaging_dataset',args)
+  const start=(text,n)=>f.start(a,text,n)
+  const visible=()=>a.ctx.tools.getAll().map(d=>d.name)
+  assert.deepEqual(request(directory),{kind:'open',target:directory})
+  start('打开已保存的数据集「实验甲」。',1)
+  assert.deepEqual(visible(),['manage_imaging_dataset'])
+  await assert.rejects(manage({action:'open',name:'另一个数据集'}),/本轮/)
+  const opened=await manage({action:'open',name:'实验甲'})
+  assert.doesNotMatch(JSON.stringify(opened),/a-private-id|secret|demo-data/)
+  assert.equal(typeof calls[0].permission,'function')
+  f.setStage('report')
+  const source=path.resolve(f.root,'P001')
+  start('登记外部分割结果 “'+source+'”，工具是演示，版本 3。先不要应用。',2)
+  assert.deepEqual(visible(),['manage_imaging_dataset'])
+  await assert.rejects(manage({action:'compareResults',path:f.root}),/参数/)
+  await assert.rejects(manage({action:'compare'}),/compareResults/)
+  await assert.rejects(manage({action:'compareResults',method:'未声明'}),/本轮/)
+  await assert.rejects(manage({action:'compareResults',stripLevels:1}),/层级/)
+  const res=await manage({action:'compareResults',method:'演示',modelVersion:'3'})
+  assert.equal(res.changeState,'resultsPreview')
+  assert.equal(res.cohortCounts[0].projected,3)
+  assert.equal(calls.at(-1).root,source)
+  assert.equal(calls.at(-1).kind,'result')
+  await assert.rejects(manage({action:'applyChanges'}))
+  for(const [i,text] of ['先别应用更新','我不确认应用刚才的补交','只想知道怎么应用更新','取消比较','如果应用刚才变化会剩多少组？'].entries()){
+    start(text,i+3)
+    await assert.rejects(manage({action:'applyChanges'}),undefined,text)
+  }
+  assert.equal(calls.length,2)
+  start('确认应用这次补交。',9)
+  await manage({action:'applyChanges'})
+  assert.equal(calls.at(-1).changeId,'host-issued')
+  assert.equal(calls.at(-1).action,'apply')
+  await assert.rejects(manage({action:'applyChanges'}))
+  await assert.rejects(manage({action:'reviewResult'}),/类型|可选值/)
+  start('取消比较',10)
+  await manage({action:'cancelChanges'})
+  assert.equal(calls.at(-1).action,'discard')
+  f.dispose()
+})
+
+test('a model cannot persist a hypothetical or grant itself access to a different source',async()=>{
+  const f=fixture({async manage(){throw Error('unexpected write')}})
+  const a=f.agent('permissions')
+  const submit=(text,args,n)=>{f.start(a,text,n);return f.call(a,'manage_imaging_dataset',args)}
+  f.setStage('report')
+  await assert.rejects(submit('如果只有T2，会有多少组？',{action:'freeze'},1),/试算/)
+  await assert.rejects(submit('先别保存当前数据集。',{action:'save'},2),/明确/)
+  await assert.rejects(submit('固定当前队列',{action:'saveCohort',name:'任意名称'},3),/本轮/)
+  await assert.rejects(submit('请比较补交 "'+path.dirname(path.resolve(f.root))+'"',{action:'compare'},4))
+  assert.equal(f.approvals(),1)
+  f.dispose()
+})
+
+test('metadata after an unquoted delivery directory is not part of the path',()=>{
+  const bind=text=>imagingIntent(message(text),'report')
+  for(const end of ['，工具为演示算法，版本 2.1',' 处理工具是模型甲','，模型版本 3','，请先比较变化。','，先别更新。']){
+    assert.deepEqual(bind('登记外部分割结果 '+directory+end),{kind:'delivery',target:directory},end)
+  }
+  for(const name of ['算法，工具箱','B 版本资料','比较，版本归档']){
+    const target=directory+'\\'+name
+    assert.deepEqual(bind('登记外部分割结果 '+target),{kind:'delivery',target})
+  }
+})
+
+test('switching saved datasets never creates a new one and a study request cannot save a directory',async()=>{
+  const calls=[]
+  const f=fixture({async manage(req){calls.push(req);return {total:4,shown:2,pass:2,miss:0,review:0,datasetVersion:1}}})
+  const a=f.agent('reopen')
+  const manage=args=>f.call(a,'manage_imaging_dataset',args)
+  f.setStage('report')
+  f.start(a,'打开已保存的数据集「随访」，看当前还剩多少组。',1)
+  await assert.rejects(manage({action:'save',name:'随访'}),/只允许/)
+  await manage({action:'open',name:'随访'})
+  f.start(a,'按类别保存当前研究条件为队列「分组」。',2)
+  await assert.rejects(manage({action:'save',name:'分组'}),/saveCohort/)
+  await manage({action:'saveCohort',name:'分组'})
+  assert.deepEqual(calls.map(c=>c.action),['open','saveCohort'])
+  f.dispose()
 })

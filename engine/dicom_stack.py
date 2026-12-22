@@ -9,7 +9,8 @@ import warnings
 
 import numpy as np
 
-from ra_core import GRID_TOLERANCE_MM, ensure_unlinked, member, series_scope
+from ra_core import GRID_TOLERANCE_MM, VirtualRoot, ensure_unlinked, member, series_scope
+from pathlib import PurePosixPath
 
 HEADER = ["Modality", "SeriesInstanceUID", "SeriesNumber", "SeriesDescription",
           "Rows", "Columns", "NumberOfFrames", "SamplesPerPixel", "PhotometricInterpretation",
@@ -194,7 +195,7 @@ def make_stack(root, uid, frames):
         raise ViewError("所有切片的像素数据缺失或不完整，仅显示序列头。")
     key = digest(str(root), uid, image, ordered)
     stack = Stack(key, uid, ordered, (*first.size, len(frames)), (*first.spacing, dz), affine, issue, unavailable)
-    _STACKS[(root, image, key)] = stack
+    _STACKS[(str(root), image, key)] = stack
     while len(_STACKS) > 12:
         _STACKS.popitem(last=False)
     return stack
@@ -203,17 +204,21 @@ def make_stack(root, uid, frames):
 def recover_stack(root, image, key):
     """An idle worker can be restarted. Rebuild just this folder and verify the scan digest."""
     target = member(root, image)
-    cache_key = root, image, key
+    cache_key = str(root), image, key
     if cache_key in _STACKS:
         _STACKS.move_to_end(cache_key)
         return _STACKS[cache_key]
     try:
         uid = header(target)[0]
         frames = []
-        for path in sorted(target.parent.iterdir()):
-            if path.suffix.lower() not in ("", ".dcm", ".dicom", ".ima"):
-                continue
-            rel = path.relative_to(root).as_posix()
+        if isinstance(root, VirtualRoot):
+            parent = PurePosixPath(image).parent
+            siblings = sorted(p for p, item in root.members.items()
+                              if item['format'] == 'DICOM' and PurePosixPath(p).parent == parent)
+        else:
+            siblings = [path.relative_to(root).as_posix() for path in sorted(target.parent.iterdir())
+                        if path.suffix.lower() in ("", ".dcm", ".dicom", ".ima")]
+        for rel in siblings:
             try:
                 file = member(root, rel)
                 if not signature(file)[0]:

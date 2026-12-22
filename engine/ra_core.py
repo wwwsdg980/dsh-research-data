@@ -67,7 +67,42 @@ def ensure_unlinked(p: Path):
     return info
 
 
+def file_stamp(path):
+    info = ensure_unlinked(path)
+    # Decimal strings avoid rounding nanoseconds and large inodes in JavaScript.
+    return [str(info.st_size), str(info.st_mtime_ns), str(info.st_ino)]
+
+
+class VirtualRoot:
+    """One logical namespace over previously authorized, non-overlapping roots."""
+    def __init__(self, sources, files, tree_hash):
+        self.sources = sources
+        self.tree_hash = tree_hash
+        self.members = {}
+        for item in files:
+            if item.get('status') not in ('active', 'result') or item['format'] == 'table':
+                continue
+            key = item['logical']
+            if key in self.members or item['source'] not in sources:
+                raise ValueError('逻辑索引存在重复引用或未知来源。')
+            self.members[key] = item
+
+    def __str__(self):
+        return str(next(iter(self.sources.values())))
+
+    def resolve_member(self, rel):
+        item = self.members.get(rel)
+        if not item:
+            raise ValueError('文件不在当前数据集索引内。')
+        file = member(self.sources[item['source']], item['path'])
+        if file_stamp(file) != item['stamp']:
+            raise ValueError('数据集文件已变化，请先比较更新。')
+        return file
+
+
 def check_root(root: Path) -> Path:
+    if isinstance(root, VirtualRoot):
+        return root
     try:
         path = Path(root)
         if ".." in path.parts:
@@ -95,6 +130,8 @@ def member(root: Path, rel: str) -> Path:
     ):
         raise ValueError("仅支持数据目录内的相对路径。")
     try:
+        if isinstance(root, VirtualRoot):
+            return root.resolve_member(rel)
         path = root
         for part in rel.split("/"):
             path /= part

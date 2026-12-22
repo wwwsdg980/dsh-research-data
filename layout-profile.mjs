@@ -125,25 +125,39 @@ function parse(file) {
       dirs[i]={words:['CASE']}
     }
   }
-  return {path,dirs,name,id,dicom}
+  return {path,dirs,name,id,dicom,stem,usable:!file.sidecar&&!file.zeroByte}
 }
 
 function levelStats(level) {
-  return {level,distinct:new Set(),groups:new Map(),files:0,directFiles:0,caseHints:0,uidHints:0,
+  return {level,distinct:new Set(),groups:new Map(),branches:new Map(),files:0,directFiles:0,caseHints:0,uidHints:0,
     siteHints:0,timeHints:0,classHints:0,sequenceHints:0,maskHints:0,imageHints:0,phaseHints:0,splitHints:0}
 }
 
 const DICOM=1, NIFTI=2, ARTERIAL=4, VENOUS=8
-function summarizeLevel(row) {
+const BASE_HINT=16, MASK_HINT=32, STEM_MATCH=64, MULTIPLE_CHILDREN=128
+// Prefixes, child names and subject stems stay local. A repeated layout
+// helps select a grouping hypothesis. It is never a pairing decision.
+function summarizeLevel({branches,...row}) {
   let mixedGroups=0,niftiOnlyGroups=0,dicomOnlyGroups=0,dualPhaseGroups=0
+  let imageAndMaskHints=0,stemMatches=0,branchedGroups=0,repeatedBranches=0
+  const seen=new Map()
+  for(const children of branches.values()){
+    if(children.size<2)continue
+    const shape=JSON.stringify([...children].sort())
+    seen.set(shape,(seen.get(shape)||0)+1)
+  }
+  for(const count of seen.values())if(count>1)repeatedBranches+=count
   for (const flags of row.groups.values()) {
+    if ((flags & (BASE_HINT|MASK_HINT))===(BASE_HINT|MASK_HINT)) imageAndMaskHints++
+    if (flags & STEM_MATCH)stemMatches++
+    if (flags & MULTIPLE_CHILDREN)branchedGroups++
     if ((flags & (DICOM|NIFTI))===(DICOM|NIFTI)) mixedGroups++
     else if (flags & DICOM) dicomOnlyGroups++
     else niftiOnlyGroups++
     if ((flags & (ARTERIAL|VENOUS))===(ARTERIAL|VENOUS)) dualPhaseGroups++
   }
   return {...row,distinct:new Set([...row.distinct].map(fold)).size,groups:row.groups.size,
-    mixedGroups,niftiOnlyGroups,dicomOnlyGroups,dualPhaseGroups}
+    mixedGroups,niftiOnlyGroups,dicomOnlyGroups,dualPhaseGroups,imageAndMaskHints,stemMatches,branchedGroups,repeatedBranches}
 }
 
 function collect(row,levels,candidates) {
@@ -154,6 +168,9 @@ function collect(row,levels,candidates) {
       seen.set(token.word,(seen.get(token.word)||0)|location)
     }
   }
+  const symbols=dirs.flatMap(d=>d.words).concat(name.words)
+  const mask=!dicom && symbols.some(w=>w==='MASK'||hints.get(w.word)==='mask')
+  const base=dicom || (!mask && symbols.some(w=>w==='IMAGE'||modalities.has(w)))
   let prefix=''
   for (let i=0;i<dirs.length;i++) {
     const {words}=dirs[i]
@@ -168,6 +185,19 @@ function collect(row,levels,candidates) {
     const child=dirs[i+1]?.words
     if (child?.length===1 && child[0]==='ARTERIAL') flags|=ARTERIAL
     if (child?.length===1 && child[0]==='VENOUS') flags|=VENOUS
+    if(row.usable) {
+      if(base)flags|=BASE_HINT
+      if(mask)flags|=MASK_HINT
+      const directory=fold(path[i])
+      if(!dicom && (row.stem===directory || (row.stem.startsWith(directory) && /[-._ ]/.test(row.stem[directory.length]))))
+        flags|=STEM_MATCH
+      if(child) {
+        let values=r.branches.get(prefix)
+        if(!values)r.branches.set(prefix,values=new Set())
+        values.add(fold(path[i+1]))
+        if(values.size>=2)flags|=MULTIPLE_CHILDREN
+      }
+    }
     r.groups.set(prefix,(r.groups.get(prefix)||0)|flags)
     r.files++
     if (i===dirs.length-1) r.directFiles++

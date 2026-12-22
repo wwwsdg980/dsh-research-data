@@ -108,9 +108,9 @@ export async function safeRoot(root,sub=''){
   return target
 }
 
-export function createService(ctx,engine=worker()){
+export function createService(ctx,engine=worker(),options={}){
   const picked=new Map(), scans=new Map()
-  const catalog=createCatalog(engine,safeRoot,DEMO)
+  const catalog=createCatalog(engine,safeRoot,DEMO,options)
   const reg=()=>ctx.get('workspaceRegistry')
   const picker=()=>ctx.get('directoryPicker')?.capability()
   const remember=(m,v)=>{if(m.size>=12)m.delete(m.keys().next().value);const key=randomUUID();m.set(key,v);return key}
@@ -122,6 +122,10 @@ export function createService(ctx,engine=worker()){
     return safeRoot(workspace.path,sub)
   }
   async function call(method,p={},signal) {
+    if(method==='sessionDataset') {
+      check(!Object.hasOwn(p,'root')&&!Object.hasOwn(p,'permission'),'请从本机选择来源。')
+      if(p.action==='stage' && p.source)p={...p,root:await rootFor(p.source,p.sub??'')}
+    }
     if (method.startsWith('session')) return catalog.rpc(method,p,signal)
     if(method==='sources'){
       return {native:picker()?.kind==='native',items:(reg()?.list()??[]).map(w=>({id:w.id,title:w.title||path.basename(w.path),path:w.path}))}

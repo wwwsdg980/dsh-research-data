@@ -17,7 +17,7 @@ import stat
 import warnings
 import numpy as np
 
-from ra_core import (NIFTI_SUFFIX, TIMEPOINT, VolumeLimitError, check_grid, check_root, crop_offset,
+from ra_core import (NIFTI_SUFFIX, TIMEPOINT, VirtualRoot, VolumeLimitError, check_grid, check_root, crop_offset,
                      describe, ensure_unlinked, folder_series_identity, labels_of, load_volume, member,
                      series_scope)
 from review_pool import review_cases
@@ -104,6 +104,9 @@ def _paths(root, counts, manifest=None, digest=None, empty=None, sidecars=None):
 
 
 def _inventory(root, manifest=None, *, fingerprint=False, empty=None, sidecars=None):
+    if isinstance(root, VirtualRoot):
+        from source_index import inventory
+        return inventory(root, empty, sidecars)
     counts = Counter()
     digest = hashlib.sha256() if fingerprint else None
     files = list(_paths(root, counts, manifest, digest, empty, sidecars))
@@ -217,6 +220,8 @@ def _series_rows(root, paths, problems, case, local_identity, rules):
                 raise ViewError("暂不支持 DICOM SEG 或 RTSTRUCT。")
             stack = make_stack(root, uid, frames[uid])
             stacks[row["path"]] = stack
+            if isinstance(root, VirtualRoot):
+                row["slices"] = [rel for rel, _ in stack.frames]
             row.update(previewable=True, stackKey=stack.key, shape=list(stack.shape),
                        spacing=list(stack.spacing), previewIssue=stack.issue, unavailableCount=len(stack.unavailable))
         except ViewError as exc:
@@ -589,7 +594,7 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra, *, des
 
 def scan(root: Path, required: list[str], mask_for: str, expected: list[str] | None = None,
          choices: dict | None = None, manifest=None, layout=None, expected_layout_hash=None, progress=None,
-         reviewable=False, local_identity=False):
+         reviewable=False, local_identity=False, case_cache=None, replay_layout=False, record_evidence=False):
     root = check_root(root)
     required = list(dict.fromkeys(s.strip().upper() for s in required if s.strip()))
     mask_for = mask_for.strip().upper()
@@ -603,11 +608,13 @@ def scan(root: Path, required: list[str], mask_for: str, expected: list[str] | N
     rules = Layout(layout) if layout is not None else None
     groups, used, descriptors = defaultdict(list), set(), {}
     empty, sidecars = set(), {}
-    files, counts, fingerprint = _inventory(root, manifest, fingerprint=expected_layout_hash is not None,
+    files, counts, fingerprint = _inventory(root, manifest, fingerprint=record_evidence or expected_layout_hash is not None,
                                              empty=empty, sidecars=sidecars)
     if expected_layout_hash is not None and expected_layout_hash != fingerprint:
         raise ValueError("影像目录已变化，请重新探查后再整理。")
-    if rules:
+    # A stored scope can temporarily have no members after a withdrawal.
+    # New rules still need a concrete match before the host accepts them.
+    if rules and not (replay_layout and isinstance(root, VirtualRoot)):
         rules.validate_matches(files, empty)
     # Only infer a second numbering system if every volume in this directory
     # carries the same long numeric prefix. Never combine separate directories.
@@ -673,6 +680,9 @@ def scan(root: Path, required: list[str], mask_for: str, expected: list[str] | N
             if len(roles) == 2:
                 before[cid] = _case_digest(root, entries)
     reviewer = partial(_review, descriptors=descriptors, empty=empty, rules=rules, local_identity=local_identity)
+    if case_cache is not None:
+        from dataset_scan import cached_reviewer
+        reviewer = cached_reviewer(reviewer, root, groups, case_cache, layout, required, mask_for)
     cases = review_cases(root, ids, groups, required, mask_for, choices, used, extra,
                          reviewer, _new_case, _issue, progress)
     for item in cases:
@@ -719,5 +729,6 @@ def scan(root: Path, required: list[str], mask_for: str, expected: list[str] | N
         notes.append("DICOM 按序列头清点，打开序列时读取像素。课题必需模态仍按 NIfTI 核对。")
     if not groups:
         notes.append("未发现支持的影像文件，请检查目录和文件格式。")
-    return {"cases": cases, "fileCount": counts["NIfTI"] + counts["DICOM"], "warnings": notes,
+    return {**({"inventoryHash": fingerprint} if record_evidence else {}),
+            "cases": cases, "fileCount": counts["NIfTI"] + counts["DICOM"], "warnings": notes,
             **_companions(sidecars, counts)}

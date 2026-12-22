@@ -258,7 +258,8 @@ function issueMatches(c,code,b) {
     // Explicit rosters can include expected cases that have not arrived.
     // Preserve that table view separately from received-only coverage.
     case 'has_label': return labeled(c)
-    case 'missing_label': return received(c) && !!c.tableLabels?.length && !labeled(c)
+    case 'missing_label': return received(c) && !!c.tableLabels?.length && !labeled(c) &&
+      (!c.labelConflicts?.length || has(c,'missing_label'))
     case 'unmatched_table': return received(c) && !c.tableLabels?.length
     case 'complete_modalities': return covered(c,b.config.required)
     case 'missing_observed': return inventoryCase(c) && !covered(c,b.observed)
@@ -277,7 +278,7 @@ const reasons={
   split:'数据划分不符',study:'不能确定属于同次检查',separate:'动静脉期分别来自不同检查',
   phase:'缺少可用的指定期相影像',role:'疑似标注，文件用途待确认',conflict:'患者编号冲突',
   issue:'不符合指定检查条件',source:'来源分组不符',directory:'目录标签不符',query:'编号不匹配',
-  missing:'整组未收',unknown:'未能确定病例归属',noTable:'未匹配病例表记录',noField:'指定字段未填写',
+  missing:'整组未收',unknown:'未能确定病例归属',noTable:'未匹配病例表记录',noField:'指定字段未填写',disputed:'指定字段有冲突',
   noNifti:'没有可核对的 NIfTI 资料',hasImage:'已检出该序列影像',image:'未检出该序列影像',
   unreadable:'影像无法读取',noMask:'未检出对应标注',empty:'标注无前景',invalid:'标注无法读取或校验失败',
   limit:'标注超过读取上限',geometry:'影像与标注网格不符',ambiguous:'影像与标注对应关系待确认',
@@ -327,6 +328,7 @@ function exclusion(c,f,b) {
   if (f.folderGroup) return c.folderGroup===f.folderGroup ? null : reasons.source
   if (f.directoryLabel) return b.byCase.get(c.id)===f.directoryLabel ? null : reasons.directory
   if (f.fields) {
+    if(c.labelConflicts?.includes(f.fields[0]))return reasons.disputed
     const present=c.tableLabels?.[b.data.labelFields.indexOf(f.fields[0])]
     return present===true ? null : present===false ? reasons.noField : reasons.noTable
   }

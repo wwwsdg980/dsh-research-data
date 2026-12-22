@@ -1,4 +1,4 @@
-"""Single-user, read-only JSON-lines worker. Receives its root only from the DSH host."""
+"""Host-only JSON-lines worker. Source files stay read-only, the local library is separate."""
 import sys
 import csv
 import io
@@ -11,7 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from scan import probe_layout, review_group, scan
 from preview import preview, review_preview
-from ra_core import check_root, ensure_unlinked
+from ra_core import check_root, ensure_unlinked, file_stamp, member
 
 ROSTER_ID_COLUMNS = ('case_id', '研究编号', '病例编号', 'id')
 ID_COLUMNS = ROSTER_ID_COLUMNS + ('patient_id',)
@@ -28,6 +28,7 @@ MAX_TOTAL_BYTES = 4 * MAX_EXTRA_BYTES
 class _TableEvidence:
     """Worker-local cells for checking conflicts and selecting binary columns."""
     id_column: str = ''
+    stamp: list = field(default_factory=list)
     values: dict = field(default_factory=dict)
 
     def binary_columns(self, fields):
@@ -73,6 +74,8 @@ def read_roster(root, name, label_column='', *, automatic=False, evidence=None, 
         raise ValueError("名单超过 5 MB，请仅保留研究编号列。")
     if candidate and (source.suffix.casefold() != '.csv' or info.st_size > MAX_EXTRA_BYTES):
         raise ValueError("仅核对小型 CSV。")
+    if evidence is not None:
+        evidence.stamp = file_stamp(source)
     book = None
     try:
         if source.suffix.lower() == '.xlsx':
@@ -254,8 +257,24 @@ def _match_csv(root, names, cases, notes):
 
 
 def run(arg, progress=None):
-    root = check_root(Path(arg['root']))
-    if not root.is_dir() or root.parent == root:
+    if arg['op'] == 'library':
+        from library import library
+        return library(arg)
+    if arg['op'] in ('sourceIndex', 'verifyMembers'):
+        from source_index import source_index, verify_members
+        return source_index(arg, progress) if arg['op'] == 'sourceIndex' else verify_members(arg)
+    if arg.get('sourceIndex') is not None:
+        from source_index import virtual_root
+        root = virtual_root(arg['sourceIndex'])
+        if arg['op'] == 'scan':
+            from dataset_scan import dataset_scan
+            return dataset_scan(root, arg, progress)
+        if arg['op'] == 'results':
+            from dataset_results import inspect_results
+            return inspect_results(root, arg)
+    else:
+        root = check_root(Path(arg['root']))
+    if isinstance(root, Path) and (not root.is_dir() or root.parent == root):
         raise ValueError("请选择具体的数据文件夹。")
     if arg['op'] == 'layout':
         return probe_layout(root)
@@ -278,13 +297,18 @@ def run(arg, progress=None):
     else:
         ids, fields, present = read_roster(root, name, column, evidence=evidence)
         is_roster = ids is not None
+    record = arg.get('recordEvidence') is True
     data = scan(root, arg.get('required', []), arg.get('maskFor', ''), ids if is_roster else None,
                 choices=arg.get('choices') or {}, manifest=name, layout=arg.get('layout'),
                 expected_layout_hash=arg.get('expectedLayoutHash'), progress=progress,
-                reviewable=arg.get('reviewable') is True, local_identity=local)
+                reviewable=arg.get('reviewable') is True, local_identity=local, record_evidence=record)
     if fallback:
         name, fields, present, evidence = _match_csv(root, fallback, data['cases'], notes)
         ids = list(present)
+    if record and name and evidence:
+        if evidence.stamp != file_stamp(member(root, name)):
+            raise ValueError('盘点时病例表发生变化，请重新盘点。')
+        data['tableStamp'] = evidence.stamp
     binary = evidence.binary_columns(fields) if local and evidence and fields else []
     data['manifestName'] = name
     data['isRoster'] = is_roster

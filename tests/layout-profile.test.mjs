@@ -236,3 +236,16 @@ test('large and deep synthetic batches bound template length, level depth, code 
   assert.ok(JSON.stringify(result.profile).length<10000)
   assert.deepEqual(buildLayoutProfile(files),result)
 })
+
+test('grouping evidence compares repeated branches and complete local stems without names',()=>{
+  const files=['PRIVATE-118','PRIVATE-119'].flatMap(id=>['topaz','copper'].flatMap(phase=>[
+    {format:'NIfTI',path:id+'/'+phase+'/'+id+'_CT.nii.gz'},
+    {format:'NIfTI',path:id+'/'+phase+'/'+id+'_CT_mask.nii.gz'}
+  ]))
+  files.push({format:'NIfTI',path:'PRIVATE-11/only/PRIVATE-118_CT.nii.gz'})
+  const {profile}=buildLayoutProfile(files)
+  assert.doesNotMatch(JSON.stringify(profile),/PRIVATE|topaz|copper|118|119/i)
+  const root=profile.levels[0]
+  assert.deepEqual([root.groups,root.stemMatches,root.branchedGroups,root.repeatedBranches,root.imageAndMaskHints],[3,2,2,2,2])
+  assert.equal(profile.levels[1].imageAndMaskHints,4)
+})

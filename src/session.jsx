@@ -16,17 +16,18 @@
         const {tab}=useTabInfo()
         const status=useStatus(sessionId)
         const revision=status===undefined ? tab.navigation.params?.revision||'' : status?.revision||''
+        if(!status && tab.navigation.params?.revision==='library')
+          return <LibraryStart call={call} sessionId={sessionId}/>
         return <Report key={sessionId} call={call} sessionId={sessionId} revision={revision} progress={status?.progress}
           isForeground={()=>rail.mounted.getSnapshot()===sessionId&&!document.hidden}/>
       }
 
       function Reopen({sessionId}){
         const status=useStatus(sessionId)
-        if(!status)return null
-        return <button type="button" aria-label={title()} title={status.planning?'查看目录结构':status.loading?'正在本机检查影像':'打开影像清单 · 显示 '+status.shown+' / '+status.total+' 组'}
+        return <button type="button" aria-label={status?title():'本机数据集库'} title={!status?'打开本机数据集库':status.planning?'查看目录结构':status.loading?'正在本机检查影像':'打开影像清单 · 显示 '+status.shown+' / '+status.total+' 组'}
           style={{display:'inline-flex',alignItems:'center',justifyContent:'center',width:28,height:28,
             padding:0,border:0,borderRadius:7,color:'inherit',background:'transparent',cursor:'pointer'}}
-          onClick={()=>reveal(sessionId,status.revision)}><Icon n="stack" size={17}/></button>
+          onClick={()=>reveal(sessionId,status?.revision||'library')}><Icon n="stack" size={17}/></button>
       }
 
       ctx.effect(()=>ctx.sidebarRightTabs.register({id,kind,title}))

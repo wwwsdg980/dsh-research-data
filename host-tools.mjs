@@ -2,6 +2,8 @@ import {lstat, realpath} from 'node:fs/promises'
 import path from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {dicomModalities,maskCategories} from './catalog.mjs'
+import {DatasetError} from './management/sources.mjs'
+import {datasetParameters,datasetAction,datasetFields} from './management/agent.mjs'
 import {FilterError,fieldLabels,sanitizeSteps,sanitizeInvalidations} from './filter-workflow.mjs'
 import {LayoutError,publicProfile,profileSchema,sequences as modalities,publicCorrections,correctionsSchema} from './layout-plan.mjs'
 import {acquisitionPhases,maskConcepts,candidateKinds} from './layout-profile.mjs'
@@ -29,7 +31,7 @@ function check(ok, message) {
 }
 export function publicError(err, fallback) {
   // Only these validation errors are authored using fixed local messages.
-  return err instanceof RequestError || err instanceof LayoutError || err instanceof FilterError
+  return err instanceof RequestError || err instanceof LayoutError || err instanceof FilterError || err instanceof DatasetError
     ? err.message : fallback
 }
 export function localSession(ctx, agent, signal) {
@@ -101,7 +103,7 @@ export async function resolveRoot(ctx, agent, input, signal, exec) {
     ctx.workspaceRegistry.list().some(w => w.sessionIds?.includes(session.id) && inside(w.path, target))
   if (!granted && !(absolute && fullLocalAccess(ctx,session))) {
     const denied = '未获该目录的单次只读授权，未生成新清单。请立即停止，告知用户可在目标目录的工作区中重新发起。'
-    check(absolute && exec?.agent === agent && ['inspect_imaging_data','probe_imaging_layout'].includes(exec.name) &&
+    check(absolute && exec?.agent === agent && ['inspect_imaging_data','probe_imaging_layout','manage_imaging_dataset'].includes(exec.name) &&
       typeof exec.callId === 'string' && exec.callId, denied)
     let answer
     try {
@@ -273,12 +275,12 @@ function checkScope(args,turn) {
 }
 
 const counts = ['total', 'shown', 'pass', 'miss', 'review']
-const optionalCounts = [...researchFields,...sidecarFields,'files', 'received', 'completeModalities', 'unclassified', 'images','directoryLabels','directoryClasses','manualCount',
+const optionalCounts = [...datasetFields,...researchFields,...sidecarFields,'files', 'received', 'completeModalities', 'unclassified', 'images','directoryLabels','directoryClasses','manualCount',
   'dicomSeries','dicomFiles','dicomCases','emptyDicom','emptyNifti','zeroByteCases','zeroOnlyCases','invalidDicom','invalidDicomCases',
   'dicomPreviewableSeries','dicomOverlayMasks','dicomOverlayCases','overLimitMasks','overLimitImages','overLimitCases',
   'dicomCandidateOverlays','dicomCandidateGroups',
   'masks', 'maskCases', 'usableMaskCases', 'labelCases', 'inventoryGroups', 'imageErrors',
-  'tableMatched','tableUnmatched','tableFilled','tableBlank','pendingLevel','branchesPerCase',
+  'tableMatched','tableUnmatched','tableFilled','tableBlank','tableConflicts','pendingLevel','branchesPerCase',
   'maskErrors', 'emptyMasks', 'gridMismatch', 'unmatchedMask', 'unknownSeries', 'completeObserved',
   'duplicateGroups', 'usableMasks', 'gridFailures', 'unmatchedFiles','shapeFailures','coordinateFailures','cropCandidates','cropGroups']
 const countFields = keys => Object.fromEntries(keys.map(k => [k, {type:'integer'}]))
@@ -286,10 +288,13 @@ const countMapSchema = keys => ({type:'object', additionalProperties:false, prop
 const records = properties => ({type:'array',items:{type:'object',additionalProperties:false,required:Object.keys(properties),properties}})
 const checkSchema={type:'object',additionalProperties:false,required:['state','missing'],properties:{
   state:{type:'string',enum:['unset','complete','missing']},missing:{oneOf:[{type:'integer'},{type:'null'}]}}}
+const changeStates=['none','unchanged','resultsPreview','filesPreview']
 const schema = {
   type:'object', additionalProperties:false, required:counts,
   properties:{
     ...countFields([...counts, ...optionalCounts]),
+    changeState:{type:'string',enum:changeStates},
+    cohortCounts:records({...countFields(['position','shown','projected']),blocked:{type:'boolean'},projectedBlocked:{type:'boolean'}}),
     maskCheckCounts:countMapSchema(maskCategories),fieldCoverage:countMapSchema(fieldLabels),
     receivedFieldCoverage:countMapSchema(fieldLabels),corrections:correctionsSchema,canUndoCorrection:{type:'boolean'},
     phaseFiles:{type:'object',additionalProperties:false,properties:Object.fromEntries(
@@ -338,6 +343,17 @@ function summary(result,{simulation=false,includeSimulation=false}={}) {
   for (const key of ['hasManifest', 'hasRequirements', 'hasDirectoryLabels','exportRequested','reviewReset','canUndoCorrection']) {
     if (typeof result[key] === 'boolean') output[key] = result[key]
   }
+  if(Object.hasOwn(result,'changeState')){
+    check(changeStates.includes(result.changeState),'来源更新状态不可用。')
+    output.changeState=result.changeState
+  }
+  if(result.cohortCounts){
+    check(Array.isArray(result.cohortCounts) && result.cohortCounts.length<=50,'请在右栏核对队列。')
+    output.cohortCounts=result.cohortCounts.map(({position,shown,projected,blocked,projectedBlocked},i)=>{
+      check(position===i+1 && shown<=output.total && typeof blocked==='boolean' && typeof projectedBlocked==='boolean','无法核实队列计数。')
+      return {position,shown:count(shown),projected:count(projected),blocked,projectedBlocked}
+    })
+  }
   if (Object.hasOwn(result,'maskCheckCounts')) {
     output.maskCheckCounts=countMap(result.maskCheckCounts,maskCategories)
     check(Object.values(output.maskCheckCounts).reduce((n,v)=>n+v,0)===output.masks,'标注统计不可用，请核对清单。')
@@ -351,8 +367,9 @@ function summary(result,{simulation=false,includeSimulation=false}={}) {
   }
   if(result.corrections)output.corrections=publicCorrections(undefined,result.corrections)
   if(Object.hasOwn(result,'tableMatched')) {
+    const incomplete=output.tableMatched-output.tableFilled, conflicts=output.tableConflicts??0
     check(output.tableMatched+output.tableUnmatched===output.received &&
-      output.tableFilled+output.tableBlank===output.tableMatched,'病例表统计不可用，请核对清单。')
+      Math.max(output.tableBlank,conflicts)<=incomplete && incomplete<=output.tableBlank+conflicts,'病例表统计不可用，请核对清单。')
     if(result.receivedFieldCoverage) {
       output.receivedFieldCoverage=countMap(result.receivedFieldCoverage,fieldLabels)
       check(Object.values(output.receivedFieldCoverage).every(n=>n<=output.tableMatched),'实收字段统计不可用，请核对清单。')
@@ -420,7 +437,7 @@ const meaning = 'total 和 files 是整批组数和文件数，shown 是当前�
   '候选分类仅按 candidateKinds 报份数，已排除辅助文件，每份只计一次。探查阶段的词数和模板数含辅助文件，不可用作分类结果。' +
   'usableImageGroups 有用途明确并通过检查的底图，DICOM 能预览不代表可入选。unknownRoles 为其他用途未明文件。confirmedPairGroups 至少一份非空且空间核对通过。dualPhaseStudies 是同次检查动静脉期均有底图的检查数，dualPhaseGroups 是涉及组数，pairedPhaseGroups 还需同次分别配对。pendingStudyGroups 不能确认同次，separateStudyGroups 分属不同检查。' +
   'splitOverlapGroups 是训练验证测试间编号重叠风险组数，splitUnknown 表示未定划分，repeatedPatientGroups 是同一患者编号跨组的组数。distinctShapes、distinctSpacings 按可用底图统计不同尺寸、间距数量。不能宣称已能训练或提取组学。' +
-  'pendingLevel 表示该层目录含义待定，每例子目录数只看 branchesPerCase，不能由文件组合推算。询问各目录含义。batch 中的 pass、miss、review、pairedCounts 始终按整批统计，外层同名字段按当前筛选统计。查询整批无需清空筛选。' +
+  'pendingLevel 表示该层目录含义待定，每例子目录数只看 branchesPerCase，缺少该值时各组结构可能不同，不能由文件组合推算。询问各目录含义。batch 中的 pass、miss、review、pairedCounts 始终按整批统计，外层同名字段按当前筛选统计。查询整批无需清空筛选。' +
   'requirementChecks 的 required 和 maskFor 是整批必需序列与指定标注检查。unset 未设置无法判断，complete 已检查无缺失，missing 有缺失。若 invalidatedFilters 非空，说明因规则变化移除的条件及原因。' +
   'lastReview.action 为最近一次人工确认 confirm 或撤销 undo，included 是那组当前是否在候选清单中。编号仅在右栏和本机 CSV 核对。' +
   'steps 为当前生效的条件，按步报告 before、remaining、excluded、reasons。只用工具计算的组数，不推算入组人数。' +
@@ -432,7 +449,7 @@ const meaning = 'total 和 files 是整批组数和文件数，shown 是当前�
   'pairedCounts 按序列统计当前范围内明确对应且可叠加的候选组数，未确认标签语义和身份。shapeFailures 为尺寸不同、coordinateFailures 为同尺寸空间校验失败的 Mask 文件数。' +
   'cropCandidates 为尺寸不同中疑似裁剪的文件数，cropGroups 为涉及组数。仅供人工复核，不能作为通过。' +
   'received 为实收编号组，completeModalities 为所需序列均检出的组数，images 是 NIfTI 影像文件数，modalityCounts 按组计。maskCases 有标注，usableMaskCases 至少有一份可叠加，' +
-  'labelCases 含非零标注。tableLabels 和 fieldCoverage 含名单未收，null 表示未核对。报告实收请按 received，tableMatched 匹配，tableUnmatched 未匹配，tableFilled 全填，tableBlank 匹配但有空项，receivedFieldCoverage 各列已填。未匹配用 unmatched_table，已匹配有空项用 missing_label。' +
+  'labelCases 含非零标注。tableLabels 和 fieldCoverage 含名单未收，null 表示未核对。报告实收请按 received，tableMatched 匹配，tableUnmatched 未匹配，tableFilled 全填，tableBlank 匹配但有空项，tableConflicts 多表取值冲突（同组可能同时有空项），receivedFieldCoverage 各列已填。未匹配用 unmatched_table，已匹配有空项用 missing_label。' +
   'hasDirectoryLabels 为真时，directoryLabels 和 directoryClasses 表示当前有目录病例标签的组数及类别数。表格未核对不代表无病例标签。' +
   'inventoryGroups 和 folderCounts 统计 HGG/LGG 来源目录。目录标签保留原名，不自行编码或推断病理含义。' +
   'usableMasks、gridFailures、unmatchedFiles 分别是可叠加、网格未通过、未配对的 Mask 文件数。gridMismatch、duplicateGroups、imageErrors 等异常按组计。' +
@@ -442,6 +459,7 @@ const meaning = 'total 和 files 是整批组数和文件数，shown 是当前�
 const imagingOnly = '仅使用影像插件工具。禁止调用终端、电脑操作、文件搜索或其他工具排查或验证。'
 // Never echo engine or filesystem errors, which can contain paths and identifiers.
 const failures = {
+  manage_imaging_dataset:'数据集操作未完成。请在右栏核对名称、当前版本和来源是否有变化，必要时重新打开。',
   probe_imaging_layout:'无法探查目录结构。请停止探查，让用户核对目录、读权限和 Python 环境。',
   organize_imaging_data:'整理未完成。请核对层级、编号冲突和目录变动。需要重新探查时，仅对用户明确给出的目录调用 probe_imaging_layout。',
   describe_imaging_data:'当前会话没有可用的影像清单。请向用户确认要整理的目录，再调用 probe_imaging_layout。',
@@ -530,6 +548,14 @@ export function registerTools(ctx, manager, turns) {
     turns?.definitions.set(name,definition)
     ctx.tools.register(definition)
   }
+  if(manager.manage)register('manage_imaging_dataset',
+    '在本机保存或按名称重开科研数据集、比较补交与外部结果、保存或切换研究队列、固定实验快照。' +
+    '本轮新来源由用户路径绑定，不传路径。比较不改清单，另一次用户确认才能应用。禁止自行确认标注。' +
+    'changeState 为 resultsPreview 时只发现了 incomingResults 份新结果，尚未登记。请用户点击「登记结果」，再在「结果」复核。filesPreview 表示尚未应用补交。' +
+    'cohortCounts 按右栏队列顺序给出现有 shown 和预计 projected 组数，blocked 表示条件缺少依据，不能当作零组。' +
+    '返回总数和当前条件下的数。名称与路径仅在本机右栏可见。独立于对话记录保存，不能用于首次扫描目录。',
+    datasetParameters,(args,exec,sessionId,turn)=>datasetAction(manager,args,sessionId,turn,
+      input=>resolveRoot(ctx,exec.agent,input,exec.signal,exec),exec.signal),{required:['action']})
   register('inspect_imaging_data',
     '用于内置示例或用户明确要求按默认命名规则直接盘点的影像目录。初次整理新目录优先调用 probe_imaging_layout。' +
     '自动核对常用表名，或按编号精确关联根目录 CSV 标签表。用户只要求盘点时仅传 path。仅用户明确提出检查标准时才设置必需序列、标注目标、应收名单或核对列。' +
@@ -541,6 +567,7 @@ export function registerTools(ctx, manager, turns) {
       return manager.scan({sessionId, root, ...rules, signal:exec.signal})
     })
   register('describe_imaging_data',
+    '已登记数量看 externalResults，已确认看 approvedResults。当前候选实际使用确认结果的组数只看 includedExternalGroups，作为副本保留的 secondaryResults 不替代原标注。' +
     '盘点后或右栏人工复查后，查询当前条件、各步排除原因、剩余组数、标注配对或整批概况用 {}，不重扫也不改变筛选。' +
     '若追问上次试算，可传 includeSimulation=true。pendingSimulation 为最近未应用的试算，null 表示没有可用试算。外层始终是实际清单。' +
     '仅在用户明确要求导出当前结果时传 exportCurrent=true。exportRequested=true 表示已请求本机右栏下载 CSV，请用户查看下载提示。若未下载可在右栏点「导出当前」。不能宣称文件已保存。明细仅在本机查看。',
@@ -571,6 +598,7 @@ export function registerTools(ctx, manager, turns) {
     'DICOM 的切片、序列和 UID 目录都不能当作病例。混合目录仅按 NIfTI 结构判断命名规则。' +
     '本轮已绑定目录、已读取结构或明确要重新解释当前清单时传空对象 {}。未绑定的新目录只传用户指定的本机 path。' +
     '请结合 imaging-curation 技能，按层级从 1 计数，比较各层 distinct、groups 和 *Hints（覆盖文件数），不要把中心和访视当成标签。' +
+    '各层另按目录组计数。stemMatches 表示与 NIfTI 文件名前缀相符的组数，imageAndMaskHints 表示同时出现影像和标注命名线索的组数，branchedGroups 有多个子目录，repeatedBranches 有相同的一组子目录。仅作组织假设，不能证明配对。' +
     'UID 表示序列编号样式的目录，uidHints 是涉及文件数。CASE/UID 布局使用 caseLevel=1、sequenceLevel=0。模态需整理时读取 DICOM 头才能统计。零字节不计入有效数据，仍须整理非空部分。' +
     '模板只有归一化语义，不含原名。病例下出现重复的陌生子目录，先用 caseLevel=0 自动分组盘点，追问含义；获得用户解释后用 phaseRules 映射各期。未明确用途的文件留作候选，禁止将内部代号显示给用户。',
     {path:scanParams.path},async (args,exec,sessionId)=>{

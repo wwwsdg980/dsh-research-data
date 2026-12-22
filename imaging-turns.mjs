@@ -6,7 +6,7 @@ const blocked='本轮只允许影像插件处理数据。禁止使用终端、�
 // In an active session terse references and corrections have the same tools
 // as a full request. Unrelated conversations keep DSH's normal tool view.
 const domain=/影像|病例|模态|标注|患者|序列|分割|底图|病灶|期相|双期|动脉期|静脉期|瘤体|瘤周|二值|组学|深度学习|训练集|验证集|测试集|同次检查|随访|数据划分|辅助文件|间距|imaging-curation|dicom|dcm|nifti|mask|\.nii\b|\b(?:MRI|CT|T1C?|T2F?|FLAIR|HGG|LGG|ROI|ADC|DWI|T1CE|cases?)\b/i
-const context=/这批|这组|这份|数据集|清单|当前目录|课题|右栏|右侧|配对|标签|条件|字段|结局|分组|筛选|缺项|零字节|0\s*(?:字节|KB)|空文件|空目录|复核|底图|网格|叠加|候选|试算|排除|入组|导出|下载|导成|[一二三四五六七八九十\d]层|K\d+|CSV|outcome|第几组|几组|多少组|几例|多少例|还剩|剩下|刚才|上次|上一条|按这|照这|沿用|恢复全部|^全部[。！]?$/i
+const context=/检查更新|刷新来源|重扫|确认更新|确认应用|确认登记|取消变化|更新来源|导入结果|队列|快照|补交|新一批|登记|比较更新|应用更新|取消更新|应用变化|取消比较|保存|这批|这组|这份|数据集|清单|当前目录|课题|右栏|右侧|配对|标签|条件|字段|结局|分组|筛选|缺项|零字节|0\s*(?:字节|KB)|空文件|空目录|复核|底图|网格|叠加|候选|试算|排除|入组|导出|下载|导成|[一二三四五六七八九十\d]层|K\d+|CSV|outcome|第几组|几组|多少组|几例|多少例|还剩|剩下|刚才|上次|上一条|按这|照这|沿用|恢复全部|^全部[。！]?$/i
 const requestToInspect=/整理|梳理|盘点|清点|归组|归档|核对|检查|清查|汇总|统计|看看|看下|看一下|分析|展示|导入|打开|加载|列出|读取|查查|过一遍|有什么|有哪些|有多少|什么情况|inventory|organize/i
 const unrelated=/照片|发票|账单|财务|邮件|天气|笑话|问候|聊天记录|文档|源码|代码|脚本|音乐|视频|PDF|Word/i
 const skip=/(?:先别|不要|不用|不需要|暂不|禁止)(?:真的|帮我|实际|直接)?(?:整理|扫描|检查|读取|盘点|调用|打开)|只是想问怎么|如何使用/i
@@ -15,8 +15,8 @@ const skip=/(?:先别|不要|不用|不需要|暂不|禁止)(?:真的|帮我|实
 // a space in a study name or "的" in "我的数据". Quotes take precedence.
 const boundaries=[
   /[。！？]/,
-  /[，,；;](?=\s*(?:请|帮|我|分析|整理|盘点|梳理|看|在|并|展示|检查|按|只|不|然后|把|统计|右|判断|第|查|过|核对|读取|导入))/,
-  /\s+(?=这个|该目录|这批|里面|里的|下的|内的|中的|的(?:影像|病例|数据|文件|目录|发票|账单|照片|源码|代码|文档)|帮我|请|整理|梳理|盘点|检查|在右|并在|看看|中有|右侧|右栏|显示|展示|保留|按默认)/,
+  /[，,；;](?=\s*(?:请|帮|我|分析|整理|盘点|梳理|看|在|并|展示|检查|按|只|不|然后|把|统计|右|判断|第|查|过|核对|读取|导入|比较|先别|先不|(?:处理)?工具(?:为|是|叫|名称|[：: ])|(?:模型)?版本(?:为|是|号|[：: \d])|由.+?生成))/,
+  /\s+(?=这个|该目录|这批|里面|里的|下的|内的|中的|的(?:影像|病例|数据|文件|目录|发票|账单|照片|源码|代码|文档)|帮我|请|整理|梳理|盘点|检查|在右|并在|看看|中有|右侧|右栏|显示|展示|保留|按默认|作为补交|作为外部|比较变化|由.+?生成|生成的|(?:处理)?工具(?:为|是|叫|名称|[：: ])|(?:模型)?版本(?:为|是|号|[：: \d]))/,
   /这个(?:文件夹|目录|路径)|请?帮我(?:整理|检查|盘点|梳理)|(?:里面|下面|[下内里中])的(?:所有)?(?:数据|影像|病例)/
 ]
 function folderIn(text) {
@@ -67,8 +67,13 @@ export function imagingIntent(message,stage) {
   if(!text || /^(?:\/imaging\s|\x60{3})|:\/\//i.test(text))return
   const target=folderIn(text)
   const request=target?text.replace(target,' ').trim():text
+  // A bare path can start the first inventory. A passive reference must
+  // never silently switch the source of an existing research dataset.
+  if(target && !stage && !request.replace(/["'“”‘’「」]/g,'').trim())return {kind:'open',target}
   if(!request || skip.test(request) || unrelated.test(request))return
   if(target!==undefined){
+    if(stage==='report' && /补交|追加|新一批|新数据|新增|比较|登记|外部结果|处理结果|预测结果|分割结果|更新到|导入到|加入当前/.test(request))
+      return target?{kind:'delivery',target}:{kind:'clarify'}
     // A dataset reference alone is not a request to open a new directory.
     if(!requestToInspect.test(request))return
     if(!target)return {kind:'clarify'}
@@ -77,6 +82,9 @@ export function imagingIntent(message,stage) {
   const example=/(?:内置|合成).{0,8}(?:示例|样例|数据集)/.test(text)
   if(example && (!stage || /(?:打开|载入|加载|重置|重新|默认规则|切换到)/.test(text)))return {kind:'default',target:'demo'}
   const explicit=/imaging-curation|影像整理技能|影像插件/i.test(text)
+  const library=/数据集|影像库|病例库/.test(text) && /打开|载入|加载|重开|继续|恢复|接着/.test(text)
+  if(library && (!stage || stage==='report' && /(?:打开|载入|加载|重开|切换到).{0,8}(?:已保存的?|之前的?|本机的?)?(?:数据集|影像库|病例库)/.test(text)))
+    return {kind:'library'}
   if(!stage)return explicit?{kind:'current'}:undefined
   if(!example && !domain.test(text) && !context.test(text) &&
      !/平扫|动脉|静脉|门脉|延迟期|用途|撤销|纠正|保留|代表|分别是|算作|未匹配/.test(text) &&
@@ -87,6 +95,8 @@ export function imagingIntent(message,stage) {
 function instructions(content,kind) {
   const next={
     open:'本轮用户的目录已由插件绑定。现在调用 probe_imaging_layout({})，无需重复路径。用户要求整理且病例归组明确时，本轮继续调用 organize_imaging_data，未确认的文件用途保留为候选，依据核对结果主动追问。无法确定病例归属时先询问。不要向用户显示内部代号。',
+    delivery:'用户提供了补交或外部结果目录，路径已经绑定。仅用 manage_imaging_dataset 比较变化，不能将其另作新数据集打开。说明实际数量与预期变化，待后续明确应用。',
+    library:'仅按用户指定的名称用 manage_imaging_dataset 打开已保存的数据集，不要重新探查或猜路径。',
     default:'用户要求内置示例或默认规则。直接调用 inspect_imaging_data。',
     draft:'本会话已有待整理的目录结构。先调用 probe_imaging_layout({})，结合刚才的回答继续；仅在关键歧义已解决后调用 organize_imaging_data。',
     current:'已有会话清单，右栏可能刚修改过。按用户语义选择查询、试算、实际筛选或导出。用户纠正目录、命名或课题要求时，从 probe_imaging_layout({}) 重新解释当前目录。只依据最新工具结果。',
@@ -115,6 +125,9 @@ export function registerImagingTurns(ctx,catalog) {
     if(previous && previous.turn===turn)return previous
     release(session)
     const allowed=[...definitions.keys()].filter(name=>intent.kind!=='clarify' &&
+      (!['delivery','library'].includes(intent.kind)||name==='manage_imaging_dataset') &&
+      (name!=='manage_imaging_dataset'||['current','library','delivery','fallback'].includes(intent.kind)
+        || /保存|建库|建档/.test(intent.text??'')) &&
       (!intent.readOnly || name==='describe_imaging_data' || intent.simulation&&name==='simulate_imaging_data') &&
       (name!=='simulate_imaging_data'||['current','fallback'].includes(intent.kind)) &&
       (name!=='inspect_imaging_data'||['default','fallback'].includes(intent.kind)))
@@ -172,7 +185,7 @@ export function registerImagingTurns(ctx,catalog) {
     if(skill?.provider!=='research-data-imaging')throw new Error('未能加载影像插件的内置技能，请检查同名技能或插件安装。')
     // DSH retains skill invocations in the transcript. Repeating the entire
     // onboarding guide can force compaction between a probe and organization.
-    const guidance=state.kind==='current' ? skill.content.split('<!-- full-guide -->',1)[0] : skill.content
+    const guidance=['current','library','delivery'].includes(state.kind) ? skill.content.split('<!-- full-guide -->',1)[0] : skill.content
     const content=guidance+(state.simulation?
       '\n本轮只读。假设改变条件时必须用 simulate_imaging_data 试算，查询当前或上次试算用 describe_imaging_data。不能应用或导出。':
       state.readOnly?'\n本轮仅查询已有清单，调用 describe_imaging_data({})。禁止改变条件、重新盘点或请求导出。':'')

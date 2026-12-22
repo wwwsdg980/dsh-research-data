@@ -80,6 +80,8 @@ window.__ModuleLoader__.load({
       const v=r.tableValues?.[j]
       return r.tableLabels?.[j]&&(v==='0'||v==='1')?v:null
     }
+    const fieldStatus=(row,field,j)=>row.labelConflicts?.includes(field)?'取值冲突':
+      !row.tableLabels?'未匹配到表行':row.tableLabels[j]?'已填':'未填写'
     function LocalLabels({row,fields=[]}){
       const text=fields.map((f,j)=>localValue(row,j)!==null?f+' '+localValue(row,j):'').filter(Boolean).join(' · ')
       return text?<small className="rd-local-label" title={text}>{text}</small>:null
@@ -87,7 +89,7 @@ window.__ModuleLoader__.load({
     // Standalone scans may lack the session's computed status. A routine
     // DICOM inventory entry is useful for filtering, never a review task.
     const concerns=r=>r.issues.filter(i=>i.code!=='dicom_inventory')
-    Object.assign(title,{unmatched_table:'病例表未匹配',missing_label:'字段未填',unknown_role:'用途待确认'})
+    Object.assign(title,{source_conflict:'补交文件冲突',label_conflict:'表格取值冲突',pending_result:'外部结果待复核',unmatched_table:'病例表未匹配',missing_label:'字段未填',unknown_role:'用途待确认'})
     function group(r){
       if(r.status)return r.status
       const issues=concerns(r)
@@ -115,9 +117,9 @@ window.__ModuleLoader__.load({
       if(d.totals)lines[0].push(cfg.useDirectoryLabels?'病例标签（'+directoryTitle(cfg.layout?.labelLevel)+'）':'目录分组（未核实）','当前条件','整批组数','当前候选组数','筛选过程',
         ...sequences.flatMap(m=>['影像数','标注数','唯一影像可读','标注非零体素数','有标注','标注非空','空间一致','配对候选'].map(name=>m+' '+name)),'人工复核意见')
       for(const row of d.cases)lines.push([row.id,label(row),concerns(row).map(x=>x.message).join(' | '),cfg.required?.join('、'),cfg.maskFor,
-        row.images.filter(m=>!isDicom(m)&&!unknownRole(m)).map(m=>m.path).join(' | '),row.masks.map(m=>m.path+' → '+(maskTarget(m)||'未指定')).join(' | '),
+        row.images.filter(m=>!isDicom(m)&&!unknownRole(m)).map(m=>m.path).join(' | '),row.masks.map(m=>(m.originalPath||m.path)+' → '+(maskTarget(m)||'未指定')).join(' | '),
           row.masks.map(m=>m.cropOffset?'疑似裁剪，待核偏移 '+m.cropOffset.join(','):maskStatus(m)).join(' | '),row.masks.filter(m=>choices[m.path]).map(m=>m.path+' → '+choices[m.path]).join(' | '),d.warnings.join(' | '),
-        row.masks.map(m=>(m.labels||[]).join('、')||'—').join(' | '),...(d.labelFields||[]).map((_,j)=>!row.tableLabels?'未匹配到表行':row.tableLabels[j]?'已填':'未填写')])
+        row.masks.map(m=>(m.labels||[]).join('、')||'—').join(' | '),...(d.labelFields||[]).map((f,j)=>fieldStatus(row,f,j))])
       if(d.totals)d.cases.forEach((row,i)=>lines[i+1].push(cfg.useDirectoryLabels?row.directoryLabel||'':row.folderGroup||'',criteria,d.total,d.cases.length,flow,...sequences.flatMap(m=>{
         const a=row.sequences[m]
         return [a?.images||0,a?.masks||0,Number(!!a?.readable),a?.nonzero??'',
@@ -152,6 +154,11 @@ window.__ModuleLoader__.load({
             row.sidecarCount||0)
         })
       }
+      if(d.dataset) {
+        lines[0].push('数据集','数据集版本','外部结果与来源')
+        d.cases.forEach((row,i)=>lines[i+1].push(d.dataset.name,d.dataset.version,
+          (row.results||[]).map(l=>[l.originalPath,l.method,l.modelVersion,l.state].join(' · ')).join(' | ')))
+      }
       if(cfg.layout)lines.forEach((row,i)=>row.push(i?layoutText(cfg.layout):'整理规则'))
       const blob=new Blob(['\uFEFF'+lines.map(l=>l.map(csvCell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'})
       const el=document.createElement('a')
@@ -159,7 +166,7 @@ window.__ModuleLoader__.load({
       el.download=pluginTitle+'_'+(cfg.source==='demo'?'合成示例_':'')+new Date().toISOString().slice(0,10)+'.csv'
       document.body.append(el);el.click();el.remove();setTimeout(()=>URL.revokeObjectURL(el.href),30000)
     }
-    function DirectoryPicker({call,close,submit,busy,err}){
+    function DirectoryPicker({call,close,submit,busy,err,delivery}){
       const [sources,update]=state(null),[error,fail]=state(''),[picking,setPicking]=state(false)
       const [source,choose]=state(''),[sub,setSub]=state('')
       const workspace=sources?.items.find(w=>w.id===source)
@@ -181,11 +188,11 @@ window.__ModuleLoader__.load({
         if(workspace&&!locked)inventory(workspace,sub.trim())
       }}>
         <div className="between">
-          <h2 id="rd-pick-title">选择影像目录</h2>
+          <h2 id="rd-pick-title">{delivery?'选择新增来源':'选择影像目录'}</h2>
           {close&&<button type="button" disabled={locked} onClick={close} aria-label="取消"><Icon n="cross"/></button>}
         </div>
-        <p className="note">只读盘点影像、标注和可识别的病例表。课题要求可在会话中说明。</p>
-        {sources?.native&&<button type="button" className="accent rd-pick" disabled={locked} onClick={browse}><Icon n="folder"/>选文件夹并盘点</button>}
+        <p className="note">{delivery?'先对比变化。原文件保持不动，应用后才会更新数据集。':'只读盘点影像、标注和可识别的病例表。课题要求可在会话中说明。'}</p>
+        {sources?.native&&<button type="button" className="accent rd-pick" disabled={locked} onClick={browse}><Icon n="folder"/>{delivery?'选择文件夹并比较':'选文件夹并盘点'}</button>}
         {!!sources?.items.length&&<>
           <label htmlFor="rd-src">{sources.native?'或选择 DSH 工作区':'DSH 工作区'}</label>
           <select id="rd-src" value={source} disabled={locked} onChange={e=>{choose(e.target.value);setSub('')}}>
@@ -200,8 +207,8 @@ window.__ModuleLoader__.load({
         {sources&&!sources.native&&!sources.items.length&&<p className="hint">请先在 DSH 添加数据工作区，再打开本页。</p>}
         {(error||err)&&<p className="error" role="alert">{error||err}</p>}
         <div className="row foot">
-          <button type="button" disabled={locked} onClick={()=>submit(demo)}>试用合成示例</button>
-          {busy?<span role="status">正在盘点…</span>:!!sources?.items.length&&<button type="submit" className="accent" disabled={locked||!workspace}>开始盘点</button>}
+          {!delivery&&<button type="button" disabled={locked} onClick={()=>submit(demo)}>试用合成示例</button>}
+          {busy?<span role="status">正在盘点…</span>:!!sources?.items.length&&<button type="submit" className="accent" disabled={locked||!workspace}>{delivery?'比较变化':'开始盘点'}</button>}
         </div>
       </form>
       return close?<div className="veil" role="dialog" aria-modal="true" aria-labelledby="rd-pick-title"
@@ -209,7 +216,7 @@ window.__ModuleLoader__.load({
     }
     // Remount on series, mask or crop changes. Keep the requested slice
     // separate from the last response so a late frame can never be mislabelled.
-    function SliceViewer({base,id,token,call,mask,locating,heading,trial,candidate}){
+    function SliceViewer({base,id,token,call,mask,locating,heading,trial,candidate,onOverlay}){
       const [visible,show]=state(!trial),[transparency,setTransparency]=state(34)
       const [frame,draw]=state(null),[ix,seek]=state(null),[err,fail]=state(''),[attempt,retry]=state(0)
       const viewer=ref(null)
@@ -240,6 +247,7 @@ window.__ModuleLoader__.load({
               if(!active)return
               trial.checked(!!next.overlay&&!next.overlayIssue)
             }else next=await call('preview',request)
+            if(active && next.overlay && !next.overlayIssue)onOverlay?.()
             if(active)draw(prev=>({...next,markedIndices:next.markedIndices??prev?.markedIndices}))
           }catch(e){if(active){trial?.checked(false);fail(fmt(e))}}
         },ix===null?0:60)
@@ -348,7 +356,7 @@ window.__ModuleLoader__.load({
         {!!source.length&&<div className="note">{source.join('　')}</div>}
         {r.directoryLabel!==undefined?<div className="note">病例标签　<strong className="rd-class">{r.directoryLabel||'未识别'}</strong> · 来自{directoryTitle(labelLevel)}</div>:
           r.folderGroup&&<div className="note">目录分组　{r.folderGroup}</div>}
-        {!!labelFields.length&&<div className="note rd-table-detail">病例表　{r.tableLabels?labelFields.map((f,j)=>f+' '+(localValue(r,j)??(r.tableLabels[j]?'已填':'未填写'))).join('　'):'未匹配到表行'}</div>}
+        {!!labelFields.length&&<div className="note rd-table-detail">病例表　{r.tableLabels?labelFields.map((f,j)=>f+' '+(localValue(r,j)??fieldStatus(r,f,j))).join('　'):'未匹配到表行'}</div>}
         {seriesMode&&base&&<div className="rd-series-state">
           <span>{[base.studyKey&&studyTitle(studies,base),phaseTitle(base),seriesTitle(base)+' '+imageState].filter(Boolean).join(' · ')}</span>
           {!unknownRole(base)&&<span>{trial?'候选标注 · 未确认':base.usable===false?'未计为实验底图':candidate?'候选不计入科研配对':m?'当前标注 · '+maskStatus(m):'本序列暂无对应标注'}</span>}

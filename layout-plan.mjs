@@ -16,6 +16,17 @@ const positive = v=>Number.isSafeInteger(v)&&v>=0
 const levelKeys = ['level','distinct','groups','files','directFiles','caseHints','uidHints','siteHints','timeHints',
   'classHints','sequenceHints','maskHints','imageHints','phaseHints','splitHints',
   'mixedGroups','niftiOnlyGroups','dicomOnlyGroups','dualPhaseGroups']
+const relationKeys=['imageAndMaskHints','stemMatches','branchedGroups','repeatedBranches']
+const projectLevel=row=>{
+  const levels=numeric(row,levelKeys)
+  for(const key of relationKeys){
+    const value=row[key]??0
+    check(positive(value)&&value<=levels.groups)
+    levels[key]=value
+  }
+  check(levels.repeatedBranches<=levels.branchedGroups)
+  return levels
+}
 const sidecarKeys = ['nifti','dicom','folders','other']
 const extras = {emptyDicom:0,emptyNifti:0,candidateMasks:0,candidateMaskSidecars:0}
 const tokenKeys = ['count','cases','directoryFiles','nameFiles']
@@ -33,7 +44,7 @@ export const profileSchema = object({
   layoutId:{type:'string'},...ints(['files','nifti','dicom','blocked',...Object.keys(extras)]),
   corrections:correctionsSchema,correctionsChanged:{type:'boolean'},
   sidecars:object(ints(sidecarKeys)),
-  levels:list(ints(levelKeys)),patterns:list({pattern:{type:'string'},count:{type:'integer'}}),
+  levels:list(ints([...levelKeys,...relationKeys])),patterns:list({pattern:{type:'string'},count:{type:'integer'}}),
   tokens:list({code:codeField,hint:{type:'string'},concept:conceptField,...ints(tokenKeys),
     phaseFiles:list({phase:{type:'string',enum:acquisitionPhases},count:{type:'integer'}})})
 })
@@ -96,7 +107,7 @@ export function publicProfile(p) {
     corrections:projectCorrections(p.corrections,codes),correctionsChanged,
     ...numeric({...extras,...p},Object.keys(extras)),
     sidecars:numeric({nifti:0,dicom:0,folders:0,other:0,...p.sidecars},sidecarKeys),
-    levels:p.levels.map(row=>numeric(row,levelKeys)),
+    levels:p.levels.map(projectLevel),
     patterns:p.patterns.map(({pattern,count})=>{
       check(typeof pattern==='string'&&pattern.length<=160&&/\.(nii|dcm)$/.test(pattern)&&positive(count))
       check(pattern.slice(0,-4).split(/[_/]/).every(term=>words.has(term)||codes.has(term)))

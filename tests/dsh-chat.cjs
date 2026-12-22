@@ -286,6 +286,11 @@ async function go(){
       console.log('Turn',firstRequest.filter(Boolean).length,turns[i]===layout?'probe_imaging_layout → organize_imaging_data':name,summary.shown,'/',summary.total)
       return summary
     }
+    if(process.argv.includes('--management')){
+      await require('./dsh-management.cjs')({page,ask,turns,send,results,firstRequest,run,workspace,downloadCsv,hashFiles})
+      assert.deepEqual(hashFiles(),original)
+      return
+    }
     if(process.argv.includes('--rapid')){
       await ask(0)
       await checkRapidExports(page,ask)
