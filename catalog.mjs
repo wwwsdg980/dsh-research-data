@@ -1,7 +1,7 @@
 // Only the host holds absolute paths. The model sees counts, the local pane receives relative paths.
 import path from 'node:path'
 import {randomUUID} from 'node:crypto'
-import {createDraft,compileLayout,LayoutError,sequences,publicCorrections} from './layout-plan.mjs'
+import {createDraft,compileLayout,checkCorrectionScope,LayoutError,sequences,publicCorrections} from './layout-plan.mjs'
 import {acquisitionPhases,candidateKind} from './layout-profile.mjs'
 import {assessCase,annotateInventory,researchCounts,engineLayout,validPair,knownNiftiImage} from './research-checks.mjs'
 
@@ -357,21 +357,7 @@ export function createCatalog(engine, safeRoot, demo) {
       layout=history.pop()
     } else {
       layout=compileLayout(draft,plan,old,previous?.layoutHash)
-      // A named case in a scoped correction cannot silently become a
-      // cohort-wide rule. Compare locally, without exposing names to tools.
-      if(requestText && (plan.roleRules?.length || plan.maskCodes?.length)) {
-        if(/瘤周[0-9]+(?:mm|毫米)/i.test(requestText) &&
-            (plan.maskCodes?.some(k=>draft.dictionary.get(k)==='瘤周') ||
-             plan.roleRules?.some(r=>r.word==='瘤周'||r.concept==='PERITUMOR'||draft.dictionary.get(r.code)==='瘤周')))
-          throw new LayoutError('用户指定了瘤周距离，请用完整文件名词限定范围，不能扩大到全部瘤周文件。')
-        const level=old?.caseLevel || layout.caseLevel
-        const names=new Set(draft.groups.find(g=>g.level===level)?.names)
-        if(previous) for(const c of previous.data.cases) names.add(c.id.split('/')[level>0?level-1:0])
-        const named=requestText.match(/[A-Za-z0-9]+(?:[-_.][A-Za-z0-9]+)*/g)?.filter(w=>names.has(w))??[]
-        if(named.length && (plan.maskCodes?.length || plan.roleRules?.some(r=>!named.includes(r.folder) ||
-            (level>0 && level!==r.level))))
-          throw new LayoutError('用户指定了病例范围，请同时传入对应的目录层和目录名，不能扩大到整批。')
-      }
+      checkCorrectionScope(draft,plan,requestText)
       if(old && previous.layoutHash===draft.hash && JSON.stringify(layout)!==JSON.stringify(old))
         history.push(old)
     }

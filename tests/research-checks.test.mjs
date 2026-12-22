@@ -137,3 +137,28 @@ test('experiment follow-ups reach the scoped tools without prescribing model dec
     if (text.startsWith('如果')) assert.equal(intent.simulation,true)
   }
 })
+
+test('mixed-format split evidence is independent of DICOM identity and never merges cases',async t=>{
+  const a=fixture(t,[
+    row('train/P12',[ct('arterial','exam12',{path:'train/P12/CT.dcm'})],
+      {patientKey:'hash12',patientFolderKey:'other12',subjectKey:'folder12'}),
+    row('val/P12',[vol('val/P12/T2.nii')],{subjectKey:'folder12'}),
+    row('train/P22',[ct('venous','exam22',{path:'train/P22/CT.dcm'})],
+      {patientKey:'hash22',patientFolderKey:'folder23',subjectKey:'folder22'}),
+    row('val/P23',[vol('val/P23/T2.nii')],{subjectKey:'folder23'}),
+    row('val/P24',[vol('val/P24/T2.nii')],{subjectKey:'folder24'})
+  ])
+  const summary=await a.organize({caseLevel:2,splitLevel:1})
+  assert.deepEqual([summary.total,summary.splitOverlapGroups,summary.overlapFolderGroups],[5,4,2])
+  assert.doesNotMatch(JSON.stringify(summary),/folder12|hash22|P23/)
+  assert.equal((await a.call('filter',{issue:'split_overlap'})).shown,4)
+})
+
+test('a known failed DICOM series cannot qualify on preview permission alone',async t=>{
+  const invalid=[{previewIssue:'missing slices'},{seriesConflict:true},{modality:'SEG'},{usable:false}]
+  const a=fixture(t,[...invalid,{}].map((flags,i)=>row('S'+i,[ct('arterial','case'+i,flags)])))
+  await a.scan()
+  assert.equal((await a.call('simulate',{issue:'usable_image'})).shown,1)
+  assert.equal((await a.call('filter',{phase:'arterial'})).shown,1)
+  assert.equal((await a.report()).cases[0].id,'S4')
+})

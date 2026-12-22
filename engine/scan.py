@@ -23,7 +23,8 @@ from ra_core import (NIFTI_SUFFIX, TIMEPOINT, VolumeLimitError, check_grid, chec
 from review_pool import review_cases
 from dicom_stack import ViewError, digest, header as _dicom, make_stack
 from dicom_overlay import bind_mask
-from preflight import assess_pixels, candidate_name, check_large_candidate, tag_phase
+from preflight import (assess_pixels, binary_fingerprint, candidate_name, check_large_candidate,
+                       label_intent, tag_phase)
 from layout import Layout, series_case
 
 
@@ -179,6 +180,8 @@ def _series_rows(root, paths, problems, case, local_identity, rules):
     elif len(people) == 1:
         patient, issuer = next(iter(people))
         case["patientKey"] = digest(str(root), issuer, patient)
+        if rules.split:
+            case["patientFolderKey"] = digest(str(root), 'folder', patient.casefold())
         case["issuerKnown"] = bool(issuer)
         if local_identity:
             case["patientId"] = patient
@@ -208,6 +211,8 @@ def _series_rows(root, paths, problems, case, local_identity, rules):
         try:
             if uid in conflicts:
                 raise ViewError("目录或模态与序列信息冲突，请复核。")
+            if not row["modality"]:
+                raise ViewError("DICOM 影像模态未知，暂不能作为实验底图。")
             if row["modality"] in ("SEG", "RTSTRUCT"):
                 raise ViewError("暂不支持 DICOM SEG 或 RTSTRUCT。")
             stack = make_stack(root, uid, frames[uid])
@@ -353,6 +358,7 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra, *, des
         if subject:
             case["subjectKey"] = digest(str(root), 'folder', subject.casefold())
     names, volumes, dicom_paths, scopes = {}, {}, [], {}
+    binary = {}
     problems = {"emptyDicom": 0, "emptyNifti": 0, "invalidDicom": 0}
     for rel, fmt in sorted(entries):
         if empty and rel in empty:
@@ -383,6 +389,12 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra, *, des
             try:
                 row["headerReadable"] = True
                 row.update(vol.metadata())
+                if not is_mask and label_intent(vol):
+                    row.update(maskCandidate=True, candidateBasis="header")
+                if not row.get('roleConfirmed') or is_mask:
+                    fingerprint = binary_fingerprint(pixels)
+                    if fingerprint:
+                        binary[rel] = fingerprint
                 if is_mask:
                     row["labels"] = labels_of(pixels)
                     row["nonzero"] = int(np.count_nonzero(pixels))
@@ -413,6 +425,24 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra, *, des
                 row["state"] = "invalid"
             _issue(case, "invalid_mask" if is_mask else "invalid_image",
                    f"{rel}：{'标注' if is_mask else '影像'}读取或校验失败。{exc}", rel)
+    # A named sequence can itself be a renamed copy of a binary annotation.
+    # Compare foreground and verified geometry within the same pairing scope.
+    label_copies = defaultdict(list)
+    for mask in case["masks"]:
+        rel = mask["path"]
+        if rel in binary and rel in volumes:
+            label_copies[scopes[rel], binary[rel]].append(rel)
+    for image in case["images"]:
+        rel = image["path"]
+        if rel not in binary or rel not in volumes or image.get("maskCandidate"):
+            continue
+        for mask in label_copies.get((scopes[rel], binary[rel]), ()):
+            try:
+                check_grid(volumes[rel], volumes[mask])
+            except ValueError:
+                continue
+            image.update(maskCandidate=True, candidateBasis="copy")
+            break
     local_series = {}
     if dicom_paths:
         series, conflicts, stacks, patient = _series_rows(root, dicom_paths, problems, case, local_identity, pairing)

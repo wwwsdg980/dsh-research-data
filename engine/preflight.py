@@ -1,10 +1,12 @@
 """Bounded local checks for uncertain NIfTI roles."""
+import hashlib
 import math
+import re
 from pathlib import PurePosixPath
 
 import numpy as np
 
-from ra_core import CANDIDATE_WORDS, open_volume, role_words, series_variant
+from ra_core import CANDIDATE_WORDS, MASK_TOKENS, open_volume, role_words, series_variant
 
 
 def tag_phase(row, phase):
@@ -20,7 +22,10 @@ def candidate_name(row):
         return
     words = role_words(PurePosixPath(row["path"]).name)
     image_terms = {"image", "img", "原图", "图像", "影像", "volume", "raw", "original"}
-    if CANDIDATE_WORDS.intersection(words):
+    # File managers commonly append a copy suffix directly to a role word.
+    # Preserve that evidence as a proposal rather than granting a new image.
+    copies = {re.sub(r'(?:\(\d+\)|（\d+）|副本\d*|copy\d*)+$', '', w) for w in words}
+    if CANDIDATE_WORDS.intersection(words) or copies.intersection(MASK_TOKENS | CANDIDATE_WORDS):
         row.update(maskCandidate=True, candidateBasis="name")
     elif ((not row.get("modality") and not image_terms.intersection(words))
           or {"aux", "auxiliary", "辅助", "辅助卷"}.intersection(words)):
@@ -29,6 +34,25 @@ def candidate_name(row):
 
 def candidate_check(row):
     return row.get("maskCandidate") or (row.get("roleUnknown") and not series_variant(row["path"]))
+
+
+def label_intent(vol):
+    return int(vol.header['intent_code']) == 1002  # NIFTI_INTENT_LABEL
+
+
+def binary_fingerprint(data):
+    """Match exact Boolean foreground copies, never classify on cardinality alone."""
+    high = float(data.max())
+    if high not in (1, 255) or data.min() != 0:
+        return None
+    digest = hashlib.sha256()
+    pixels = data.ravel(order='K')
+    for i in range(0, pixels.size, 500000):
+        chunk = pixels[i:i+500000]
+        if np.any((chunk != 0) & (chunk != high)):
+            return None
+        digest.update(np.packbits(chunk != 0))
+    return data.shape, digest.digest()
 
 
 def _binary_evidence(row, chunks):
@@ -47,7 +71,8 @@ def _binary_evidence(row, chunks):
             count += int(np.count_nonzero(part))
     if count == total:
         return  # A constant nonzero volume has no distinct background.
-    row.update(maskCandidate=True, candidateBasis="both" if row.get("maskCandidate") else "binary",
+    basis = "both" if row.get("maskCandidate") else "binary"
+    row.update(maskCandidate=True, candidateBasis="header" if row.get("candidateBasis") == "header" else basis,
                candidateLabels=[label] if count else [], candidateNonzero=count)
 
 

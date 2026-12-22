@@ -18,12 +18,13 @@ export function engineLayout(layout) {
 }
 
 export const knownNiftiImage = i => i.format==='NIfTI' && !i.maskCandidate && !i.roleUnknown && !i.emptyImage && !i.phaseConflict
-const validImage = image => image.usable!==false && !image.roleUnknown && !image.maskCandidate && !image.phaseConflict && (image.format==='DICOM'
-  ? image.previewable === true && !image.unavailableCount
+export const validImage = image => image.usable!==false && !image.emptyImage && !image.roleUnknown && !image.maskCandidate && !image.phaseConflict && (image.format==='DICOM'
+  ? image.previewable === true && !image.unavailableCount && !image.previewIssue && !image.seriesConflict &&
+    !!image.modality && !['SEG','RTSTRUCT'].includes(image.modality)
   : image.format==='NIfTI' && !!image.shape?.length && !image.overLimit)
 const studyOf = image => image.studyKey || ''
 const phases = ['arterial','venous']
-const overlapEvidence={patient:'患者编号相同',folder:'病例目录编号相同',study:'检查 UID 相同',series:'序列 UID 相同'}
+const overlapEvidence={mixed:'患者编号与另一组病例目录相同',patient:'患者编号相同',folder:'病例目录编号相同',study:'检查 UID 相同',series:'序列 UID 相同'}
 const containsBoth = set => phases.every(p=>set.has(p))
 export function validPair(c,i,m) {
   if(!i || !m || !validImage(i) || c.absent || c.identityConflict || c.issues.some(x=>x.code==='unclassified')) return false
@@ -84,7 +85,12 @@ function addIssue(c,code,message) {
   if (!c.issues.some(i=>i.code===code)) c.issues.push({code,message})
 }
 export function annotateInventory(cases,layout,groups) {
-  const samePatient=new Map(), splitIds=new Map()
+  const samePatient=new Map(), splitIds=new Map(), folders=new Map(), dicomIds=new Map()
+  function record(map,key,row) {
+    if(!key)return
+    if(!map.has(key))map.set(key,[])
+    map.get(key).push(row)
+  }
   function index(type,key,row) {
     if(!key)return
     const k=type+':'+key
@@ -110,11 +116,19 @@ export function annotateInventory(cases,layout,groups) {
     // Never infer patient identity from a visit leaf. A shared exam/series
     // remains evidence even with missing or inconsistent PatientID.
     if(c.patientKey && !c.identityConflict) index('patient',c.patientKey,c)
-    else index('folder',c.subjectKey ?? (layout?.caseLevel>0 ? parts[layout.caseLevel-1]?.toLowerCase() : ''),c)
+    // A directory is independent evidence, including across DICOM and NIfTI.
+    index('folder',c.subjectKey ?? (layout?.caseLevel>0 ? parts[layout.caseLevel-1]?.toLowerCase() : ''),c)
+    if(c.patientKey && !c.identityConflict) record(dicomIds,c.patientFolderKey,c)
+    else if(!c.identityConflict && c.images.some(i=>i.format==='NIfTI')) record(folders,c.subjectKey,c)
     for(const i of c.images) if(i.format==='DICOM') {
       index('study',i.studyUidKey,c)
       index('series',i.seriesKey,c)
     }
+  }
+  for(const [key,rows] of folders) {
+    const other=dicomIds.get(key)
+    if(!other)continue
+    for(const row of [...rows,...other]) index('mixed',key,row)
   }
   for (const rows of samePatient.values()) if(rows.length>1)
     for(const c of rows)c.repeatedPatient=true
@@ -190,7 +204,7 @@ export function researchCounts(cases) {
     for (const f of nifti) {
       if(f.maskCandidate) r.maskCandidates++
       if(f.maskCandidate && ['name','both'].includes(f.candidateBasis)) r.candidateNamed++
-      if(f.maskCandidate && ['binary','both'].includes(f.candidateBasis)) r.candidateBinary++
+      if(f.maskCandidate && ['binary','both','copy'].includes(f.candidateBasis)) r.candidateBinary++
       if(f.headerReadable || f.shape?.length) r.niftiHeaders++
       if(f.shape?.length && !f.overLimit) r.readableNifti++
     }

@@ -41,7 +41,7 @@ window.__ModuleLoader__.load({
     const studyTitle = (studies, i) => i?.studyKey && studies.includes(i.studyKey) ? "检查 " + (studies.indexOf(i.studyKey) + 1) : "检查待核";
     const unknownRole = (i) => !!(i?.maskCandidate || i?.roleUnknown);
     const seriesTitle = (i) => unknownRole(i) ? "用途待确认" : i.modality || i.format;
-    const candidateReason = (i) => ({ name: "命名线索", binary: "二值体素", both: "命名线索及二值体素" })[i.candidateBasis] || "用途待核";
+    const candidateReason = (i) => ({ name: "命名线索", binary: "二值体素", both: "命名线索及二值体素", copy: "与标注前景相同", header: "文件头声明为标签" })[i.candidateBasis] || "用途待核";
     const phaseCheck = (r) => r.phaseChecks?.dual_paired ? "同次双期配对" : r.phaseChecks?.dual ? "同次双期影像" : r.phaseChecks?.pendingStudy ? "同次检查待核" : r.phaseChecks?.separateStudies ? "双期分属不同检查" : "";
     const studyRisks = (r) => [
       r.identityConflict && "编号冲突",

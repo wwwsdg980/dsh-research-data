@@ -78,6 +78,8 @@ function wordOf(word) {
 function part(text, directory) {
   if (directory && text.length<=64 && /^[012](?:\.\d+){3,}$/.test(text)) return {words:['UID']}
   if (directory && site.test(text)) return {words:['SITE']}
+  text=text.replace(/(^|[_\-. ])((?:19|20)\d{2})年(0?[1-9]|1[0-2])月(0?[1-9]|[12]\d|3[01])日(?=$|[_\-. ])/g,
+    (_,sep,y,m,d)=>sep+y+m.padStart(2,'0')+d.padStart(2,'0'))
   text=text.replace(visitPart,(_,sep,word)=>sep+word.replace(/[_\-.]/g,''))
   if (directory && time.test(text)) return {words:['TIME']}
   // Short, repeated folder names can distinguish branches. Never reveal

@@ -116,7 +116,54 @@ export function createDraft(root, snapshot,previousLayout,previousHash) {
   const corrections=publicCorrections(correctionsChanged ? undefined : {dictionary},previousLayout)
   const data=publicProfile({...profile,emptyDicom,emptyNifti,sidecars:snapshot.sidecars,corrections,correctionsChanged,
     layoutId:randomUUID(),blocked:snapshot.blocked||0})
-  return {data,root,dictionary,groups,hash:snapshot.layoutHash,expires:Date.now()+15*60*1000}
+  // Keep a complete private directory vocabulary for scope checks. The
+  // model-facing profile deliberately samples only a few common patterns.
+  const folders=new Map()
+  for(const file of snapshot.files) if(file.format==='NIfTI' && !file.sidecar && !file.zeroByte)
+    file.path.split(/[\\/]/).slice(0,-1).forEach((name,i)=>{
+      if(!folders.has(i+1))folders.set(i+1,new Set())
+      folders.get(i+1).add(name)
+    })
+  return {data,root,dictionary,groups,folders,hash:snapshot.layoutHash,expires:Date.now()+15*60*1000}
+}
+
+// This is a boundary on a model-proposed edit, not intent routing. Scope
+// evidence is checked against real names, including levels too large to show.
+function mentions(text,name) {
+  let at=-1
+  while((at=text.indexOf(name,at+1))!==-1) {
+    const embedded=(a,b)=>/[a-z0-9]/.test(a??'') && /[a-z0-9]/.test(b??'')
+    if(!embedded(text[at-1],name[0]) && !embedded(name.at(-1),text[at+name.length])) return true
+  }
+  return false
+}
+
+export function checkCorrectionScope(draft,plan,request) {
+  if(!request || (!plan.roleRules?.length && !plan.maskCodes?.length))return
+  const text=fold(request)
+  const words=[...(plan.maskCodes??[]).map(k=>draft.dictionary.get(k)),
+    ...(plan.roleRules??[]).map(rule=>filenameWord(draft,rule))]
+  const distances=text.match(/瘤周[0-9]+(?:mm|毫米)/g)??[]
+  if(distances.length && words.some(w=>w?.startsWith('瘤周') && !distances.includes(w)))
+    throw new LayoutError('用户指定了瘤周距离，请用完整文件名词限定范围，不能扩大到其他瘤周文件。')
+  const clauses=text.split(/[，。；,;！!]/)
+  const denied=s=>/不要|不用|暂不|先不|不改|别动|不动|不确认|保持待|不处理|排除/.test(s)
+  for(const [level,names] of draft.folders) {
+    const named=[]
+    for(const name of names) {
+      const value=fold(name)
+      if(!mentions(text,value) || /^(?:mask|masks|roi|images?|影像|图像|标注|分割|掩膜|原图)$/.test(value))continue
+      // A phase has its own independent scope. It does not replace a
+      // simultaneously named subject or site.
+      if(/^(?:动脉期?|静脉期?|门静脉期|门脉期?|平扫期?|延迟期?|arterial|venous|portal|plain|delayed)$/.test(value))continue
+      named.push(name)
+    }
+    if(!named.length)continue
+    const allowed=named.filter(n=>!clauses.some(s=>denied(s) && mentions(s,fold(n))))
+    check(!plan.maskCodes?.length && plan.roleRules?.every(rule=>
+      rule.level===level && allowed.includes(rule.folder)),
+      '用户指定了病例范围或目录范围，请同时传入对应的目录层和目录名，不能扩大到其他数据。')
+  }
 }
 
 function folderScope(draft,rule) {

@@ -13,10 +13,10 @@ from ra_core import GRID_TOLERANCE_MM, ensure_unlinked, member, series_scope
 
 HEADER = ["Modality", "SeriesInstanceUID", "SeriesNumber", "SeriesDescription",
           "Rows", "Columns", "NumberOfFrames", "SamplesPerPixel", "PhotometricInterpretation",
-          "BitsAllocated", "ImageOrientationPatient", "ImagePositionPatient", "PixelSpacing",
+          "BitsAllocated", "BitsStored", "PixelRepresentation", "HighBit", "RescaleSlope", "RescaleIntercept",
+          "ImageOrientationPatient", "ImagePositionPatient", "PixelSpacing",
           "FrameOfReferenceUID", "StudyInstanceUID", "StudyDate", "SliceThickness", "SpacingBetweenSlices"]
-PIXELS = HEADER + ["BitsStored", "PixelRepresentation", "HighBit", "PixelData",
-                   "RescaleSlope", "RescaleIntercept", "WindowWidth", "WindowCenter", "VOILUTFunction"]
+PIXELS = HEADER + ["PixelData", "WindowWidth", "WindowCenter", "VOILUTFunction"]
 CHANGED = "序列文件已变化，请重新整理后再预览。"
 # Private to one serial worker. Never send a slice manifest, UID or pixel cache to the session.
 _STACKS = OrderedDict()
@@ -57,6 +57,12 @@ def _geometry(ds, stamp, pixel_tag=None):
             or ds.PhotometricInterpretation not in ("MONOCHROME1", "MONOCHROME2")
             or int(ds.BitsAllocated) not in (8, 16, 32)):
         raise ViewError("仅支持单帧灰度切片。")
+    stored, high, signed = int(ds.BitsStored), int(ds.HighBit), int(ds.PixelRepresentation)
+    if not (1 <= stored <= int(ds.BitsAllocated) and high == stored - 1 and signed in (0, 1)):
+        raise ViewError("切片灰度位数或符号信息无效。")
+    slope, offset = float(ds.get("RescaleSlope", 1)), float(ds.get("RescaleIntercept", 0))
+    if not slope or not np.isfinite([slope, offset]).all():
+        raise ViewError("灰度转换无效。")
     size = int(ds.Columns), int(ds.Rows)
     if min(size) < 1 or max(size) > 8192 or size[0] * size[1] > 2048**2 or stamp[0] > 64 * 1024**2:
         raise ViewError("单层过大，无法预览。")
@@ -64,13 +70,21 @@ def _geometry(ds, stamp, pixel_tag=None):
     # read. Native payload bytes have a lower bound, encapsulated data do not.
     truncated = pixel_tag is not None and pixel_tag >= stamp[0]
     syntax = ds.file_meta.TransferSyntaxUID
+    if syntax.is_compressed:
+        from pydicom.pixels import get_decoder
+        try:
+            available = get_decoder(syntax).is_available
+        except NotImplementedError:
+            available = False
+        if not available:
+            raise ViewError("本机缺少该传输语法的像素解码器。")
     if pixel_tag is not None and not syntax.is_compressed and not syntax.is_deflated:
         offset = pixel_tag + (8 if syntax.is_implicit_VR else 12)
         truncated = offset + size[0] * size[1] * (int(ds.BitsAllocated) // 8) > stamp[0]
     return Plane(size, tuple(map(float, ds.ImageOrientationPatient)),
                  tuple(map(float, ds.ImagePositionPatient)), tuple(map(float, ds.PixelSpacing))[::-1],
                  (str(ds.get('FrameOfReferenceUID', '')), str(ds.get('StudyInstanceUID', '')),
-                  str(ds.Modality), str(ds.PhotometricInterpretation), int(ds.BitsAllocated)),
+                  str(ds.Modality), str(ds.PhotometricInterpretation), int(ds.BitsAllocated), stored, signed),
                  str(ds.get('StudyDate') or ''),
                  float(ds.get('SliceThickness') or 0), abs(float(ds.get('SpacingBetweenSlices') or 0)),
                  stamp, truncated)

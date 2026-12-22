@@ -213,3 +213,26 @@ test('equivalent filter requests are actionable, open-ended questions are read-o
     assert.deepEqual(intent(text),{kind:'current'})
   assert.equal(intent('先别动右侧清单，看看有结局的病例').readOnly,true)
 })
+
+test('named case scope is enforced for unlisted levels, mixed case and explicit exclusions', async()=>{
+  const dir=path.join(sandbox,'scope-matrix')
+  const names=['甲组病人','PT-094-A','PT-094-B',...Array.from({length:29},(_,i)=>'case-'+i)]
+  for(const name of names){
+    const folder=path.join(dir,name,'动脉期')
+    mkdirSync(folder,{recursive:true})
+    for(const f of ['CT.nii.gz','瘤体.nii.gz'])copyFileSync(path.join(sample(8),'P001','动脉期',f),path.join(folder,f))
+  }
+  const a=scope('named',dir)
+  const p=await a.probe()
+  const broad={word:'瘤体',role:'mask',phase:'arterial'}
+  const only=folder=>({...broad,level:1,folder})
+  for(const user of ['仅甲组病人动脉期的瘤体是标注','pt-094-a 动脉期的瘤体是标注','case-28 动脉期瘤体是标注']){
+    await assert.rejects(a.edit(p,{roleRules:[broad]},user),/范围/)
+  }
+  const text='仅 PT-094-A 动脉期的瘤体是标注，PT-094-B 不改'
+  await assert.rejects(a.edit(p,{roleRules:[only('PT-094-B')]},text),/范围/)
+  const ok=await a.edit(p,{roleRules:[only('PT-094-A')]},text)
+  assert.equal(ok.masks,1)
+  assert.equal(ok.maskCandidates,names.length-1)
+  assert.doesNotMatch(JSON.stringify(ok),/PT-094|甲组病人/)
+})

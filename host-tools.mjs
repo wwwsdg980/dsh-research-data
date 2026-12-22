@@ -255,7 +255,7 @@ function checkScope(args,turn) {
   const roles=args.roleRules??[]
   for(const r of [...roles,...(args.phaseRules??[])]) {
     for (const literal of [r?.word,r?.folder]) if(literal!==undefined)
-      check(typeof literal==='string' && text.includes(literal),'请只使用本轮用户明确写出的目录名或文件名词，或用本次摘要中的唯一候选。')
+      check(typeof literal==='string' && text.toLowerCase().includes(literal.toLowerCase()),'请只使用本轮用户明确写出的目录名或文件名词，或用本次摘要中的唯一候选。')
   }
   // An inventory request alone is not consent to resolve pending roles.
   if(!args.maskCodes?.length && !roles.some(r=>r?.role!=='auto'))return

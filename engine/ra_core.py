@@ -42,8 +42,9 @@ CASE_PATTERN = re.compile(rf"^{_CASE}$", re.I)
 CASE_PREFIX = re.compile(rf"^({_CASE})(?=[-_. ]|$)", re.I)
 _ID_IN_FILENAME = re.compile(rf"(?:^|[-_. ])({_CASE})(?=[-_. ]|$)", re.I)
 CENTER_PATTERN = re.compile(r"^(?:(?:center|centre|site|hospital|institution)[-_ ]?.*|(?:中心|医院|院区).*)$", re.I)
+_CN_DATE = r"((?:19|20)\d{2})年(0?[1-9]|1[0-2])月(0?[1-9]|[12]\d|3[01])日"
 _VISIT = (r"(?:(?:session|ses|visit|tp|timepoint)[-_]?[a-z0-9]+|术前|术后|"
-          r"(?:pre|post)[-_]?op(?:erative)?|(?:19|20)\d{2}[-_.]?(?:0[1-9]|1[0-2])[-_.]?(?:0[1-9]|[12]\d|3[01]))")
+          rf"(?:pre|post)[-_]?op(?:erative)?|{_CN_DATE}|" r"(?:19|20)\d{2}[-_.]?(?:0[1-9]|1[0-2])[-_.]?(?:0[1-9]|[12]\d|3[01]))")
 TIMEPOINT = re.compile(rf"^{_VISIT}$", re.I)
 _VISIT_IN_FILENAME = re.compile(rf"(?:^|[-_. ])({_VISIT})(?=[-_. ]|$)", re.I)
 NIFTI_SUFFIX = (".nii", ".nii.gz")
@@ -125,14 +126,34 @@ def file_visits(stem):
 
 
 def visit_key(value):
+    chinese = re.fullmatch(_CN_DATE, value)
+    if chinese:
+        return chinese[1] + chinese[2].zfill(2) + chinese[3].zfill(2)
     return re.sub(r'[-_.]', '', value.casefold())
 
 
-def file_subjects(stem, aliases=ALIASES):
-    """Keep explicit IDs even after a sequence name. Slice/version numbers alone are ambiguous."""
-    return {m[1].casefold() for m in _ID_IN_FILENAME.finditer(stem)
-            if not m[1].isdigit() and not TIMEPOINT.fullmatch(m[1])
-            and not modality(m[1], aliases=aliases)}
+def file_subjects(stem, aliases=ALIASES, mask_tokens=MASK_TOKENS):
+    """Compare whole ID spans on either side of a series, not just the first digits."""
+    # Visits have their own normalized comparison. Split only at recognized
+    # semantic boundaries so ABC-001-A and ABC-001-B remain different.
+    text = _VISIT_IN_FILENAME.sub(' | ', stem.casefold())
+    result = set()
+    start = None
+    for part in re.finditer(r'[^-_. ]+', text + ' |'):
+        word = part[0]
+        if (word == '|' or word in COLLECTION or role_word(word) in mask_tokens
+                or role_word(word) in CANDIDATE_WORDS or word in PHASES
+                or word in {'volume', 'original', 'raw', 'restored', 'scan'}
+                or modality(word, aliases=aliases)):
+            if start is not None:
+                candidate = text[start:part.start()].rstrip('-_. ')
+                if (_ID_IN_FILENAME.search(candidate) and
+                        (not candidate.isdigit() or len(candidate) >= 4 or modality(stem, aliases=aliases))):
+                    result.add(candidate)
+                start = None
+        elif start is None:
+            start = part.start()
+    return result
 
 
 def filename_id(stem, aliases=ALIASES, mask_tokens=MASK_TOKENS, extra=()):

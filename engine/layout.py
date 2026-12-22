@@ -157,11 +157,14 @@ class Layout:
         return (name.casefold() in self.collections or name.upper() in MODALITIES
                 or name.upper() in self.aliases)
 
+    def _subjects(self, stem, rel):
+        return file_subjects(stem, self.aliases, self.masks.union(r[1] for r in self.matching_roles(rel)))
+
     def _file_context(self, rel, cid):
         stem = re.sub(r'\.nii(?:\.gz)?$', '', PurePosixPath(rel).name, flags=re.I)
         parts = cid.casefold().split('/')
         subject = next((name for name in reversed(parts) if not TIMEPOINT.fullmatch(name)), '')
-        ids = file_subjects(stem, self.aliases)
+        ids = self._subjects(stem, rel)
         prefix = self._prefix(stem, rel)
         if prefix:
             ids.add(prefix)
@@ -185,7 +188,7 @@ class Layout:
                         return False
         if patient:
             stem = re.sub(r'\.nii(?:\.gz)?$', '', PurePosixPath(rel).name, flags=re.I)
-            named = file_subjects(stem, self.aliases)
+            named = self._subjects(stem, rel)
             if named and patient.casefold() not in named:
                 return False
             if visits and patient.isdigit() and visits[0] == patient and stem.startswith(patient):

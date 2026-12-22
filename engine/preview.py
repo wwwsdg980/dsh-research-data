@@ -13,7 +13,7 @@ from PIL import Image
 from ra_core import (check_grid, check_root, crop_offset, describe, labels_of, load_volume,
                      member, series_scope)
 from layout import Layout, series_case
-from preflight import candidate_name
+from preflight import binary_fingerprint, candidate_name, label_intent
 from scan import checked_review
 from dicom_stack import ViewError, recover_stack, read_slice
 from dicom_overlay import overlay as dicom_overlay
@@ -106,12 +106,14 @@ def _nifti_preview(root, image, mask, index, review_offset, layout, *, extra=(),
             raise ValueError("底图与标注不属于同一候选分组或模态。")
         image_role = dict(path=image, modality=mod, roleConfirmed=pairing.role(image) == 'image')
         candidate_name(image_role)
-        if image_role.get('maskCandidate') or image_role.get('roleUnknown'):
+        if label_intent(vol) or image_role.get('maskCandidate') or image_role.get('roleUnknown'):
             raise ValueError("底图用途尚未确认，不能作为配对影像叠加。")
         if not np.any(data):
             raise ValueError("底图像素全零，不能作为配对影像叠加。")
         before = _signature(other)
         mvol, labels = load_volume(other)
+        if not image_role['roleConfirmed'] and (fingerprint := binary_fingerprint(data)) and fingerprint == binary_fingerprint(labels):
+            raise ValueError("底图和标注的二值前景完全相同，请核实文件用途。")
         overlay, index, issue = _mask_slice(vol, mvol, labels, index, review_offset, candidate)
         if _signature(member(root, mask)) != before:
             raise ValueError("标注已变化，请重新扫描。")
