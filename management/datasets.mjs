@@ -7,7 +7,7 @@ import {reconcileFilters} from '../filter-workflow.mjs'
 import {ensure,hash,DatasetError,source,baseFiles,changes,resolveIndex,engineIndex,annotateSources,
   sameRoot,nameOf,normalized} from './sources.mjs'
 import {inspectResults,setDecision,publicLayer} from './results.mjs'
-import {changeClinical} from './clinical.mjs'
+import {changeClinical,restoreMaskRoles} from './clinical.mjs'
 import {prepareSegmentation,publicPlan,planCounts,segmentationManifest,runSegmentation} from './segmentation.mjs'
 import {cohortSelection,cohortViews,freeze} from './manifest.mjs'
 
@@ -127,6 +127,18 @@ export function createDatasets({engine,safeRoot,assemble,restore,folder,adapter,
     const current=await inventory(managedSources(d),d.index,signal,null,strong)
     ensure(current.treeHash===d.index.treeHash,'来源文件已变化，请重新比较更新。')
   }
+  async function checkCase(d,caseId,signal,progress) {
+    // Rehash every file relevant to this clinical decision, including every
+    // table and derivative. Inspect the entire tree for other additions,
+    // removals and metadata changes, just as on opening the dataset. Snapshots,
+    // segmentation and delivery comparisons still rehash all input bytes.
+    const affected=new Set(d.layers.filter(l=>l.caseId===caseId).map(l=>l.path))
+    const canScope=d.index.files.some(f=>f.caseId===caseId && f.status==='active')
+    const prior=canScope?{files:d.index.files.filter(f=>f.caseId!==caseId && f.format!=='table' &&
+      !affected.has(f.logical)).map(({source,path,stamp,sha256})=>({source,path,stamp,sha256}))}:undefined
+    const current=await inventory(managedSources(d),prior,signal,progress,!canScope)
+    ensure(current.treeHash===d.index.treeHash,'来源文件已变化，请重新比较更新。')
+  }
   function hydrate(record) {
     const {view,...d}=record
     const previews=new Map(view.previews.map(([k,v])=>[k,{...v,masks:new Map(v.masks)}]))
@@ -164,6 +176,7 @@ export function createDatasets({engine,safeRoot,assemble,restore,folder,adapter,
     d.cache=cache
     d.reused=reused
     annotateSources(raw,d.index,caseByFile)
+    restoreMaskRoles(d,raw.cases)
     d.layers=await inspectResults(engine,d,raw,signal)
     // An approval invalidated by a changed/removed target must not come back
     // silently when a later delivery happens to restore the same bytes.
@@ -288,13 +301,15 @@ export function createDatasets({engine,safeRoot,assemble,restore,folder,adapter,
     }
     if(p.action==='clinical') {
       const {record,audit}=changeClinical(b,p)
-      await unchanged(d,signal,true)
+      await currentVersion(d,signal)
+      await checkCase(d,p.caseId,signal,progress)
       const next=await materialize(record,b,signal,progress)
       const row=next.data.cases.find(c=>c.id===p.caseId)
-      if(!p.reset)ensure(row && (p.kind==='review'?row.reviewedAt:p.kind==='primary'?
+      if(!p.reset)ensure(row && (p.kind==='review'?row.reviewedAt:p.kind==='role'?
+        row.masks.some(m=>m.path===p.mask && m.confirmedRoleAt):p.kind==='primary'?
         row.masks.some(m=>m.path===p.mask && m.primary):row.manualFields?.includes(p.field)),
         '资料或关联依据发生了变化，请重新核对。')
-      await unchanged(d,signal)
+      await checkCase(d,p.caseId,signal)
       if(p.kind==='label')audit.value=row?.tableValues?.[next.data.labelFields.indexOf(p.field)]??null
       return persist(next,'clinical',audit,signal)
     }

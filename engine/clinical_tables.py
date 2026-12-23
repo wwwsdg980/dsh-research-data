@@ -8,6 +8,12 @@ import re
 SITE = re.compile(r'^(?:center|centre|site|hospital|institution|中心|医院|院区)|(?:医院|院区|中心)$', re.I)
 CENTER_FIELDS = {'center', 'centre', 'site', 'hospital', 'center_id', 'site_id', '中心', '中心编号', '医院', '院区'}
 VISIT_FIELDS = {'visit', 'visit_id', 'timepoint', 'session', '访视', '访视编号', '时间点'}
+# Only these headers explicitly identify the DICOM tag. Legacy patient_id
+# remains a research-group key. Never reinterpret it because a join failed.
+DICOM_KEYS = ('patientid', 'dicom_patient_id', 'dicom patientid', 'dicom_patientid')
+SITE_LABELS = {'labels', 'label', '标签', '分组', '结局', '病例表'}
+CLINICAL_NAMES = {'clinical', 'clinical_labels', 'clinical_data', 'outcome', 'outcomes',
+                  '临床资料', '临床数据', '临床标签', '临床信息', '结局表'}
 MAX_SITE_TABLES = 64
 
 
@@ -41,7 +47,60 @@ def scoped_key(key, row, columns, prefix):
         key = base + '/' + key
     if visit and not key.endswith('/' + visit):
         key += '/' + visit
-    return key
+    return key, (site, visit)
+
+
+class ClinicalIndex:
+    """Resolve exact, unique keys. Never merge image groups or use names."""
+
+    def __init__(self, data):
+        self.cases = {r['id']: r for r in data['cases'] if r['id'] != '未分组'}
+        self.level = data.get('centerLevel', 0)
+        self.local = defaultdict(list)
+        self.patients = defaultdict(list)
+        for key, case in self.cases.items():
+            if case.get('absent'):
+                continue
+            if case.get('center') and self.level:
+                # A collection or dataset split can precede the actual site.
+                self.local[(case['center'], '/'.join(key.split('/')[self.level:]))].append(key)
+            if case.get('patientId') and not case.get('identityConflict') and case.get('patientKey'):
+                self.patients[case['patientId']].append(key)
+
+    def resolve(self, evidence, key):
+        site, visit = evidence.scopes[key]
+        prefix = evidence.prefix or site
+        local = key[len(prefix) + 1:] if prefix else key
+        if evidence.id_column in DICOM_KEYS:
+            # A PatientID is not a study ID. A repeated ID needs an explicit
+            # site or visit that eliminates every other candidate.
+            patient = local[:-(len(visit) + 1)] if visit else local
+            choices = []
+            for cid in self.patients.get(patient, ()):
+                c = self.cases[cid]
+                if evidence.prefix and not cid.startswith(evidence.prefix + '/'):
+                    continue
+                if site and self.level and site != c.get('center'):
+                    continue
+                if visit and (cid.count('/') <= self.level or not cid.endswith('/' + visit)):
+                    continue
+                choices.append(cid)
+            return (choices[0], 'dicom', site) if len(choices) == 1 else None
+        if key in self.cases:
+            case = self.cases[key]
+            if site and case.get('center') and case['center'] != site:
+                return None
+            return key, 'center' if prefix else 'id', site
+        if site and not evidence.prefix:
+            choices = self.local.get((site, local), ())
+            if len(choices) == 1:
+                return choices[0], 'center', site
+            if (not self.level and local.count('/') == int(bool(visit))
+                    and local in self.cases and not self.cases[local].get('absent')):
+                # The full group key already exists at the root. A center
+                # column can describe that group, but cannot split or merge it.
+                return local, 'table_center', site
+        return None
 
 
 def site_scope(data, layout):
@@ -84,7 +143,7 @@ def site_tables(data, prefixes, sources, files):
         prefix = '/'.join(parts[source.get('stripLevels', 0):])
         if prefix in prefixes:
             grouped[(source['id'], prefix)].append(f['path'])
-    if len(grouped) > MAX_SITE_TABLES:
+    if sum(map(len, grouped.values())) > MAX_SITE_TABLES:
         data['warnings'].append('中心病例表过多，已暂停中心表的自动关联。')
         return
     for (sid, prefix), names in sorted(grouped.items(), key=lambda row: row[0][1]):

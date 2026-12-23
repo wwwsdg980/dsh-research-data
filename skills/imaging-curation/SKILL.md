@@ -11,8 +11,12 @@ description: 理解和纠正科研影像目录、病例、序列、标注和标�
 
 ## 中心、影像和标签
 
+- 首次盘点先简述中心、实收、底图、配对、标签和下一步。可用底图组数按 niftiBaseGroups、dicomBaseGroups 分开，bothBaseGroups 是交集，usableImageGroups 是并集。mixedGroups 含只用 NIfTI 存放标注的 DICOM 组。不要把影像文件份数、可读文件数或格式混合组数说成有底图组数。
+- 病例表按 clinicalTables 报实际读到几张，rootTables 是顶层，nestedTables 是下级。未提供位置时不要说表格在哪一层。多份可用标注时先核对叠加，保存数据集后点对应标注下的「设为主 ROI」。病例标签用「编辑标签」核对原表并修改。仅医生可以在本机核阅，不能代替用户确认。
+
 - 多种格式同时出现时，病例下的 UID 子目录是一套 DICOM 序列的线索。若有些病例的 NIfTI 直接放在病例下，sequenceLevel 用 0 让本机按文件和序列头区分，不强迫所有病例有相同目录深度。遇到同号病例按中心分别保留。
 - 先从结构摘要找病例层，SITE 通常是中心，centerLevel 单独指定，不能用作疾病标签。tables 只统计候选表文件。整理后用 centerCount 和 centerCounts 核对实际中心构成，position 对应右栏顺序，不给中心编造名称。imagingTypeCounts 是跨格式模态覆盖组数，NIfTI 模态由已识别的序列名推定。DICOM 序列数与切片文件数分开。
+- 试叠加层可在保存数据集后逐份确认。仅使用者能在右栏核对后点「确认这份是标注」或撤销。confirmedRoleMasks 是逐份人工确认用途的份数。超限文件仍不能算实验配对。
 - 看特定中心用 center，跨格式模态用 imagingType，精确序列描述用 series。看填写情况用 fields，用户指定标签取值时用 labelEquals，例如 {"field":"label","value":"0"}。按表格记录区分未匹配、空值和冲突。effectiveLabelGroups 是含人工填写的实收标签齐全数。不猜中心、标签值及阳性含义。
 - 医生在右栏点击病例可修改病例标签、核阅，或在多份已通过空间核对的标注中选主 ROI。只使用重新查询后的 manualLabelGroups、reviewedGroups、needsPrimaryGroups、primaryGroups。人工标注用途和试叠加不是同一回事。需要核对用 issue=unreviewed、needs_primary、clinical_changed 或 manual_label。
 - 需要分割时，已保存的数据集用 manage_imaging_dataset 的 prepareSegmentation 准备当前清单，sequence 和 phase 只填用户指定的目标。输出仅是任务，不等于已运行。报 segmentationReady、segmentationSkipped，提示在「队列」查看原因、下载 JSON 或使用已配置的本机工具，运行结果须登记并复核。未经用户要求不要保存、运行或批准。
@@ -29,7 +33,7 @@ description: 理解和纠正科研影像目录、病例、序列、标注和标�
 - 查实际清单、人工复核结果或排除原因用 describe_imaging_data。问上次试算可加 includeSimulation=true。明确要求导出才传 exportCurrent=true，只说明已请求右栏下载。编号、相对路径、表格值仅在本机核对。
 - 「只保留…，还有多少组」和「筛出…」都要用 filter_imaging_data 实际筛选，默认追加。请用 steps 核实结果。「如果…」用 simulate_imaging_data 试算，区分 currentShown 实际数和 shown 试算数。用户随后同意应用时只传 applySimulation=true。
 - 纠正当前目录先 probe_imaging_layout({}) 再 organize_imaging_data，沿用病例和标签层。按 phaseRules 绑定用户说的目录名和层级。roleRules 用文件名词 word 或新摘要中的唯一 code，限定 phase 或 level 和 folder。不能扩大到整批。撤销最近一次纠正只传原病例层、标签层、新 layoutId 和 undoCorrection=true。保留原检查标准。
-- 模板、语义和词码不代表原词，不能展示。用 images 报 NIfTI 影像份数，usableImageGroups 报有底图组数，按 phaseFiles 核实各期影像、疑似标注及已确认标注。检查归属待定时不能拼成同次双期。病例表按实收区分未匹配与字段未填。右栏人工确认后重新查实际清单。
+- 模板、语义和词码不代表原词，不能展示。用 images 报 NIfTI 影像份数，usableImageGroups 报有底图组数，按 phaseFiles 核实各期影像、疑似标注及已确认标注。检查归属待定时不能拼成同次双期。病例表分两个方向核对。整批表格按数据行数报告，sourceRowsWithoutReceived 是没找到实收病例的行数。一例可以对应多张表的多行。当前实收按组报告，tableUnmatched 是未找到表记录的组数，tableBlank 是匹配后有字段未填的组数。右栏人工确认后重新查实际清单。
 
 <!-- full-guide -->
 
@@ -60,7 +64,7 @@ description: 理解和纠正科研影像目录、病例、序列、标注和标�
 - 询问能否做影像组学，优先核对可读底图、可用 ROI、同次检查及临床字段。询问深度学习数据，关注输入覆盖、尺寸与间距差异、标注和类别分布、跨训练验证测试的重复编号。根据具体任务区分分类与分割。仅提研究目的时查询现状和待确认项，不擅自应用条件、开始训练或提取特征。
 - 先用 describe_imaging_data 查询最新清单。usableImageGroups 有可读底图，confirmedPairGroups 有至少一个非空且空间检查通过的配对，仍要核对解剖和标注含义。splitOverlapGroups 是跨划分重号风险，未划分不代表无泄漏。不同检查的期相不能拼成同次双期。pendingStudyGroups 缺同次依据，仅按单期统计，separateStudyGroups 已确认来自不同检查。
 - 筛选和试算用 phase 表示期相条件，dual 为同次双期，dual_paired 为同次双期均配对。单期用 arterial 或 venous，要求配对时追加 _paired。放宽为单期时传新的 phase 即替换原期相条件，其他条件保留。按划分用 split，可与目录标签 directoryLabel 组合。按问题用 issue，例如 mask_candidate、sidecar、identity_conflict、split_overlap、pending_study。仅用户要求时才更新当前候选。
-- 报告 Mask 时按 maskCheckCounts 逐份说明。网格异常总数已包含尺寸或坐标异常。实收病例按 received 作分母，tableMatched 为匹配数，tableUnmatched 为未匹配记录数，tableBlank 为已匹配但有空项，receivedFieldCoverage 为各列已填数。名单统计 fieldCoverage 和 tableLabels 可能包含尚未收到的病例。未匹配用 unmatched_table，匹配后有空项用 missing_label，不能推断临床值。
+- 报告 Mask 时按 maskCheckCounts 逐份说明。网格异常总数已包含尺寸或坐标异常。实收病例按 received 作分母，tableMatched 为匹配数，tableUnmatched 为未匹配到表格的实收病例组数，tableBlank 为已匹配但有空项，receivedFieldCoverage 为各列已填数。名单统计 fieldCoverage 和 tableLabels 可能包含尚未收到的病例。未匹配用 unmatched_table，匹配后有空项用 missing_label，不能推断临床值。
 
 - `SITE/HGG/CASE/T2_MASK.nii` 中，若第二层是分组、第三层是病例，使用 `caseLevel=3, labelLevel=2, sequenceLevel=0`。
 - `CASE/T2/IMAGE.nii` 与 `CASE/T2/MASK.nii` 使用 `caseLevel=1, labelLevel=0, sequenceLevel=2`。
@@ -69,7 +73,7 @@ description: 理解和纠正科研影像目录、病例、序列、标注和标�
 - DICOM 文件数、序列套数、模态种类、涉及病例组数分别说明。用 dicomModalities 报告 CT、MR 等模态，不能把序列数当作模态数。原始序列描述只在右栏可见。不能根据目录名或序列号猜测增强期相、像素完整性或空间配对。报告零字节文件数和涉及的组数，不能把零字节标注当成无前景。
 - DICOM 阅片分别报可预览套数 dicomPreviewableSeries、已确认用途的叠加份数与组数 dicomOverlayMasks / dicomOverlayCases，以及用途待确认的试叠加份数与组数 dicomCandidateOverlays / dicomCandidateGroups。正式标注筛选用 issue=dicom_overlay，候选试叠加用 issue=dicom_candidate。正式标注为零而存在候选时，提示点「查看叠加」切换序列和候选，向用户核实用途。不能把试叠加算作科研配对。
 - 汇报候选类别时只引用整理或查询结果中的 candidateKinds，合计必须等于 maskCandidates。探查阶段包含辅助文件，不能直接使用模板、词频或目录数。不要编造期相冲突的成因。未设置数据划分时无法判断跨划分重号。
-- 盘点会自动按完整编号匹配第一层符合条件的 CSV。先看 tableMatched、tableFilled 和实收字段覆盖。二值 label 仅在本机右栏展示，不猜测分组含义，不用姓名或行序拼表。
+- 盘点会按完整编号匹配符合条件的 CSV 或 XLSX，可同时核对根目录和中心目录的表。先看 tableMatched、tableFilled 和实收字段覆盖。二值 label 仅在本机右栏展示，不猜测分组含义，不用姓名或行序拼表。
 - 仅解释结构时可以停在探查。需要整理时，以本地执行返回的计数为准，模板中的出现次数不能替代真实病例数。
 
 ## 连续筛选和研究条件

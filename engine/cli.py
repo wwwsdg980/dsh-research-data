@@ -12,14 +12,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from scan import probe_layout, review_group, scan
 from preview import preview, review_preview
 from ra_core import check_root, ensure_unlinked, file_stamp, member
-from clinical_tables import scope_columns, scoped_key
+from clinical_tables import CLINICAL_NAMES, DICOM_KEYS, SITE_LABELS, scope_columns, scoped_key
 
 ROSTER_ID_COLUMNS = ('case_id', '研究编号', '病例编号', 'id')
 ID_COLUMNS = ROSTER_ID_COLUMNS + ('patient_id',)
 KNOWN_LABELS = {'label', 'group', 'outcome', 'class', '标签', '分组', '组别', '结局', '分类', '分型'}
 EMPTY_LABELS = {'', 'na', 'n/a', 'null', 'nan', 'none', '缺失', '未填'}
 ROSTER_NAMES = {'expected', '应收名单'}
-TABLE_NAMES = ROSTER_NAMES | {'label', 'labels', '病例表', '分组', '结局', '标签'}
+TABLE_NAMES = ROSTER_NAMES | SITE_LABELS
 MAX_EXTRA_CSV = 8
 MAX_EXTRA_BYTES = 1024 * 1024
 MAX_TOTAL_BYTES = 4 * MAX_EXTRA_BYTES
@@ -35,6 +35,7 @@ class _TableEvidence:
     prefix: str = ''
     sheet: str = ''
     lines: dict = field(default_factory=dict)
+    scopes: dict = field(default_factory=dict)
 
     def binary_columns(self, fields):
         indices = []
@@ -98,7 +99,10 @@ def read_roster(root, name, label_column='', *, automatic=False, evidence=None, 
         header = [s.lower() for s in fields]
         if candidate and len(header) > 128:
             raise ValueError("候选表列数过多。")
-        col = next((header.index(c) for c in ID_COLUMNS if c in header), None)
+        scoped = evidence is not None and evidence.scoped
+        allow_dicom = automatic and scoped and source.stem.casefold() not in ROSTER_NAMES
+        keys = ID_COLUMNS + DICOM_KEYS if allow_dicom else ID_COLUMNS
+        col = next((header.index(c) for c in keys if c in header), None)
         # Never treat a name column as a roster or an assignment key. This
         # second kind of table can only veto a conflicting ID-based match.
         if col is None and candidate and evidence is not None and 'patient_name' in header:
@@ -107,8 +111,10 @@ def read_roster(root, name, label_column='', *, automatic=False, evidence=None, 
             raise ValueError("名单首行需含 case_id、patient_id、研究编号、病例编号或 ID 列。")
         # Named tables keep the original research-ID precedence if they also
         # carry patient_id. Unfamiliar CSVs must have one unambiguous key.
-        keys = ID_COLUMNS if candidate else ROSTER_ID_COLUMNS
-        if automatic and sum(c in keys for c in header) > 1:
+        if header[col] in DICOM_KEYS and sum(c in DICOM_KEYS for c in header) != 1:
+            raise ValueError("病例表中的 DICOM PatientID 列不唯一。")
+        unique_keys = keys if candidate else ROSTER_ID_COLUMNS
+        if automatic and sum(c in unique_keys for c in header) > 1:
             raise ValueError("无法确定唯一的研究编号列。")
         if header.count(header[col]) != 1:
             raise ValueError("名单包含重复的编号列。")
@@ -123,7 +129,6 @@ def read_roster(root, name, label_column='', *, automatic=False, evidence=None, 
         if evidence is not None:
             evidence.id_column = header[col]
             evidence.sheet = book.worksheets[0].title if book is not None else ''
-        scoped = evidence is not None and evidence.scoped
         columns = scope_columns(header) if scoped else (None, None)
         seen, ids, present = set(), [], {}
         for i, row in enumerate(rows, 2):
@@ -138,7 +143,8 @@ def read_roster(root, name, label_column='', *, automatic=False, evidence=None, 
             if not key or len(key) > 128 or not key.isprintable():
                 raise ValueError(f"名单第 {i} 行的编号为空或不规范。")
             if scoped:
-                key = scoped_key(key, row, columns, evidence.prefix)
+                key, scope = scoped_key(key, row, columns, evidence.prefix)
+                evidence.scopes[key] = scope
             if key in seen:
                 raise ValueError(f"名单第 {i} 行有重复编号。请使用每次检查唯一的编号。")
             seen.add(key)
@@ -185,7 +191,8 @@ def discover_table(root, column, notes, *, fallback=None, evidence=None):
                 continue
             if not stat.S_ISREG(info.st_mode):
                 continue
-            if entry.stem.casefold() in TABLE_NAMES:
+            if (entry.stem.casefold() in TABLE_NAMES or
+                    (evidence and evidence.scoped and entry.stem.casefold() in CLINICAL_NAMES)):
                 candidates.append(entry)
                 if len(candidates) > 1:
                     notes.append("发现多个候选病例表，未自动读取。请指定需要核对的名单文件名。")
@@ -219,7 +226,7 @@ def discover_table(root, column, notes, *, fallback=None, evidence=None):
         return empty
 
 
-def _match_csv(root, names, cases, notes, *, scoped=False):
+def _match_csv(root, names, cases, notes, *, scoped=False, index=None):
     """A root CSV may annotate exact existing group IDs, never create expected groups."""
     empty = ('', [], {}, None)
     # This attaches to the inventory group, not a person inferred from a DICOM
@@ -238,7 +245,12 @@ def _match_csv(root, names, cases, notes, *, scoped=False):
             continue
         if any(key.startswith('/') or '\\' in key or ':' in key or '..' in key.split('/') for key in ids):
             continue
-        matched = received.intersection(ids)
+        if index and evidence.id_column != 'patient_name':
+            targets = {key: match[0] for key in ids if (match := index.resolve(evidence, key))
+                       and match[0] in received}
+        else:
+            targets = {key: key for key in received.intersection(ids)}
+        matched = targets.keys()
         if not matched:
             continue
         # A name-only table cannot supply values, fill in missing data or
@@ -246,7 +258,7 @@ def _match_csv(root, names, cases, notes, *, scoped=False):
         columns = ['label' if f.casefold() == '标签' else f.casefold() for f in fields]
         if len(columns) != len(set(columns)):
             continue
-        cells = {(key, col): value for key in matched for col, value in zip(columns, evidence.values[key])}
+        cells = {(targets[key], col): value for key in matched for col, value in zip(columns, evidence.values[key])}
         if evidence.id_column == 'patient_name':
             checks.append(cells)
             continue

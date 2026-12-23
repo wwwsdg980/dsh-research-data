@@ -4,7 +4,7 @@ import {randomUUID} from 'node:crypto'
 import {createDatasets,datasetCounts,datasetPanel} from './management/datasets.mjs'
 import {publicLayer} from './management/results.mjs'
 import {paneOverview,clinicalSummary} from './management/overview.mjs'
-import {clinicalDetail,replayClinical,updatePrimaryChoices} from './management/clinical.mjs'
+import {clinicalDetail,replayClinical,updatePrimaryChoices,restoreMaskRoles} from './management/clinical.mjs'
 import {stableFiles,engineIndex,ensure} from './management/sources.mjs'
 import {createDraft,compileLayout,checkCorrectionScope,LayoutError,sequences,publicCorrections} from './layout-plan.mjs'
 import {acquisitionPhases,candidateKind} from './layout-profile.mjs'
@@ -366,6 +366,7 @@ export function createCatalog(engine, safeRoot, demo,options={}) {
   // Every revision gets a new batch object. Store only the normalized proposal
   // against that exact revision, outside the live report and export state.
   const simulations = new WeakMap()
+  const viewedOverlays = new WeakMap()
   const datasets=createDatasets({engine,safeRoot,assemble,restore,folder:options.libraryRoot,
     adapter:options.adapter,python:options.python})
   function draftFor(id) {
@@ -410,6 +411,8 @@ export function createCatalog(engine, safeRoot, demo,options={}) {
     if(p.action==='clinicalDetail' || p.action==='clinical') {
       ensure(local,'请在本机右栏核对和修改标签。')
       if(p.action==='clinicalDetail')return clinicalDetail(b,p)
+      if(p.kind==='role'&&!p.reset)ensure(viewedOverlays.get(b)?.has(JSON.stringify([p.image,p.mask])),
+        '请先在当前清单核对这份候选与 DICOM 底图的叠加。')
     }
     if(['segmentationInput','runSegmentation'].includes(p.action)) {
       ensure(local,'请在本机右栏查看任务并确认分割。')
@@ -547,6 +550,10 @@ export function createCatalog(engine, safeRoot, demo,options={}) {
         if(original?.sliceSources)item.sliceSources=original.sliceSources
       }
     }
+    if(row.masks.some(m=>m.confirmedRoleAt)) {
+      updated.center=row.center
+      restoreMaskRoles({...b.dataset},[updated],row.id)
+    }
     if(row.results) {
       updated.results=b.dataset.layers.filter(l=>l.caseId===row.id)
       for(const m of row.masks.filter(x=>x.external)) {
@@ -559,8 +566,8 @@ export function createCatalog(engine, safeRoot, demo,options={}) {
     // The case reviewer does not evaluate cohort-wide duplicates or the case table.
     const reconciled={...row,...data.cases[0]}
     reconciled.issues.push(...row.issues.filter(i=>['missing_label','unmatched_table','extra_case','duplicate_source_id','split_overlap','split_unconfirmed','pending_directory','label_conflict','source_conflict','pending_result'].includes(i.code)))
-    reconciled.status=status(reconciled)
     updatePrimaryChoices(reconciled)
+    reconciled.status=status(reconciled)
     reconciled.sequences=sequenceChecks(reconciled)
     assessCase(reconciled)
     for(const image of row.images) b.previews.delete(image.path)
@@ -613,6 +620,7 @@ export function createCatalog(engine, safeRoot, demo,options={}) {
     if(!b.dataset || !row || !received(row))return false
     const f=b.filters[step]
     return !!(row.needsPrimary || row.clinicalStale || f?.fields || f?.labelEquals ||
+      row.images.some(i=>i.maskCandidate&&i.dicomImage) || row.masks.some(m=>m.confirmedRoleAt) ||
       ['reviewed','unreviewed','has_label','missing_label','label_conflict','manual_label'].includes(f?.issue))
   }
   function excludedCase(b,id) {
@@ -855,6 +863,10 @@ export function createCatalog(engine, safeRoot, demo,options={}) {
       if(b.dataset)datasets.available(b)
       const result=await engine.run(withIndex(b,request),signal)
       check(batches.get(sessionId)===b && !busy.has(sessionId) && !draftFor(sessionId),'清单已更新，请重试。')
+      if(b.dataset && p.mask && request.dicomKey && !p.resultId && !p.trial && result.overlay && result.foreground!==false && !result.overlayIssue) {
+        if(!viewedOverlays.has(b))viewedOverlays.set(b,new Set())
+        viewedOverlays.get(b).add(JSON.stringify([p.image,p.mask]))
+      }
       return result
     }
     throw new Error('请求不受支持。')

@@ -3,13 +3,13 @@ from __future__ import annotations
 
 from collections import defaultdict
 from copy import deepcopy
-from clinical_tables import site_scope, site_tables
+from clinical_tables import ClinicalIndex, site_scope, site_tables
 import threading
 
 from cli import _TableEvidence, _match_csv, discover_table, read_roster
 from dicom_stack import digest
 from ra_core import file_stamp, member
-from scan import scan
+from scan import scan, table_counts
 
 
 def cached_reviewer(review, root, groups, cache, layout, required, mask_for):
@@ -81,14 +81,15 @@ def _join(folders, sources, data, tables, expected, files, arg):
                 tables.append((sid, folder, filename, labels, evidence, []))
     fields, names, matched, conflicts = [], [], defaultdict(dict), set()
     cells = defaultdict(list)
-    ids = {r['id'] for r in data['cases']}
+    index = ClinicalIndex(data)
+    entries = defaultdict(list)
     unmatched = 0
     columns, origins, nonbinary = {}, defaultdict(list), set()
     notes = data['warnings']
     members = {(f['source'], f['path']): f for f in files if f['format'] == 'table'}
     for sid, folder, name, labels, evidence, fallback in tables:
         if fallback:
-            name, labels, _, evidence = _match_csv(folder, fallback, data['cases'], notes, scoped=True)
+            name, labels, _, evidence = _match_csv(folder, fallback, data['cases'], notes, scoped=True, index=index)
         if not name:
             continue
         ref = members.get((sid, name))
@@ -100,24 +101,39 @@ def _join(folders, sources, data, tables, expected, files, arg):
         if not ref or ref['stamp'] != evidence.stamp or ref['stamp'] != file_stamp(member(folder, name)):
             raise ValueError('病例表已更新，请重新比较数据来源。')
         names.append(name)
-        for field in labels:
+        for j, field in enumerate(labels):
             k = field.casefold()
             if k not in columns:
                 columns[k] = field
                 fields.append(field)
+            if any(values[j] not in (None, '0', '1') for values in evidence.values.values()):
+                nonbinary.add(columns[k])
         for key, values in evidence.values.items():
-            if key not in ids:
+            resolved = index.resolve(evidence, key)
+            if not resolved:
                 unmatched += 1
                 continue
-            row = matched[key]
+            cid, basis, site = resolved
             origin = dict(source=sid, path=name, row=evidence.lines[key], sheet=evidence.sheet,
-                          key=evidence.id_column, basis='center' if evidence.prefix else 'id')
+                          key=evidence.id_column, basis=basis)
+            entries[cid].append((origin, labels, values, site))
+
+    for key, items in entries.items():
+        case = index.cases[key]
+        sites = {site for _, _, _, site in items if site}
+        if len(sites) > 1:
+            unmatched += len(items)
+            notes.append('不同中心的表格记录指向同一组影像，未自动采用这些记录。')
+            continue
+        if sites and not case.get('center') and (arg.get('layout') or {}).get('centerLevel') != 0:
+            case['center'] = next(iter(sites))
+            case['centerBasis'] = 'table'
+        for origin, labels, values, _ in items:
+            row = matched[key]
             origins[key].append(origin)
             cells[key].append(dict(**origin, fields=labels, values=values))
             for field, value in zip(labels, values):
                 col = columns[field.casefold()]
-                if value is not None and value not in ('0', '1'):
-                    nonbinary.add(col)
                 if value is not None and row.get(col) not in (None, value):
                     conflicts.add((key, col))
                 if value is not None:
@@ -125,7 +141,7 @@ def _join(folders, sources, data, tables, expected, files, arg):
 
     if unmatched:
         notes.append(f'有 {unmatched} 行病例表未匹配到完整的病例编号，未按同名或尾号合并。')
-    data.update(tableCount=len(names), unmatchedTableRows=unmatched,
+    data.update(tableCount=len(names), tableFormats=table_counts(names), unmatchedTableRows=unmatched,
                 manifestName=names[0] if names else '', isRoster=expected is not None,
                 expectedCount=len(expected) if expected is not None else None,
                 labelFields=fields, labelCount=0, binaryFields=[f not in nonbinary for f in fields])

@@ -386,8 +386,14 @@
       const clinicalPanel=data.clinical&&!r.absent&&r.id!=='未分组'&&
         <ClinicalEditor data={data} row={r} busy={locked} read={tools.read} submit={commit} save={saveHere}
           initial={focus?.id===r.id && focus?.edit}/>
-      const primaryPanel=!trial&&selectedMask?.primaryOption&&<PrimaryChoice image={image} mask={selectedMask}
-        busy={locked} saved={!!data.dataset} submit={commit} seen={seen===selectedMask.path}/>
+      const roleOption=!trial && isDicom(image) && selectedMask && (selectedMask.maskCandidate||selectedMask.confirmedRoleAt)
+      const primaryPanel=!trial&&selectedMask&&<>
+        {roleOption&&<MaskRole image={image} mask={selectedMask}
+          busy={locked||!!r.sourceConflict||!!r.identityConflict||!!data.config.layout?.pendingLevel}
+          saved={!!data.dataset} submit={commit} seen={seen===selectedMask.path}/>}
+        {selectedMask.primaryOption&&<PrimaryChoice image={image} mask={selectedMask}
+          busy={locked} saved={!!data.dataset} submit={commit} seen={seen===selectedMask.path}/>}
+      </>
       const hasCandidates=bound.some(m=>m.maskCandidate)
       const maskPicker=image&&(!isDicom(image)||!!bound.length)&&<section className="box rd-masks"><h2>{image.modality||'当前序列'} {hasCandidates?'叠加层':'Mask'} <small>{bound.length}</small></h2>
         {!bound.length&&<p className="note">当前序列没有已配对的 Mask</p>}
@@ -407,7 +413,7 @@
           <h2>病例 <small>{data.cases.length}</small></h2>
           <input type="search" aria-label="搜索病例" placeholder="查编号" value={query} onChange={e=>search(e.target.value)}/>
           {list.map(({item,i})=><button key={item.id} title={item.id+' · '+label(item)} aria-pressed={chosen===i} onClick={()=>pick(i)}>
-            <i className={'rd-dot '+group(item)}/><span>{item.id}{patientId(item)&&<small>{patientId(item)}</small>}<LocalLabels row={item} fields={data.labelFields}/>{item.reviewedAt&&<small className="rd-checked">已核阅</small>}</span></button>)}
+            <i className={'rd-dot '+group(item)}/><span><b className="rd-full-id">{item.id}</b>{patientId(item)&&<small>{patientId(item)}</small>}<LocalLabels row={item} fields={data.labelFields}/>{item.reviewedAt&&<small className="rd-checked">已核阅</small>}</span></button>)}
           {!list.length&&<p className="note">未找到编号</p>}
           {list.length<options.length&&<p className="note">输入编号查找其他病例</p>}
         </div>}
@@ -415,7 +421,7 @@
         <div className="rd-readout" key={r.id}>
           <Detail seriesMode={true} labelLevel={data.config.layout?.labelLevel}
             clinicalPanel={clinicalPanel} primaryPanel={primaryPanel}
-            onOverlay={!trial&&selectedMask?.primaryOption?()=>mark(selectedMask.path):undefined}
+            onOverlay={!trial&&(selectedMask?.primaryOption||roleOption)?()=>mark(selectedMask.path):undefined}
             caseRow={r} reviewPanel={reviewPanel} assign={assign} busy={busy} trial={trial} excluded={excluded}
             r={{...r,issues,images:image?[image]:[],masks:selectedMask&&!trial?[selectedMask]:[]}} maskPicker={isDicom(image)&&maskPicker}
             token={data.token} manual={data.manual||{}} labelFields={data.labelFields} total={data.cases.length} at={chosen} dicomIndex={dicomIndex}
@@ -578,7 +584,7 @@
       </div>
       const primary=d.cases.findIndex(r=>r.needsPrimary)
       if(primary>=0)return <div className="rd-next">
-        <span>同一底图有多份可用标注，请核对用途并选择主 ROI。</span>
+        <span>同一底图有多份标注，请核对叠加，{d.dataset?'':'保存数据集后'}选择主 ROI。</span>
         <button disabled={busy} onClick={()=>pick(primary)}>查看 {d.cases[primary].id}</button>
       </div>
       const row=d.cases.find(r=>group(r)==='review'||r.phaseChecks?.pendingStudy)||d.cases.find(r=>group(r)==='miss')
@@ -649,6 +655,7 @@
             {metrics.map(([v,n])=>
               <div key={n}><b>{v}</b><span>{n}</span></div>)}
           </div>
+          {!!t.dicomSeries&&!!(t.images||t.mixedGroups)&&<p className="rd-base-sources">可用底图　DICOM {t.dicomBaseGroups} 组 · NIfTI {t.niftiBaseGroups} 组{t.bothBaseGroups?' · 两者都有 '+t.bothBaseGroups+' 组':''}，不含标注</p>}
           <ClinicalOverview data={d} control={control}/>
           {!!labelFields.length&&<div className="rd-fact rd-table"><b>病例表</b><span>
             匹配 {t.tableMatched} 组 · 未匹配 {t.tableUnmatched} 组 · 匹配后字段未填 {t.tableBlank} 组{!!t.tableConflicts&&' · 取值冲突 '+t.tableConflicts+' 组'}

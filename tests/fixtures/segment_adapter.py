@@ -21,7 +21,7 @@ def generate(job, output):
             planes = [pydicom.dcmread(f['absolutePath'], stop_before_pixels=True) for f in src]
             assert all(p.PatientID == 'LOCAL_PATIENT_ONLY' for p in planes)
             assert [int(p.InstanceNumber) for p in planes] == [3, 2, 1]
-            shape = (64, 48, 3)
+            shape = (int(planes[0].Columns), int(planes[0].Rows), len(planes))
             affine = np.diag([-0.75, -1.25, 2.5, 1])
             affine[:3, 3] = [-12, 36, 40]
         else:

@@ -1,10 +1,10 @@
 // A doctor's decisions are an overlay on immutable source evidence. This module
 // runs on the host only. No cell, note, ID or identifying path is a tool result.
 import {ensure,hash} from './sources.mjs'
-import {validPair} from '../research-checks.mjs'
+import {validImage,validPair} from '../research-checks.mjs'
 
 const clean=(text,max)=>typeof text==='string' && text.length<=max && !/[\p{C}\u2028\u2029]/u.test(text)
-const blank=()=>({labels:{},primary:{},reviews:{}})
+const blank=()=>({labels:{},primary:{},reviews:{},roles:{}})
 const key=(id,item)=>hash([id,item])
 const fieldKey=(c,field)=>key(c.id,field.toLowerCase())
 const matches=(r,field)=>r.fields.findIndex(name=>name.toLowerCase()===field.toLowerCase())
@@ -18,19 +18,57 @@ const stableCase=c=>received(c) && !c.identityConflict && !c.sourceConflict
 const originals=(c,field)=> (c.cellEvidence??[]).flatMap(row=>{
   const i=matches(row,field)
   if(i<0)return []
-  const {source,path,sheet,key,row:line}=row
-  return [{source,path,sheet,key,row:line,value:row.values[i]??null}]
+  const {source,path,sheet,key,basis,row:line}=row
+  return [{source,path,sheet,key,basis,row:line,value:row.values[i]??null}]
 })
 const fieldStamp=(c,field)=>hash([identity(c),field.toLowerCase(),
   // Row numbers belong in the audit, but reordering unchanged rows should
   // not undo an explicit decision.
-  originals(c,field).map(({row,...r})=>hash(r)).sort()])
+  originals(c,field).map(({row,basis,...r})=>hash(r)).sort()])
 const primaryStamp=(index,c,i,m)=>hash([identity(c),i.path,i.phase,bytes(index,i),m.path,m.labels,bytes(index,m)])
 const imageAnchors=(index,c)=>c.images.filter(i=>!i.maskCandidate && !i.roleUnknown).map(i=>bytes(index,i)).sort()
 const reviewStamp=(index,c,fields)=>hash([identity(c),fields,c.tableValues,c.labelConflicts,c.manualFields,
   c.images.map(i=>[i.path,i.modality,i.phase,bytes(index,i)]),
   c.masks.map(m=>[m.path,bytes(index,m),m.state,m.image,m.dicomImage,m.primary]),
   c.results?.map(m=>[m.id,m.state,m.reviewedAt]),c.issues.map(i=>i.code),c.clinicalStale])
+const roleStamp=(index,c,i,m)=>hash([identity(c),i.path,i.seriesKey,i.studyKey,i.phase,bytes(index,i),
+  m.path,m.phase,bytes(index,m)])
+function roleTarget(c,image,mask) {
+  if(!stableCase(c))return
+  const i=c.images.find(r=>r.format==='DICOM' && r.path===image && validImage(r))
+  const m=c.images.find(r=>r.format==='NIfTI' && r.path===mask && r.dicomImage===image && r.maskCandidate &&
+    !r.phaseConflict && !r.candidateCheckIncomplete && r.candidateNonzero>0 && r.candidateLabels?.length===1)
+  if(i && m)return {i,m}
+}
+
+// Replay the doctor's decision on fresh evidence before checking derivatives.
+// Keep the original cache unchanged. A new scan must authorize the same
+// overlay, on the same stack and the same file bytes, on every replay.
+export function restoreMaskRoles(d,cases,oneCase) {
+  const decisions=Object.values(d.clinical?.roles??{})
+  if(!decisions.length)return
+  const index=anchors(d), rows=new Map(cases.map(c=>[c.id,c]))
+  d.clinical={...d.clinical,roles:{...d.clinical.roles}}
+  for(const e of decisions) {
+    if(oneCase && e.id!==oneCase)continue
+    const c=rows.get(e.id), target=c && roleTarget(c,e.image,e.mask)
+    if(!target || !target.m.dicomKey || d.layout?.pendingLevel || e.stale ||
+        roleStamp(index,c,target.i,target.m)!==e.binding) {
+      d.clinical.roles[key(e.id,e.mask)]={...e,stale:true}
+      if(c)c.clinicalStale=true
+      continue
+    }
+    const {m}=target
+    c.images=c.images.filter(r=>r!==m)
+    const {candidateLabels,candidateNonzero,maskCandidate,candidateBasis,roleUnknown,usable,...layer}=m
+    c.masks.push({...layer,image:'',eligible:[],roleConfirmed:true,confirmedRoleAt:e.at,
+      labels:candidateLabels,nonzero:candidateNonzero,state:m.overLimit?'limit':'dicom'})
+    const remaining=c.images.filter(r=>r.maskCandidate).length
+    c.issues=c.issues.filter(r=>r.code!=='mask_candidate')
+    if(remaining)c.issues.push({code:'mask_candidate',message:remaining+' 份 NIfTI 疑似标注，请确认用途。'})
+  }
+}
+
 const editableFields=b=>b.data.labelFields.length?b.data.labelFields:['label']
 
 function localCase(b,id) {
@@ -53,6 +91,7 @@ export function clinicalDetail(b,p) {
         original:values.size===1?[...values][0]:null,
         ...(edit?{manual:{value:edit.value,note:edit.note,at:edit.at,stale:!!edit.stale}}:{})}
     }),
+    retiredRoles:Object.values(clinical.roles??{}).filter(e=>e.id===c.id&&e.stale).map(e=>e.mask),
     primary:Object.values(clinical.primary).filter(item=>item.id===c.id).map(({image,mask,at,stale})=>({image,mask,at,stale})),
     // Keep retired edits visible even if a replacement table dropped a column.
     retired:Object.values(clinical.labels).filter(e=>e.id===c.id && e.stale &&
@@ -81,6 +120,22 @@ export function changeClinical(b,p) {
       ensure(current!==value || bucket[slot]?.stale || c.labelConflicts?.includes(p.field),'标签值没有变化。')
       Object.assign(entry,{field:p.field,value,original:originals(c,p.field),binding:fieldStamp(c,p.field),
         anchors:imageAnchors(index,c)})
+    }
+  } else if(kind==='role') {
+    ensure(typeof p.mask==='string','请选择当前病例内的试叠加层。')
+    bucket=(clinical.roles??={})
+    slot=key(c.id,p.mask)
+    if(reset) {
+      const prev=bucket[slot]
+      if(prev){
+        const primary=key(c.id,prev.image)
+        if(clinical.primary[primary]?.mask===p.mask)delete clinical.primary[primary]
+      }
+    } else {
+      const target=roleTarget(c,p.image,p.mask)
+      ensure(target && !d.layout?.pendingLevel && b.previews.get(p.image)?.masks.get(p.mask)?.dicomKey,
+        '请选择已通过归属、非空与空间核对的本组 DICOM 候选标注。')
+      Object.assign(entry,{image:p.image,mask:p.mask,binding:roleStamp(index,c,target.i,target.m)})
     }
   } else if(kind==='primary') {
     bucket=clinical.primary
@@ -191,7 +246,10 @@ export function updatePrimaryChoices(c) {
   let pending=false
   for(const i of c.images) {
     const layers=verified(c,i)
-    if(layers.length<2)continue
+    if(layers.length<2){
+      if(layers[0]?.primary)layers[0].primaryOption=true
+      continue
+    }
     for(const m of layers)m.primaryOption=true
     if(!layers.some(m=>m.primary))pending=true
   }

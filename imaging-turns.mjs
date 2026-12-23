@@ -53,7 +53,12 @@ function scopeForReport(text) {
   // Keep a bare question read-only but let the model calculate an alternative.
   // An instruction followed by a request for the count is still an instruction.
   const change=/(?:准备|安排|生成|发起|创建|交给|帮.{0,4}跑).{0,16}(?:分割|自动勾画|自动标注)|导出|下载|导成|另存|再加|增加|筛出|筛一下|选出|保留|只看|只留|只显示|再要求|改为|改成|重新|纠正|更正|清除|移除|恢复全部|算作|认作|指定为/
-  if(!change.test(text) && !apply.test(text)) {
+  // A named save may be followed by a separate question. Keep passive
+  // references to a saved list and negative/conditional requests read-only.
+  const manage=text.split(/[，,。；;！!\n]/).some(part=>
+    !/是否|怎么|如何|能否|不(?:必|用|要|需要)?|别|禁止|勿|无需|已经|刚才|之前|[吗么][?？]?$/.test(part) &&
+    /(?:保存(?:为|成|下|这批|当前|数据集|队列|条件)|另存为|存为|存成|帮我保存|请保存|建库|建档|创建|固定|冻结|套用|切换到|使用队列)(?!过|了|的)/.test(part))
+  if(!change.test(text) && !apply.test(text) && !manage) {
     if(/用了哪些筛选|什么原因|为什么|是否已|已[经]?纳入/.test(text))return {...current,readOnly:true}
     if(/多少|几个|几组|几例|有哪些|哪些|是什么|纳入|入选|入围|算上|算进|是否|用了什么|还剩|剩下几|[?？]/.test(text))
       return {...current,readOnly:true,simulation:true}

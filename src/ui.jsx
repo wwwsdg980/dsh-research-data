@@ -93,11 +93,12 @@ window.__ModuleLoader__.load({
     function group(r){
       if(r.status)return r.status
       const issues=concerns(r)
-      if(!issues.length)return 'pass'
+      if(!issues.length)return r.needsPrimary?'review':'pass'
       return issues.some(x=>['missing_modality','missing_mask','absent_case','missing_label','unmatched_table'].includes(x.code))?'miss':'review'
     }
     function label(r){
       const issues=concerns(r)
+      if(r.needsPrimary&&!issues.length)return '待选主 ROI'
       return (title[issues[0]?.code]||(issues.length?'需复核':'未见异常'))+(issues.length>1?' +'+(issues.length-1):'')
     }
     function summaries(d){return {all:d.cases.length,pass:d.cases.filter(c=>group(c)==='pass').length,miss:d.cases.filter(c=>group(c)==='miss').length,review:d.cases.filter(c=>group(c)==='review').length}}
@@ -160,9 +161,10 @@ window.__ModuleLoader__.load({
           (row.results||[]).map(l=>[l.originalPath,l.method,l.modelVersion,l.state].join(' · ')).join(' | ')))
       }
       if(d.clinical && (d.clinical.centerCount || d.dataset)){
-        lines[0].push('中心','医生核阅时间','人工修改字段','人工选定主 ROI（相对路径）')
+        lines[0].push('中心','医生核阅时间','人工修改字段','人工选定主 ROI（相对路径）','人工确认标注用途（相对路径）')
         d.cases.forEach((row,i)=>lines[i+1].push(row.center||'',row.reviewedAt||'',
-          (row.manualFields||[]).join(' | '),row.masks.filter(m=>m.primary).map(m=>m.originalPath||m.path).join(' | ')))
+          (row.manualFields||[]).join(' | '),row.masks.filter(m=>m.primary).map(m=>m.originalPath||m.path).join(' | '),
+          row.masks.filter(m=>m.confirmedRoleAt).map(m=>m.path).join(' | ')))
       }
       if(cfg.layout)lines.forEach((row,i)=>row.push(i?layoutText(cfg.layout):'整理规则'))
       const blob=new Blob(['\uFEFF'+lines.map(l=>l.map(csvCell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'})
@@ -252,7 +254,7 @@ window.__ModuleLoader__.load({
               if(!active)return
               trial.checked(!!next.overlay&&!next.overlayIssue)
             }else next=await call('preview',request)
-            if(active && next.overlay && !next.overlayIssue)onOverlay?.()
+            if(active && next.overlay && next.foreground!==false && !next.overlayIssue)onOverlay?.()
             if(active)draw(prev=>({...next,markedIndices:next.markedIndices??prev?.markedIndices}))
           }catch(e){if(active){trial?.checked(false);fail(fmt(e))}}
         },ix===null?0:60)

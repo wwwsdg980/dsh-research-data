@@ -49,6 +49,7 @@ export function freeze(b,name,now) {
           origin:result?'external':'original',pairing:m.manual?'manual':result?'reviewed':'verified',
           ...(result?{resultId:result.id,method:result.method,modelVersion:result.modelVersion,
             reviewedAt:result.reviewedAt,taskId:result.taskId,taskVersion:result.taskVersion}:{}),selected:m===primary,
+          ...(m.confirmedRoleAt?{confirmedRoleAt:m.confirmedRoleAt}:{}),
           ...(m.primary?{primaryBy:'manual',selectedAt:m.primary}:{})}
       })
       // Do not let a consumer mistake directory order for the selected image.
@@ -61,7 +62,7 @@ export function freeze(b,name,now) {
     })
     const labels=Object.fromEntries(b.data.labelFields.map((field,i)=>[field,c.tableValues?.[i]??null]))
     return {caseId:c.id,center:c.center??null,reviewedAt:c.reviewedAt??null,manualFields:c.manualFields??[],
-      labelSources:(c.tableSources??[]).map(({source,path,row,sheet})=>({file:ref(tables.get(source+'/'+path)),row,sheet})),
+      labelSources:(c.tableSources??[]).map(({source,path,row,sheet,basis,key})=>({file:ref(tables.get(source+'/'+path)),row,sheet,basis,key})),
       splitOverlap:!!c.splitOverlap,split:c.split??null,directoryLabel:b.byCase.get(c.id)??null,labels,
       tables:(c.tableSources??[]).map(t=>ref(tables.get(t.source+'/'+t.path))),
       images,warnings:c.issues.map(i=>i.code)}

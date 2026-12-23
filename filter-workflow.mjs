@@ -11,7 +11,7 @@ const missing = new Set(['absent_case','missing_modality','missing_mask','missin
 export const has = (c,code) => c.issues.some(i=>i.code===code)
 export const onlyZero = c => has(c,'zero_byte') && !c.images.length && !c.masks.length && !c.fileProblems?.invalidDicom
 export const status = c => c.issues.some(i=>missing.has(i.code)) ? 'miss' :
-  c.issues.some(i=>i.code!=='dicom_inventory') ? 'review' : 'pass'
+  c.needsPrimary || c.issues.some(i=>i.code!=='dicom_inventory') ? 'review' : 'pass'
 export const received = c => !c.absent && !has(c,'unclassified')
 export const labeled = c => !!c.tableLabels?.length && c.tableLabels.every(Boolean)
 export const covered = (c,required) => required.length>0 && !c.absent && !has(c,'unclassified') &&
@@ -73,7 +73,7 @@ const unavailable={
 function unavailableReason(b,f) {
   const {issue}=f
   if(f.center && !b.data.cases.some(c=>c.center===f.center))return unavailable.center
-  if(f.series && !b.data.cases.some(c=>c.images.some(i=>imagingType(i)&&seriesName(i)===f.series)))return unavailable.series
+  if(f.series && !b.data.cases.some(c=>c.images.some(i=>seriesName(i)===f.series)))return unavailable.series
   if(f.labelEquals && !b.data.labelFields?.includes(f.labelEquals.field))return unavailable.field
   if ((f.split||issue==='split_overlap') && !b.data.cases.some(c=>c.split)) return unavailable.split
   if ((f.phase||issue==='pending_study') && !b.data.cases.some(c=>
@@ -354,7 +354,7 @@ function exclusion(c,f,b) {
   if (f.issue) return issueMatches(c,f.issue,b) ? null : reasons.issue
   if(f.center)return c.center===f.center?null:reasons.center
   if(f.imagingType)return c.images.some(i=>imagingType(i)===f.imagingType)?null:reasons.imagingType
-  if(f.series)return c.images.some(i=>imagingType(i)&&seriesName(i)===f.series)?null:reasons.series
+  if(f.series)return c.images.some(i=>seriesName(i)===f.series)?null:reasons.series
   if(f.labelEquals) {
     const {field,value}=f.labelEquals,j=b.data.labelFields.indexOf(field)
     if(c.labelConflicts?.includes(field))return reasons.disputed

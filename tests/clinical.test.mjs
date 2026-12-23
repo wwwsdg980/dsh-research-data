@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os'
 import {execFileSync} from 'node:child_process'
 import {fileURLToPath} from 'node:url'
 import {createHash} from 'node:crypto'
-import {createService} from '../index.mjs'
+import {createService,worker} from '../index.mjs'
 import {registerTools} from '../host-tools.mjs'
 import {imagingIntent} from '../imaging-turns.mjs'
 
@@ -23,14 +23,14 @@ const sourceHash=folder=>fs.readdirSync(folder,{recursive:true}).sort().flatMap(
   return fs.statSync(f).isFile()?[[rel,createHash('sha256').update(fs.readFileSync(f)).digest('hex')]]:[]
 })
 const syntheticAdapter=fileURLToPath(new URL('./fixtures/segment_adapter.py',import.meta.url))
-function fixture(t,adapter='') {
+function fixture(t,adapter='',engine) {
   const tmp=fs.mkdtempSync(path.join(root,'run-'))
   const data=path.join(tmp,'source')
   fs.cpSync(input,data,{recursive:true})
   const services=[]
   t.after(()=>services.forEach(s=>s.close()))
   function connect(sessionId,shared) {
-    const service=shared??createService({},undefined,{libraryRoot:path.join(tmp,'state'),adapter})
+    const service=shared??createService({},engine,{libraryRoot:path.join(tmp,'state'),adapter})
     services.push(service)
     const c=service.catalog
     const manage=(action,p={})=>c.manage({sessionId,action,...p})
@@ -53,7 +53,8 @@ function fixture(t,adapter='') {
       return {probe,summary}
     }
     const apply=()=>manage('apply',{changeId:c.changeId(sessionId)})
-    return {sessionId,service,c,manage,rpc,report,clinical,filter,tool,scan,apply}
+    const render=value=>JSON.parse(defs.get('describe_imaging_data').output.render({},value)[0].text)
+    return {sessionId,service,c,manage,rpc,report,clinical,filter,tool,scan,apply,render}
   }
   return {data,tmp,connect}
 }
@@ -66,6 +67,13 @@ test('mixed CT and MR inventory distinguishes site, series, missing row, blank, 
     summary.tableBlank,summary.tableUnmatched,summary.effectiveLabelGroups],[6,2,2,5,1,1,4])
   assert.deepEqual(summary.imagingTypeCounts,{CT:1,MR:5})
   assert.equal(summary.needsPrimaryGroups,1)
+  assert.deepEqual([summary.niftiBaseGroups,summary.dicomBaseGroups,summary.bothBaseGroups,summary.usableImageGroups],[5,1,0,6])
+  assert.deepEqual([summary.rootTables,summary.nestedTables,summary.csvTables,summary.xlsxTables],[1,1,1,1])
+  assert.deepEqual([summary.sourceRows,summary.sourceRowsMatchedToReceived,summary.sourceRowsWithoutReceived],[7,7,0])
+  const rendered=s.render(summary)
+  assert.deepEqual(rendered.整批病例表到实收病例_行数,{数据行:7,已匹配:7,未匹配:0})
+  assert.deepEqual(rendered.当前实收病例到表格_组数,{实收:6,已匹配:5,无表记录:1,已匹配但有字段未填写:1})
+  assert.deepEqual([summary.pass,summary.miss,summary.review],[3,2,1])
   assert.deepEqual(summary.centerCounts.map(r=>r.groups),[3,3])
   assert.doesNotMatch(JSON.stringify([probe,summary]),/中心甲|病例表\.xlsx|P001|Arterial CT|LOCAL_PATIENT|核对记录/)
   const r=await s.report()
@@ -87,6 +95,18 @@ test('mixed CT and MR inventory distinguishes site, series, missing row, blank, 
   assert.doesNotMatch(JSON.stringify(await s.tool('describe')),/Arterial CT|中心甲|P001/)
   await assert.rejects(s.tool('filter',{center:'中心甲'},'保留最好的中心'),/明确提供/)
   assert.throws(()=>s.filter({center:'不存在'}),/中心/)
+})
+
+test('rows without delivered cases count separately from delivered groups missing rows even after filtering',async t=>{
+  const {data,connect}=fixture(t),s=connect('rows')
+  fs.appendFileSync(path.join(data,'labels.csv'),'中心甲,P900,1\n中心乙,P900,0\n')
+  const {summary}=await s.scan()
+  assert.deepEqual([summary.sourceRows,summary.sourceRowsMatchedToReceived,summary.sourceRowsWithoutReceived],[9,7,2])
+  assert.equal(summary.tableUnmatched,1)
+  const filtered=await s.tool('filter',{center:'中心甲'},'只看中心甲')
+  assert.deepEqual(s.render(filtered).整批病例表到实收病例_行数,{数据行:9,已匹配:7,未匹配:2})
+  assert.deepEqual(s.render(filtered).当前实收病例到表格_组数,{实收:3,已匹配:3,无表记录:0,已匹配但有字段未填写:1})
+  assert.deepEqual((await s.report()).clinical.sourceRowsWithoutReceived,2)
 })
 
 test('a case edit is local, reversible and replayed into cohorts, trials, snapshots and subsequent sessions',async t=>{
@@ -225,6 +245,17 @@ test('short follow-ups about centers, labels and review are in scope; hypothetic
     assert.equal(intent?.kind,'current')
     if(text.includes('？'))assert.equal(intent.readOnly,true)
   }
+})
+
+test('a requested save remains available alongside a count, passive and hypothetical questions stay read-only',()=>{
+  const intent=text=>imagingIntent({source:{kind:'user'},content:[{type:'text',text}]},'report')
+  for(const request of ['将这批保存为数据集「双中心练习」。顺便解释表里有几行没找到病例、多少组没找到标签记录。',
+    '请保存当前队列为「入选」，还有多少例？','冻结当前快照「试验」，一共有几组？']) {
+    assert.equal(intent(request)?.kind,'current')
+    assert.ok(!intent(request)?.readOnly)
+  }
+  for(const question of ['保存的队列有几组？','如果保存为数据集会有多少组？','不要保存这批，核对一下多少组。','刚才保存了多少组？','怎么保存当前数据集？'])
+    assert.equal(intent(question)?.readOnly,true,question)
 })
 
 test('manual label without an original table is explicit, filterable and never counted as a matched row',async t=>{
@@ -384,4 +415,98 @@ test('changed adapter, changed inputs and extra outputs are rejected before regi
   const report=await s.report()
   assert.equal(report.dataset.version,1)
   assert.equal(report.dataset.pending,undefined)
+})
+
+function uncertainCT(data) {
+  const uid=path.join(data,a,'动脉期','1.2.840.903.42.1')
+  for(const word of ['瘤体','瘤周'])
+    fs.renameSync(path.join(uid,word+'_mask.nii.gz'),path.join(uid,word+'.nii.gz'))
+}
+test('a reviewed DICOM trial promotes one file only, scoped to the exact local preview and original sources',async t=>{
+  const {data,connect}=fixture(t),s=connect('first')
+  uncertainCT(data)
+  const before=sourceHash(data)
+  const {summary}=await s.scan()
+  assert.deepEqual([summary.dicomCandidateOverlays,summary.dicomOverlayMasks],[2,0])
+  await s.manage('save',{name:'逐份核对'})
+  const report=await s.report(),row=pick(report,a)
+  const [first,other]=row.images.filter(m=>m.maskCandidate)
+  const decision={kind:'role',image:first.dicomImage,mask:first.path}
+  await assert.rejects(s.clinical(a,decision),/先在当前清单/)
+  const preview=await s.rpc('Preview',{...auth(report),image:first.dicomImage,mask:first.path})
+  assert.ok(preview.overlay)
+  await assert.rejects(s.clinical(a,{...decision,mask:other.path}),/先在当前清单/)
+  await assert.rejects(s.clinical(b,decision),/本组/)
+  const foreign=connect('second',s.service)
+  await foreign.manage('open',{name:'逐份核对'})
+  await assert.rejects(foreign.clinical(a,decision),/先在当前清单/)
+  const update=await s.clinical(a,decision)
+  assert.deepEqual([update.dicomCandidateOverlays,update.dicomOverlayMasks,update.confirmedRoleMasks,update.confirmedPairGroups],[1,1,1,3])
+  const current=await s.report()
+  assert.ok(pick(current,a).masks[0].confirmedRoleAt)
+  assert.equal(pick(current,a).images.filter(m=>m.maskCandidate).length,1)
+  assert.ok((await s.rpc('Preview',{...auth(current),image:first.dicomImage,mask:first.path})).overlay)
+  assert.equal((await s.tool('describe')).confirmedRoleMasks,1)
+  await s.manage('freeze',{name:'一份确认'})
+  const frozen=await s.manage('snapshot',{name:'一份确认'})
+  assert.ok(frozen.cases.find(c=>c.caseId===a).images[0].masks[0].confirmedRoleAt)
+  s.service.close()
+  const resumed=connect('third')
+  assert.equal((await resumed.manage('open',{name:'逐份核对'})).confirmedRoleMasks,1)
+  const reset=await resumed.clinical(a,{...decision,reset:true})
+  assert.deepEqual([reset.dicomCandidateOverlays,reset.dicomOverlayMasks,reset.confirmedRoleMasks,reset.confirmedPairGroups],[2,0,0,2])
+  assert.deepEqual(sourceHash(data),before)
+})
+
+test('manual Mask semantics become inactive when a file of the same shape replaces the original',async t=>{
+  const {data,connect}=fixture(t),s=connect('changed')
+  uncertainCT(data)
+  await s.scan()
+  await s.manage('save',{name:'逐份变更'})
+  const report=await s.report()
+  const [first,other]=pick(report,a).images.filter(m=>m.maskCandidate)
+  const params={image:first.dicomImage,mask:first.path}
+  assert.ok((await s.rpc('Preview',{...auth(report),...params})).overlay)
+  await s.clinical(a,{kind:'role',...params})
+  fs.copyFileSync(path.join(data,other.path),path.join(data,first.path))
+  await s.manage('stage')
+  const applied=await s.apply()
+  assert.deepEqual([applied.staleClinicalGroups,applied.confirmedRoleMasks,applied.confirmedPairGroups],[1,0,2])
+  assert.deepEqual((await s.clinical(a)).retiredRoles,[first.path])
+  await assert.rejects(s.manage('freeze',{name:'过期'}),/需重核/)
+  assert.equal((await s.clinical(a,{kind:'role',mask:first.path,reset:true})).staleClinicalGroups,0)
+})
+
+test('clinical edits rehash the entire selected series and tables, not unrelated images, and still detect tree changes',async t=>{
+  const engine=worker(),run=engine.run
+  const checked=[]
+  engine.run=(p,...rest)=>{
+    if(p.op==='sourceIndex')checked.push({strong:p.strong,reused:(p.prior||[]).map(f=>f.path)})
+    return run(p,...rest)
+  }
+  const {data,connect}=fixture(t,'',engine),s=connect('selected')
+  const series=path.join(data,a,'动脉期','1.2.840.903.42.1','slice3.dcm')
+  const fixed=new Date(1700000000000)
+  fs.utimesSync(series,fixed,fixed)
+  await s.scan()
+  await s.manage('save',{name:'来源核对'})
+  checked.length=0
+  await s.clinical(a,{kind:'label',field:'label',value:'1'})
+  assert.equal(checked.length,2)
+  for(const item of checked){
+    assert.equal(item.strong,false)
+    assert.ok(item.reused.includes('中心乙/P001/T2.nii.gz'))
+    assert.ok(!item.reused.some(f=>f.startsWith(a+'/')||/\.(csv|xlsx)$/.test(f)))
+  }
+  const reset=()=>s.clinical(a,{kind:'label',field:'label',reset:true})
+  const original=fs.readFileSync(series),mutation=Buffer.from(original)
+  mutation[mutation.length-1]^=1
+  fs.writeFileSync(series,mutation)
+  fs.utimesSync(series,fixed,fixed)
+  await assert.rejects(reset(),/变化/)
+  fs.writeFileSync(series,original)
+  fs.utimesSync(series,fixed,fixed)
+  fs.writeFileSync(path.join(data,b,'new_scan.nii'),Buffer.alloc(4))
+  await assert.rejects(reset(),/变化/)
+  assert.equal((await s.clinical(a)).fields[0].value,'1')
 })

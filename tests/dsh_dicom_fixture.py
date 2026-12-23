@@ -9,9 +9,9 @@ from pydicom.dataset import FileDataset, FileMetaDataset
 from pydicom.uid import CTImageStorage, ExplicitVRLittleEndian
 
 
-def write_series(folder: Path, number: str, description: str, *, shifted: bool):
+def write_series(folder: Path, number: str, description: str, *, shifted: bool, phantom=None):
     folder.mkdir(parents=True)
-    rows, cols = 48, 64
+    rows, cols = (48, 64) if phantom is None else phantom[0][0].shape
     dx, dy, dz = 0.75, 1.25, 2.5
     x0, y0, z0 = 12, -36, 40
     labels = np.zeros((cols, rows, 3), dtype=np.uint8)
@@ -48,12 +48,16 @@ def write_series(folder: Path, number: str, description: str, *, shifted: bool):
         ds.RescaleSlope, ds.RescaleIntercept = 1, -1024
         ds.RescaleType = "HU"
         ds.WindowCenter, ds.WindowWidth = 50, 1000
-        pixels = np.full((rows, cols), 128, dtype="<u2")
-        pixels[y-7:y+7, x-7:x+7] = 1832
+        if phantom is None:
+            pixels = np.full((rows, cols), 128, dtype="<u2")
+            pixels[y-7:y+7, x-7:x+7] = 1832
+            radius = 5 if z == 1 else 3
+            labels[x-radius:x+radius, y-radius:y+radius, z] = 1
+        else:
+            pixels, foreground = phantom[z]
+            labels[:, :, z] = foreground.T
         ds.PixelData = pixels.tobytes()
         ds.save_as(path, enforce_file_format=True)
-        radius = 5 if z == 1 else 3
-        labels[x-radius:x+radius, y-radius:y+radius, z] = 1
 
     # Convert DICOM's LPS column, row and slice axes to NIfTI RAS in mm.
     # Both arrays have exactly the same shape as the CT. Only the second

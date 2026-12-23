@@ -455,9 +455,13 @@ function summary(result,{simulation=false,includeSimulation=false}={}) {
 }
 
 const meaning = 'total 和 files 是整批组数和文件数，shown 是当前匹配数。' +
+  '报告底图只用 niftiBaseGroups（有可用 NIfTI 底图）、dicomBaseGroups（有可用 DICOM 底图）、bothBaseGroups（两者都有）。mixedGroups 含只有 DICOM 底图和 NIfTI 标注的组。masks 内也含叠在 DICOM 上的 NIfTI 标注。' +
+  'clinicalTables 是读取成功的整批表数。层级按 rootTables、nestedTables，格式按 csvTables、xlsxTables 分别报告，不能推断对应位置。' +
+  '表到病例按整批表格行数 sourceRows 计，找到实收病例的行数为 sourceRowsMatchedToReceived，其余为 sourceRowsWithoutReceived。病例到表格按当前实收组数计，tableUnmatched 是没有表记录的病例组数，不能拿来回答行数。' +
   'files 已剔除辅助文件，sidecarNifti、sidecarDicom 是影像扩展名下另行排除的疑似辅助文件，sidecarFolders 按一级目录计。' +
   'dicomPatients 是可区分的患者编号数，dicomStudies 是已核实的检查数，均非目录数。mixedCandidateGroups、niftiOnlyCandidateGroups、dicomOnlyCandidateGroups 按扩展名，mixedGroups、niftiOnlyGroups、dicomOnlyGroups 剔除辅助文件后统计。sidecarOnlyGroups 是只有辅助文件的组数，phaseConflicts 是期相线索冲突组数。' +
   'niftiHeaders 为头可读份数，readableNifti 为读取通过份数，均含标注和疑似标注。maskCandidates 是尚未确认用途的文件，不计入 images 和 masks，candidateNamed 和 candidateBinary 是其中按名称和二值内容提示的重叠计数。' +
+  'confirmedRoleMasks 是当前清单已逐份人工确认用途的标注数。已保存的数据集可在右栏选中对应试叠加层，查看位置后由用户点「确认这份是标注」。仍需根据 confirmedPairGroups 判断配对。' +
   'dicomCandidateOverlays 和 dicomCandidateGroups 为可在右栏随对应 DICOM 试叠加的疑似标注份数和组数（筛选 dicom_candidate）。请区分试叠加和已确认标注，不能因 masks 为零就说没有可叠加文件。' +
   '候选分类仅按 candidateKinds 报份数，已排除辅助文件，每份只计一次。探查阶段的词数和模板数含辅助文件，不可用作分类结果。' +
   'usableImageGroups 有用途明确并通过检查的底图，DICOM 能预览不代表可入选。unknownRoles 为其他用途未明文件。confirmedPairGroups 至少一份非空且空间核对通过。dualPhaseStudies 是同次检查动静脉期均有底图的检查数，dualPhaseGroups 是涉及组数，pairedPhaseGroups 还需同次分别配对。pendingStudyGroups 不能确认同次，separateStudyGroups 分属不同检查。' +
@@ -500,6 +504,14 @@ const failures = {
 const meanings={TUMOR:'肿瘤相关',LESION:'病灶相关',PERITUMOR:'瘤周相关',ROI:'轮廓或靶区相关',
   MULTIPLE:'多种命名线索',UNSPECIFIED:'无明确命名线索'}
 function renderSummary(value) {
+  if(value.clinicalTables && Number.isSafeInteger(value.sourceRows)) {
+    // Show direction and units together. Only counts from the sanitized tool
+    // response may be rendered here, never raw headers or individual values.
+    value={整批病例表到实收病例_行数:{数据行:value.sourceRows,已匹配:value.sourceRowsMatchedToReceived,
+      未匹配:value.sourceRowsWithoutReceived},
+      ...(value.tableMatched!==undefined?{当前实收病例到表格_组数:{实收:value.received,已匹配:value.tableMatched,
+        无表记录:value.tableUnmatched,已匹配但有字段未填写:value.tableBlank}}:{}),...value}
+  }
   return JSON.stringify(value,(key,v)=>{
     if(key==='candidateKinds')return Object.fromEntries(Object.entries(v).map(([k,n])=>[meanings[k],n]))
     if(key==='pattern')return v.replace(/PERITUMOR|TUMOR|LESION|ROI/g,m=>'['+meanings[m]+'线索]')

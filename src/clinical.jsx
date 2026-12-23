@@ -1,10 +1,11 @@
     const clinicalMessage=({kind,reset})=>kind==='label'?(reset?'已撤销标签修改':'已保存病例标签'):
+      kind==='role'?(reset?'已撤销单份标注确认':'已确认这份标注的用途'):
       kind==='primary'?(reset?'已取消主 ROI':'已选定主 ROI'):(reset?'已撤销核阅':'已标记核阅')
     function ClinicalEvent({item}) {
       return <div className="rd-history">
         <b>{item.caseId}</b> · {clinicalMessage(item)}
         {item.kind==='label'&&<p>{item.field}　{item.previous??'空'} → {item.value??'空'}</p>}
-        {item.kind==='primary'&&<p>{item.mask||item.previous}</p>}
+        {['primary','role'].includes(item.kind)&&<p>{item.mask||item.previous}</p>}
         {item.note&&<p>备注　{item.note}</p>}
       </div>
     }
@@ -58,6 +59,7 @@
         {!!chips.length&&<div className="rd-clinic-row"><b>核阅</b><div className="rd-chips">
           {chips.map(([issue,name,n])=><button key={issue} {...control('issue',issue)}>{name} <b>{n} 组</b></button>)}
         </div></div>}
+        {g.clinicalTables>0&&g.sourceRows!=null&&<p>整批 {g.clinicalTables} 张表共 {g.sourceRows} 行，{g.sourceRowsMatchedToReceived} 行匹配实收病例，{g.sourceRowsWithoutReceived} 行未匹配。</p>}
         {g.unmatchedTableRows>0&&<p className="rd-warn">{g.unmatchedTableRows} 行表格未能匹配病例，请核对中心、编号和访视。</p>}
         {g.manualLabelGroups>0&&<p>含人工修订，当前整批有 {g.effectiveLabelGroups} 组标签填写完整。</p>}
       </div>
@@ -84,6 +86,16 @@
         <span>{message||'含当前候选的病例编号、中心及实际标签值。'}</span>
       </div>
     }
+    function MaskRole({mask,image,busy,saved,submit,seen}) {
+      const reset=!!mask.confirmedRoleAt
+      return <div className="rd-primary-choice rd-layer-action">
+        <span>{reset?'这份标注的用途已人工确认。':!saved?'保存数据集后，可在此逐份确认标注。':
+          '请核对来源和叠加位置。只确认当前文件，其他候选保留。'}
+          {mask.overLimit&&' 超出整卷上限，不计入实验配对。'}</span>
+        {saved&&<button disabled={busy||(!seen&&!reset)} onClick={()=>submit({kind:'role',image:image.path,mask:mask.path,reset})}>
+          {reset?'撤销用途确认':'确认这份是标注'}</button>}
+      </div>
+    }
     function PrimaryChoice({mask,image,busy,saved,submit,seen}) {
       return <div className="rd-primary-choice">
         <span>{mask.primary?'已选作本底图的主 ROI':saved?'核对叠加后选择实验主 ROI，其他层保留。':'保存数据集后可指定主 ROI。'}</span>
@@ -93,6 +105,7 @@
         </button>}
       </div>
     }
+    const joinMethod=source=>({dicom:'按 DICOM PatientID 匹配',center:'按中心和编号匹配',table_center:'按完整编号匹配，中心来自表格',id:'按完整编号匹配'})[source.basis]
     function ClinicalField({item:f,submit,busy,canEdit}) {
       const [value,type]=state(f.value??''),[note,write]=state('')
       const disabled=busy||!canEdit
@@ -106,7 +119,7 @@
           <span>{f.conflict?'来源冲突':f.manual?.stale?'旧修改已停用':f.manual?'人工修订':f.value===null?'未填':'原始记录'}</span></div>
         {!!f.evidence.length&&<div className="rd-evidence">
           {f.evidence.map((e,j)=><div key={j}>
-            <span>{e.path}{e.sheet?' · '+e.sheet:''} · 第 {e.row} 行</span><b>{e.value??'空'}</b>
+            <span>{e.path}{e.sheet?' · '+e.sheet:''} · 第 {e.row} 行{joinMethod(e)&&<small>{joinMethod(e)}</small>}</span><b>{e.value??'空'}</b>
           </div>)}
         </div>}
         {!f.evidence.length&&<p>本组没有匹配的原始单元格。</p>}
@@ -167,6 +180,10 @@
             {detail.retired.map(f=><div key={f.field} className="rd-clinic-line">
               <span>{f.field} 已移除，旧值 {f.value??'空'}</span>
               <button disabled={busy} onClick={()=>submit({kind:'label',field:f.field,reset:true},true)}>放弃旧修改</button>
+            </div>)}
+            {detail.retiredRoles?.map(mask=><div className="rd-clinic-line" key={mask}>
+              <span>标注确认已停用 · {short(mask)}</span>
+              <button disabled={busy} onClick={()=>submit({kind:'role',mask,reset:true},true)}>放弃旧用途确认</button>
             </div>)}
             {detail.primary.filter(p=>p.stale).map(p=><div className="rd-clinic-line" key={p.image}>
               <span>主 ROI 已停用 · {short(p.mask)}</span>

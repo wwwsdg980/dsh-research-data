@@ -17,6 +17,7 @@ import stat
 import warnings
 import numpy as np
 
+from clinical_tables import CLINICAL_NAMES, SITE_LABELS
 from ra_core import (NIFTI_SUFFIX, TIMEPOINT, VirtualRoot, VolumeLimitError, check_grid, check_root, crop_offset,
                      describe, ensure_unlinked, folder_series_identity, labels_of, load_volume, member,
                      series_scope)
@@ -66,8 +67,7 @@ def _paths(root, counts, manifest=None, digest=None, empty=None, sidecars=None, 
                 if (tables is not None and name.endswith((".csv", ".xlsx"))
                         and not name.startswith((".", "~$")) and meta.st_size <= 5 * 1024**2):
                     rel = path.relative_to(root).as_posix()
-                    if "/" not in rel or (rel.count("/") <= 10 and path.stem.casefold() in {
-                            "labels", "label", "标签", "分组", "结局", "病例表"}):
+                    if "/" not in rel or (rel.count("/") <= 10 and path.stem.casefold() in SITE_LABELS | CLINICAL_NAMES):
                         tables.append(rel)
                 fmt = ""
                 if name.endswith(NIFTI_SUFFIX):

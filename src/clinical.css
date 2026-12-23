@@ -34,6 +34,7 @@
 .rd-report .rd-evidence{display:grid;gap:3px;line-height:1.5}
 .rd-report .rd-evidence>div{display:grid;grid-template-columns:minmax(0,1fr) minmax(20px,auto);gap:5px}
 .rd-report .rd-evidence span{color:var(--muted)}
+.rd-report .rd-evidence small{display:block;line-height:1.55}
 .rd-report .rd-value-line{display:grid;grid-template-columns:minmax(0,1fr) 30px 30px;gap:5px;align-items:center}
 .rd-report .rd-value-line button[aria-pressed=true]{background:var(--teal);color:white;border-color:var(--teal)}
 .rd-report .rd-local-form input{width:100%;height:31px;min-width:0;font-size:12px;padding:4px 8px}
@@ -53,3 +54,5 @@
 .rd-report .rd-segmentation .row{display:flex;flex-wrap:wrap;gap:7px}
 .rd-report .rd-segmentation select{flex:1 1 108px;min-width:0;width:auto}
 .rd-report .rd-segmentation summary{cursor:pointer;color:var(--teal)}
+.rd-report .rd-layer-action{border-top:1px solid var(--bd);margin-top:6px;line-height:1.5}
+.rd-report .rd-layer-action span{flex:1 1 146px}

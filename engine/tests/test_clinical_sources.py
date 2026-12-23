@@ -90,3 +90,67 @@ def test_nested_table_cannot_escape_scope_or_override_foreign_center(tmp_path):
     d, _ = collect(tmp_path)
     assert d['labelCount'] == 0
     assert len([s for s in d['warnings'] if '中心病例表' in s]) == 2
+
+
+@pytest.mark.parametrize('saved', [False, True])
+def test_centers_can_be_declared_on_flat_records_without_merging_collisions(tmp_path, saved):
+    for key in ('P007', 'P008', 'P009'):
+        row(tmp_path, key)
+    (tmp_path / '临床资料.csv').write_text(
+        'center,case_id,group\nA,P007,1\nB,P008,0\nA,P009,1\nB,P009,0\nB,P07,0\n', encoding='utf-8')
+    d, cases = collect(tmp_path, saved, caseLevel=1)
+    assert d['labelCount'] == 2 and d['unmatchedTableRows'] == 3
+    assert cases['P007']['center'] == 'A' and cases['P007']['tableValues'] == ['1']
+    assert cases['P008']['center'] == 'B' and cases['P008']['tableValues'] == ['0']
+    assert 'center' not in cases['P009'] and 'tableValues' not in cases['P009']
+    assert cases['P007']['tableSources'][0]['basis'] == 'table_center'
+    cleared = collect(tmp_path, saved, caseLevel=1, centerLevel=0)[1]
+    assert 'center' not in cleared['P007']
+
+
+def test_collection_prefix_needs_a_unique_site_and_full_key(tmp_path):
+    for key in ('train/中心一/P001', 'test/中心二/P001', 'train/中心二/P001', 'test/中心一/P002'):
+        row(tmp_path, key)
+    (tmp_path / 'annotations.csv').write_text(
+        'site,case_id,label\n中心一,P001,0\n中心二,P001,1\n中心一,P002,1\n', encoding='utf-8')
+    d, cases = collect(tmp_path, caseLevel=3, centerLevel=2, splitLevel=1)
+    assert d['labelCount'] == 2 and d['unmatchedTableRows'] == 1
+    assert cases['train/中心一/P001']['tableValues'] == ['0']
+    assert cases['test/中心一/P002']['tableValues'] == ['1']
+    assert all('tableLabels' not in c for key, c in cases.items() if '中心二' in key)
+
+
+@pytest.mark.parametrize('saved', [False, True])
+def test_explicit_patientid_needs_a_unique_tag_and_site(tmp_path, saved, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / 'tests'))
+    from dsh_dicom_fixture import write_series
+
+    for n, folder in enumerate(('中心甲/CT072', '中心乙/CT033'), 1):
+        write_series(tmp_path / folder / ('1.2.34.' + str(n)), str(n), 'CT', shifted=False)
+    (tmp_path / 'labels.csv').write_text('PatientID,label\nLOCAL_PATIENT_ONLY,1\n')
+    d, cases = collect(tmp_path, saved)
+    assert d['labelCount'] == 0 and d['unmatchedTableRows'] == 1
+    (tmp_path / 'labels.csv').write_text(
+        '中心,PatientID,label\n中心甲,LOCAL_PATIENT_ONLY,0\n中心乙,LOCAL_PATIENT_ONLY,1\n', encoding='utf-8')
+    d, cases = collect(tmp_path, saved)
+    assert d['labelCount'] == 2
+    assert cases['中心甲/CT072']['tableValues'] == ['0']
+    assert cases['中心乙/CT033']['tableValues'] == ['1']
+    assert cases['中心甲/CT072']['tableSources'][0]['basis'] == 'dicom'
+    (tmp_path / 'labels.csv').write_text('patient_id,label\nLOCAL_PATIENT_ONLY,1\n')
+    assert collect(tmp_path, saved)[0]['labelCount'] == 0
+
+
+def test_patientid_is_never_a_study_or_a_name(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / 'tests'))
+    from dsh_dicom_fixture import write_series
+    for n in (1, 2):
+        write_series(tmp_path / 'CT123' / f'visit{n}' / f'1.2.34.{n}', str(n), 'CT', shifted=False)
+    (tmp_path / 'clinical.csv').write_text('PatientID,label\nLOCAL_PATIENT_ONLY,1\n')
+    assert collect(tmp_path)[0]['labelCount'] == 0
+    (tmp_path / 'clinical.csv').write_text(
+        'PatientID,visit,label\nLOCAL_PATIENT_ONLY,visit1,0\nCT123,visit2,1\n')
+    d, cases = collect(tmp_path)
+    assert d['labelCount'] == 1 and d['unmatchedTableRows'] == 1
+    assert cases['CT123/visit1']['tableValues'] == ['0']
+    assert 'tableLabels' not in cases['CT123/visit2']

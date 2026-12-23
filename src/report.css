@@ -109,6 +109,8 @@
 .rd-report .rd-explorer h2{font-size:14px;margin:0 5px 12px}
 .rd-report .rd-explorer h2 small{font-weight:450;font-size:12px;color:var(--muted)}
 .rd-report .rd-case-list input{height:29px;padding:5px 7px;margin:0 0 8px;width:100%}
+.rd-report .rd-base-sources{font-size:12px;color:var(--muted);margin:0 0 10px}
+.rd-report .rd-case-list button span .rd-full-id{display:block;font-weight:inherit;line-height:1.4;white-space:normal;overflow-wrap:anywhere;word-break:normal}
 .rd-report .rd-case-list button small{display:block;overflow:hidden;text-overflow:ellipsis}
 .rd-report :is(.rd-case-list,.rd-sequences,.rd-masks) button{display:flex;justify-content:start;border:1px solid transparent;width:100%;padding:9px 8px;font-size:13px;min-height:36px;height:auto;gap:7px;margin:0 0 4px}
 .rd-report :is(.rd-case-list,.rd-sequences,.rd-masks) button[aria-pressed=true]{background:#e5f5f0;border-color:#c1e4d9;color:#006c5f;font-weight:620}

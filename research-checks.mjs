@@ -26,13 +26,16 @@ export const validImage = image => image.usable!==false && !image.emptyImage && 
 // sequence as a separate field and group only recognized families by convention.
 export const imagingTypes=['CT','MR','PT','US','CR','DX','MG','NM']
 const mrSequences=new Set(['T1','T1C','T1CE','T2','T2F','FLAIR','DWI','ADC','SWI','PD','T2STAR','MRA','DCE','MR','MRI'])
+export const inventoryImage=i=>knownNiftiImage(i) || (i.format==='DICOM' && !i.roleUnknown &&
+  !i.maskCandidate && !i.emptyImage && !['SEG','RTSTRUCT'].includes(i.modality))
 export function imagingType(i) {
-  if(i.roleUnknown||i.maskCandidate||i.emptyImage)return ''
+  if(!inventoryImage(i))return ''
   if(i.format==='DICOM')return imagingTypes.includes(i.modality)?i.modality:''
   if(i.format!=='NIfTI')return ''
   return mrSequences.has(i.modality)?'MR':i.modality==='PET'?'PT':i.modality==='CT'?'CT':''
 }
 export function seriesName(i) {
+  if(!inventoryImage(i))return ''
   return i.format==='DICOM'? i.seriesDescription?.trim() || i.modality : i.modality
 }
 const studyOf = image => image.studyKey || ''
@@ -175,7 +178,7 @@ export const researchFields = [
   'pairedPhaseGroups','arterialGroups','venousGroups','arterialPairGroups','venousPairGroups',
   'pendingStudyGroups','separateStudyGroups','identityConflicts','repeatedPatientGroups',
   'splitTrain','splitValidation','splitTest','splitUnknown','splitOverlapGroups','sidecarGroups',
-  'usableImageGroups','confirmedPairGroups','distinctShapes','distinctSpacings','unknownRoles','unknownRoleGroups',
+  'usableImageGroups','niftiBaseGroups','dicomBaseGroups','bothBaseGroups','confirmedPairGroups','distinctShapes','distinctSpacings','unknownRoles','unknownRoleGroups',
   'overlapPatientGroups','overlapStudyGroups','overlapSeriesGroups','overlapFolderGroups'
 ]
 export const sidecarFields = ['sidecarNifti','sidecarDicom','sidecarFolders']
@@ -193,7 +196,14 @@ export function researchCounts(cases) {
     if(c.overlapReasons?.includes(overlapEvidence.patient)) r.overlapPatientGroups++
     if(c.overlapReasons?.includes(overlapEvidence.folder)) r.overlapFolderGroups++
     if (c.sidecarCount) r.sidecarGroups++
-    if (c.usableImage) r.usableImageGroups++
+    if (c.usableImage) {
+      r.usableImageGroups++
+      const hasVolume=c.images.some(i=>i.format==='NIfTI' && validImage(i))
+      const hasSeries=c.images.some(i=>i.format==='DICOM' && validImage(i))
+      if(hasVolume)r.niftiBaseGroups++
+      if(hasSeries)r.dicomBaseGroups++
+      if(hasVolume&&hasSeries)r.bothBaseGroups++
+    }
     if (c.verifiedPair) r.confirmedPairGroups++
     if (c.split==='train') r.splitTrain++
     else if (c.split==='validation') r.splitValidation++
