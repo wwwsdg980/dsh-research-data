@@ -22,6 +22,19 @@ export const validImage = image => image.usable!==false && !image.emptyImage && 
   ? image.previewable === true && !image.unavailableCount && !image.previewIssue && !image.seriesConflict &&
     !!image.modality && !['SEG','RTSTRUCT'].includes(image.modality)
   : image.format==='NIfTI' && !!image.shape?.length && !image.overLimit)
+// DICOM supplies the acquisition modality directly. For NIfTI retain the
+// sequence as a separate field and group only recognized families by convention.
+export const imagingTypes=['CT','MR','PT','US','CR','DX','MG','NM']
+const mrSequences=new Set(['T1','T1C','T1CE','T2','T2F','FLAIR','DWI','ADC','SWI','PD','T2STAR','MRA','DCE','MR','MRI'])
+export function imagingType(i) {
+  if(i.roleUnknown||i.maskCandidate||i.emptyImage)return ''
+  if(i.format==='DICOM')return imagingTypes.includes(i.modality)?i.modality:''
+  if(i.format!=='NIfTI')return ''
+  return mrSequences.has(i.modality)?'MR':i.modality==='PET'?'PT':i.modality==='CT'?'CT':''
+}
+export function seriesName(i) {
+  return i.format==='DICOM'? i.seriesDescription?.trim() || i.modality : i.modality
+}
 const studyOf = image => image.studyKey || ''
 const phases = ['arterial','venous']
 const overlapEvidence={mixed:'患者编号与另一组病例目录相同',patient:'患者编号相同',folder:'病例目录编号相同',study:'检查 UID 相同',series:'序列 UID 相同'}
@@ -31,6 +44,13 @@ export function validPair(c,i,m) {
   if(!m.labels?.length || m.nonzero===0 || m.overLimit || m.phaseConflict ||
       (m.phase && i.phase && m.phase!==i.phase) || (m.studyKey && i.studyKey && m.studyKey!==i.studyKey)) return false
   return i.format==='DICOM' ? m.state==='dicom' && m.dicomImage===i.path : m.state==='ok' && m.image===i.path
+}
+// A primary annotation is a choice among verified layers of one image.
+// It cannot change pairing, anatomy, slice geometry or an external decision.
+export function selectedMask(layers=[]) {
+  if(layers.length===1)return layers[0]
+  const selected=layers.filter(m=>m.primary)
+  return selected.length===1?selected[0]:null
 }
 function studyMapAdd(map,key,phase) {
   if (!key) return
@@ -58,7 +78,7 @@ export function assessCase(c) {
     if (!eligible || !validImage(i)) continue
     c.usableImage=true
     const masks=pairs.get(i.path)
-    const m=masks?.length===1 ? masks[0] : null
+    const m=selectedMask(masks)
     const ok=validPair(c,i,m)
     if (ok) c.verifiedPair=true
     if (!phases.includes(i.phase)) continue
@@ -109,18 +129,20 @@ export function annotateInventory(cases,layout,groups,splitFolders) {
       c.split=assigned.get(key) ?? (layout.splitOrder ? undefined : splitAliases.get(key?.toLowerCase()))
       if(!c.split && layout.splitOrder)addIssue(c,'split_unconfirmed','当前目录不在已确认的数据划分中，请核对后指定。')
     }
+    const siteKey=k=>k && c.center?JSON.stringify([c.center,k]):k
     if (c.patientKey && !c.identityConflict) {
-      if (!samePatient.has(c.patientKey)) samePatient.set(c.patientKey,[])
-      samePatient.get(c.patientKey).push(c)
+      const key=siteKey(c.patientKey)
+      if (!samePatient.has(key)) samePatient.set(key,[])
+      samePatient.get(key).push(c)
     }
     if (!c.split) continue
     // Never infer patient identity from a visit leaf. A shared exam/series
     // remains evidence even with missing or inconsistent PatientID.
-    if(c.patientKey && !c.identityConflict) index('patient',c.patientKey,c)
+    if(c.patientKey && !c.identityConflict) index('patient',siteKey(c.patientKey),c)
     // A directory is independent evidence, including across DICOM and NIfTI.
-    index('folder',c.subjectKey ?? (layout?.caseLevel>0 ? parts[layout.caseLevel-1]?.toLowerCase() : ''),c)
-    if(c.patientKey && !c.identityConflict) record(dicomIds,c.patientFolderKey,c)
-    else if(!c.identityConflict && c.images.some(i=>i.format==='NIfTI')) record(folders,c.subjectKey,c)
+    index('folder',siteKey(c.subjectKey ?? (layout?.caseLevel>0 ? parts[layout.caseLevel-1]?.toLowerCase() : '')),c)
+    if(c.patientKey && !c.identityConflict) record(dicomIds,siteKey(c.patientFolderKey),c)
+    else if(!c.identityConflict && c.images.some(i=>i.format==='NIfTI')) record(folders,siteKey(c.subjectKey),c)
     for(const i of c.images) if(i.format==='DICOM') {
       index('study',i.studyUidKey,c)
       index('series',i.seriesKey,c)
@@ -162,7 +184,7 @@ export function researchCounts(cases) {
   const patients=new Set(), studies=new Set(), dual=new Set(), shapes=new Set(), spacings=new Set()
   for(const c of cases) {
     if (c.absent) continue
-    if (c.patientKey && !c.identityConflict) patients.add(c.patientKey)
+    if (c.patientKey && !c.identityConflict) patients.add(JSON.stringify([c.center,c.patientKey]))
     if (c.identityConflict) r.identityConflicts++
     if (c.repeatedPatient) r.repeatedPatientGroups++
     if (c.splitOverlap) r.splitOverlapGroups++

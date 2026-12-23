@@ -53,6 +53,8 @@
         <div className="rd-diff"><span>病例 <b>{plan.before.total} → {plan.after.total}</b></span>
           <span>当前候选 <b>{plan.before.shown} → {plan.after.shown}</b></span></div>
         <p>新增 {plan.added} 份，修改 {plan.modified} 份，移除 {plan.removed} 份。其中重复 {plan.duplicates} 份，同名冲突 {plan.conflicts} 份。</p>
+        {!!plan.resetClinical&&<p className="hint">{plan.resetClinical} 组原始标签或影像已变动，应用后将停用对应的人工修改，请重新核对。</p>}
+        {!!plan.resetReviews&&<p>有 {plan.resetReviews} 组需要重新核阅。</p>}
         {plan.cohorts.map(c=><div key={c.name} className="between"><span>{c.name}</span>
           <b>{c.blocked?'条件待核':c.before+' → '+c.after+' 组'}</b></div>)}
         {!!plan.results&&<p className="hint">新增 {plan.results} 份外部结果，登记后需复核。原标注保留。</p>}
@@ -72,7 +74,7 @@
           <button disabled={busy} onClick={()=>run('discard')}>取消比较</button></div>
       </section>
     }
-    const eventNames={create:'保存数据集',correction:'修正整理规则',cohort:'保存研究队列',update:'更新来源',
+    const eventNames={clinical:'病例核阅',create:'保存数据集',correction:'修正整理规则',cohort:'保存研究队列',update:'更新来源',
       register:'登记处理结果',resultDecision:'复核处理结果',pair:'人工配对',resolve:'保留原件',snapshot:'固定快照'}
     function SourcePanel({dataset:d,busy,call,run,read}){
       const [kind,choose]=state(''),[picker,setPicker]=state(false),[method,tool]=state(''),[version,type]=state('')
@@ -117,7 +119,8 @@
           {error&&<p className="error">{error}</p>}
           {records?.map(r=><details key={r.version}><summary>版本 {r.version} · {eventNames[r.event]} · {formatTime(r.createdAt)}</summary>
             {r.detail?.entries?.slice(0,50).map(e=><div key={e.key}>{e.path}</div>)}
-            {r.detail?.name||r.detail?.mask||r.detail?.image||(!r.detail?.entries&&'本机索引已更新')}
+            {r.event==='clinical'?<ClinicalEvent item={r.detail}/>:
+              r.detail?.name||r.detail?.mask||r.detail?.image||(!r.detail?.entries&&'本机索引已更新')}
           </details>)}
         </section>
       </>
@@ -135,6 +138,7 @@
       return <>
         <section className="box rd-manage"><h2>动态研究队列</h2>
           <p>当前 {data.cases.length} 组 · {data.steps.map(s=>s.label).join(' + ')||'未筛选'}</p>
+          {!!data.labelFields.length&&<LabelExport key={data.revision} read={read} busy={busy||!data.cases.length}/>}
           {data.filters.length?<NamedAction label="保存队列" busy={busy} submit={name=>run('saveCohort',{name})}/>:
             <p className="note">先在概览或对话中筛选，保存后会随数据和复核决定更新。</p>}
           {d.cohorts.map(c=><div className="between rd-study" key={c.id}><span><b>{c.name} · {c.blocked?'条件待核':c.shown+' 组'}</b>

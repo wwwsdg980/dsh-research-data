@@ -2,11 +2,12 @@ import {randomUUID} from 'node:crypto'
 import path from 'node:path'
 import {homedir} from 'node:os'
 import {buildLayoutProfile} from '../layout-profile.mjs'
-import {engineLayout,validPair} from '../research-checks.mjs'
+import {engineLayout,validPair,selectedMask} from '../research-checks.mjs'
 import {reconcileFilters} from '../filter-workflow.mjs'
 import {ensure,hash,DatasetError,source,baseFiles,changes,resolveIndex,engineIndex,annotateSources,
   sameRoot,nameOf,normalized} from './sources.mjs'
 import {inspectResults,setDecision,publicLayer} from './results.mjs'
+import {changeClinical} from './clinical.mjs'
 import {cohortSelection,cohortViews,freeze} from './manifest.mjs'
 
 const now=()=>new Date().toISOString()
@@ -33,7 +34,7 @@ export function datasetCounts(b) {
   const includedExternalGroups=b.rows.filter(c=>c.masks.some(m=>{
     if(!m.external)return false
     const image=c.images.find(i=>i.path===(m.image||m.dicomImage))
-    return validPair(c,image,m) && c.masks.filter(a=>validPair(c,image,a)).length===1
+    return validPair(c,image,m) && selectedMask(c.masks.filter(a=>validPair(c,image,a)))===m
   })).length
   const views=cohortViews(b)
   const changes=b.pending?.description
@@ -95,6 +96,8 @@ function compare(before,after,delta) {
     newCases:[...next].filter(id=>!old.has(id)),lostCases:[...old].filter(id=>!next.has(id)),cohorts,
     labelChanges,completed,joined:[...projected].filter(id=>!selected.has(id)),left:[...selected].filter(id=>!projected.has(id)),
     needsReview:after.dataset.layers.filter(l=>l.state==='pending').length,
+    resetClinical:after.data.cases.filter(c=>c.clinicalStale&&!oldRows.get(c.id)?.clinicalStale).length,
+    resetReviews:before.data.cases.filter(c=>c.reviewedAt && !after.data.cases.some(n=>n.id===c.id && n.reviewedAt)).length,
     resetResults:before.dataset.layers.filter(l=>l.reviewedAt && !after.dataset.layers.some(n=>n.id===l.id&&n.reviewedAt)).length,
     resetDecisions:Math.max(0,Object.keys(before.manual).length-Object.keys(after.manual).length),
     reused:after.dataset.reused}
@@ -260,6 +263,18 @@ export function createDatasets({engine,safeRoot,assemble,restore,folder}) {
     if(p.action==='discard')return {...b,...revision()}
     available(b)
     if(['reviewResult','keepOriginal'].includes(p.action))return adjust(b,p,signal,progress)
+    if(p.action==='clinical') {
+      const {record,audit}=changeClinical(b,p)
+      await unchanged(d,signal,true)
+      const next=await materialize(record,b,signal,progress)
+      const row=next.data.cases.find(c=>c.id===p.caseId)
+      if(!p.reset)ensure(row && (p.kind==='review'?row.reviewedAt:p.kind==='primary'?
+        row.masks.some(m=>m.path===p.mask && m.primary):row.manualFields?.includes(p.field)),
+        '资料或关联依据发生了变化，请重新核对。')
+      await unchanged(d,signal)
+      if(p.kind==='label')audit.value=row?.tableValues?.[next.data.labelFields.indexOf(p.field)]??null
+      return persist(next,'clinical',audit,signal)
+    }
     if(p.action==='saveCohort') {
       ensure(b.filters.length,'请先设置要保存的研究条件。')
       const name=nameOf(p.name)
@@ -313,6 +328,11 @@ export function createDatasets({engine,safeRoot,assemble,restore,folder}) {
     },
     review:async(b,signal)=>{
       await unchanged(b.dataset,signal)
-      return persist(b,'pair',b.lastReview,signal)
+      if(!b.dataset.clinical)return persist(b,'pair',b.lastReview,signal)
+      const next=await materialize(b.dataset,b,signal)
+      ensure(JSON.stringify(next.manual)===JSON.stringify(b.manual) ||
+        (Object.keys(next.manual).length===Object.keys(b.manual).length &&
+          Object.keys(next.manual).every(k=>next.manual[k]===b.manual[k])),'人工对应已经变化，请重新核对。')
+      return persist({...next,lastReview:b.lastReview},'pair',b.lastReview,signal)
     }}
 }

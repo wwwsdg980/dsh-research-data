@@ -7,11 +7,12 @@ import {datasetParameters,datasetAction,datasetFields} from './management/agent.
 import {FilterError,fieldLabels,sanitizeSteps,sanitizeInvalidations} from './filter-workflow.mjs'
 import {LayoutError,publicProfile,profileSchema,sequences as modalities,publicCorrections,correctionsSchema} from './layout-plan.mjs'
 import {acquisitionPhases,maskConcepts,candidateKinds} from './layout-profile.mjs'
-import {phaseNames,splitNames,researchFields,sidecarFields} from './research-checks.mjs'
+import {centerFields,clinicalFields} from './management/overview.mjs'
+import {phaseNames,splitNames,researchFields,sidecarFields,imagingTypes} from './research-checks.mjs'
 
 export const toolInject = ['tools', 'workingDirectory', 'workspaceRegistry']
 const demo = fileURLToPath(new URL('./demo-data', import.meta.url))
-const issues = ['missing_modality', 'missing_mask', 'absent_case', 'extra_case', 'no_mask',
+const issues = ['reviewed','unreviewed','needs_primary','manual_label','clinical_changed','label_conflict','missing_modality', 'missing_mask', 'absent_case', 'extra_case', 'no_mask',
   'empty_mask', 'invalid_mask', 'invalid_image', 'invalid_dicom', 'zero_byte', 'zero_only', 'volume_limit', 'grid_mismatch',
   'unmatched_mask', 'ambiguous_mask', 'multiple_images', 'multiple_masks',
   'unknown_modality', 'unclassified', 'dicom_inventory', 'dicom_overlay', 'dicom_candidate', 'missing_label', 'has_label', 'has_mask',
@@ -137,6 +138,12 @@ const scanParams = {
 }
 const sequences = description => ({type:'array',minItems:1,uniqueItems:true,items:{type:'string',enum:modalities},description})
 const filterParams = {
+  center:{type:'string',description:'只用用户明确提供的中心目录名精确筛选。没有名称时不猜。'},
+  series:{type:'string',description:'按用户给出的 DICOM 序列描述或 NIfTI 序列名精确筛选。'},
+  imagingType:{type:'string',enum:imagingTypes,description:'跨格式看模态。如 CT 或 MR，含由已知 NIfTI 序列推定的模态，不能替代可用性检查。'},
+  labelEquals:{type:'object',additionalProperties:false,required:['field','value'],properties:{
+    field:{type:'string',maxLength:128},value:{type:'string',maxLength:128}},
+    description:'按用户明确说的病例字段与值精确筛选，如 {"field":"label","value":"0"}。包括本地人工修订，不能推断 0/1 的含义。'},
   phase:{type:'string',enum:Object.keys(phaseNames),description:'采集期相。dual 要求同次检查动静脉期均有底图，dual_paired 还需各自有效配对。arterial 或 venous 单期，可加 _paired。新值替换上个期相条件，保留其他条件。'},
   split:{type:'string',enum:Object.keys(splitNames),description:'选择训练集 train、验证集 validation 或测试集 test。与目录分组 directoryLabel 分开。'},
   action:{type:'string',enum:['add','replace','remove','clear'],description:'默认 add 保留已有条件并追加，互斥项自动替换。replace 从整批重新筛选。remove 指定要移除的条件或 index。clear 恢复全部。'},
@@ -148,7 +155,7 @@ const filterParams = {
   aligned:sequences('要求指定序列与标注的空间网格一致。'),
   paired:sequences('每个指定序列均有明确对应、非空且网格一致的配对候选，包含人工指定后通过复查的配对。'),
   fields:{type:'array',minItems:1,maxItems:24,uniqueItems:true,items:{type:'string',minLength:1,maxLength:128},
-    description:'要求已核对病例表中的各字段有填写值，例如 ["结局"] 或 ["outcome"]。不支持按字段值比较。'},
+    description:'要求已核对病例表中的各字段有填写值，例如 ["结局"] 或 ["outcome"]。按值比较用 labelEquals。'},
   status: {type:'string', enum:statuses, description:'全部、未见异常、有缺项、待复核对应 all、pass、miss、review。'},
   folderGroup: {type:'string', enum:folderGroups, description:'按上级目录来源筛选，可叠加其他条件。不能据此判定病理分级。'},
   issue: {type:'string', enum:issues, description:'zero_byte 含零字节文件，empty_mask 标注无前景，invalid_dicom 序列头异常，dicom_inventory 有可清点的 DICOM 序列，dicom_overlay 有几何匹配的 DICOM 和 Mask。has_mask 有标注，no_mask 有影像但无任何标注，missing_mask 缺指定标注，absent_case 名单中整例未收。has_label 和 missing_label 优先查病例表，未指定表格列时查目录标签。has_directory_label、missing_directory_label 专查目录标签。'},
@@ -164,6 +171,13 @@ function validateArgs(args, params) {
   for (const [key, value] of Object.entries(args)) {
     check(Object.hasOwn(params, key), '包含不支持的参数。')
     const spec = params[key]
+    if(key==='labelEquals') {
+      check(value && typeof value==='object' && !Array.isArray(value) &&
+        Object.keys(value).length===2 && Object.hasOwn(value,'field') && Object.hasOwn(value,'value') &&
+        [value.field,value.value].every(v=>typeof v==='string' && v.trim() && v.length<=128 && !unsafeText.test(v)),
+        '请提供准确的病例标签字段名和取值。')
+      continue
+    }
     if (key==='splitOrder') {
       check(Array.isArray(value) && value.length>=2 && value.length<=3 && new Set(value).size===value.length &&
         value.every(v=>typeof v==='string' && Object.hasOwn(splitNames,v)),'请按右栏顺序分别指定数据划分。')
@@ -275,7 +289,7 @@ function checkScope(args,turn) {
 }
 
 const counts = ['total', 'shown', 'pass', 'miss', 'review']
-const optionalCounts = [...datasetFields,...researchFields,...sidecarFields,'files', 'received', 'completeModalities', 'unclassified', 'images','directoryLabels','directoryClasses','manualCount',
+const optionalCounts = [...clinicalFields,...datasetFields,...researchFields,...sidecarFields,'files', 'received', 'completeModalities', 'unclassified', 'images','directoryLabels','directoryClasses','manualCount',
   'dicomSeries','dicomFiles','dicomCases','emptyDicom','emptyNifti','zeroByteCases','zeroOnlyCases','invalidDicom','invalidDicomCases',
   'dicomPreviewableSeries','dicomOverlayMasks','dicomOverlayCases','overLimitMasks','overLimitImages','overLimitCases',
   'dicomCandidateOverlays','dicomCandidateGroups',
@@ -293,6 +307,7 @@ const schema = {
   type:'object', additionalProperties:false, required:counts,
   properties:{
     ...countFields([...counts, ...optionalCounts]),
+    centerCounts:records(countFields(centerFields)),imagingTypeCounts:countMapSchema(imagingTypes),
     changeState:{type:'string',enum:changeStates},
     cohortCounts:records({...countFields(['position','shown','projected']),blocked:{type:'boolean'},projectedBlocked:{type:'boolean'}}),
     maskCheckCounts:countMapSchema(maskCategories),fieldCoverage:countMapSchema(fieldLabels),
@@ -342,6 +357,16 @@ function summary(result,{simulation=false,includeSimulation=false}={}) {
   }
   for (const key of ['hasManifest', 'hasRequirements', 'hasDirectoryLabels','exportRequested','reviewReset','canUndoCorrection']) {
     if (typeof result[key] === 'boolean') output[key] = result[key]
+  }
+  if(result.imagingTypeCounts)output.imagingTypeCounts=countMap(result.imagingTypeCounts,imagingTypes)
+  if(result.centerCounts){
+    check(Array.isArray(result.centerCounts) && result.centerCounts.length<=50,'中心统计不可用。')
+    output.centerCounts=result.centerCounts.map(item=>{
+      const row=countMap(item,centerFields)
+      check(Object.keys(row).length===centerFields.length && row.position>0 && row.groups<=output.shown,'无法核实中心统计。')
+      return row
+    })
+    check(output.centerCounts.reduce((n,c)=>n+c.groups,0)<=output.shown,'中心统计不可用。')
   }
   if(Object.hasOwn(result,'changeState')){
     check(changeStates.includes(result.changeState),'来源更新状态不可用。')
@@ -509,7 +534,12 @@ export function registerTools(ctx, manager, turns) {
             turn.readOnly=true
             turn.simulation=true
           }
-          if (params===filterParams || params===writeFilterParams) args=filterRules(args,params)
+          if (params===filterParams || params===writeFilterParams) {
+            args=filterRules(args,params)
+            if(turn?.text)for(const literal of [args.filter?.center,args.filter?.series,args.filter?.labelEquals?.value]) {
+              if(literal!==undefined)check(turn.text.includes(literal),'请仅使用本轮用户明确提供的中心、序列描述或标签值。')
+            }
+          }
           else validateArgs(args, params)
           check(required.every(k=>Object.hasOwn(args,k)),'请补齐工具的必填参数。')
           if(name==='organize_imaging_data')checkScope(args,turn)
@@ -568,6 +598,7 @@ export function registerTools(ctx, manager, turns) {
     })
   register('describe_imaging_data',
     '已登记数量看 externalResults，已确认看 approvedResults。当前候选实际使用确认结果的组数只看 includedExternalGroups，作为副本保留的 secondaryResults 不替代原标注。' +
+    'centerCounts 按右栏中心顺序给出组数、影像、标注、配对和标签覆盖。imagingTypeCounts 是跨格式模态组数，包含按序列名推定的类型。effectiveLabelGroups 是含人工修订的标签齐全实收组数。needsPrimaryGroups 为多标注待选主 ROI 的组数。' +
     '盘点后或右栏人工复查后，查询当前条件、各步排除原因、剩余组数、标注配对或整批概况用 {}，不重扫也不改变筛选。' +
     '若追问上次试算，可传 includeSimulation=true。pendingSimulation 为最近未应用的试算，null 表示没有可用试算。外层始终是实际清单。' +
     '仅在用户明确要求导出当前结果时传 exportCurrent=true。exportRequested=true 表示已请求本机右栏下载 CSV，请用户查看下载提示。若未下载可在右栏点「导出当前」。不能宣称文件已保存。明细仅在本机查看。',

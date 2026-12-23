@@ -89,7 +89,7 @@ window.__ModuleLoader__.load({
     // Standalone scans may lack the session's computed status. A routine
     // DICOM inventory entry is useful for filtering, never a review task.
     const concerns=r=>r.issues.filter(i=>i.code!=='dicom_inventory')
-    Object.assign(title,{source_conflict:'补交文件冲突',label_conflict:'表格取值冲突',pending_result:'外部结果待复核',unmatched_table:'病例表未匹配',missing_label:'字段未填',unknown_role:'用途待确认'})
+    Object.assign(title,{clinical_changed:'人工判断需重核',source_conflict:'补交文件冲突',label_conflict:'表格取值冲突',pending_result:'外部结果待复核',unmatched_table:'病例表未匹配',missing_label:'字段未填',unknown_role:'用途待确认'})
     function group(r){
       if(r.status)return r.status
       const issues=concerns(r)
@@ -158,6 +158,11 @@ window.__ModuleLoader__.load({
         lines[0].push('数据集','数据集版本','外部结果与来源')
         d.cases.forEach((row,i)=>lines[i+1].push(d.dataset.name,d.dataset.version,
           (row.results||[]).map(l=>[l.originalPath,l.method,l.modelVersion,l.state].join(' · ')).join(' | ')))
+      }
+      if(d.clinical && (d.clinical.centerCount || d.dataset)){
+        lines[0].push('中心','医生核阅时间','人工修改字段','人工选定主 ROI（相对路径）')
+        d.cases.forEach((row,i)=>lines[i+1].push(row.center||'',row.reviewedAt||'',
+          (row.manualFields||[]).join(' | '),row.masks.filter(m=>m.primary).map(m=>m.originalPath||m.path).join(' | ')))
       }
       if(cfg.layout)lines.forEach((row,i)=>row.push(i?layoutText(cfg.layout):'整理规则'))
       const blob=new Blob(['\uFEFF'+lines.map(l=>l.map(csvCell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'})
@@ -314,19 +319,20 @@ window.__ModuleLoader__.load({
         </div>
       </div>
     }
-    function Detail({r,token,call,manual,assign,busy,move,total,at,focusTable,labelFields=[],seriesMode=false,labelLevel,dicomIndex,maskPicker,caseRow=r,reviewPanel,trial,excluded}) {
+    function Detail({r,token,call,manual,assign,busy,move,total,at,focusTable,labelFields=[],seriesMode=false,labelLevel,dicomIndex,maskPicker,caseRow=r,reviewPanel,trial,excluded,clinicalPanel,onOverlay,primaryPanel}) {
       const dicom=r.images.filter(isDicom)
       const studies=studiesOf(caseRow)
-      const [which,pick]=state(()=>defaultImage(r))
+      const [chosenImage,pick]=state(()=>defaultImage(r))
+      const which=seriesMode?r.images[0]?.path:chosenImage
       const [selectedMask,setMask]=state('')
       const base=r.images.find(a=>a.path===which)
       const dcm=isDicom(base)
       const masks=dcm?overlaysFor(r,which):r.masks.filter(i=>!i.dicomImage&&!i.dicomFolderHint)
       const m=unknownRole(base)?null:masks.find(i=>i.path===selectedMask)||masks.find(i=>maskTarget(i)===which)||masks[0]
       const candidate=!!m?.maskCandidate
-      const [reviewCrop,locate]=state(false)
+      const [reviewCrop,locate]=state('')
       const canLocate=seriesMode&&m?.cropOffset&&m.image===which
-      const locating=!!canLocate&&reviewCrop
+      const locating=!!canLocate&&reviewCrop===m.path
       const mask=trial?.path||(m&&(dcm?m.dicomImage===which:(m.state==='ok'||locating)&&m.image===which)?m.path:'')
       const eligible=r.images.filter(i=>!isDicom(i)&&!unknownRole(i)&&m?.eligible?.includes(i.path))
       const canAssign=!seriesMode&&assign&&m&&['unmatched','ambiguous'].includes(m.state)&&eligible.length>0&&r.id!=='未分组'
@@ -357,6 +363,7 @@ window.__ModuleLoader__.load({
         {r.directoryLabel!==undefined?<div className="note">病例标签　<strong className="rd-class">{r.directoryLabel||'未识别'}</strong> · 来自{directoryTitle(labelLevel)}</div>:
           r.folderGroup&&<div className="note">目录分组　{r.folderGroup}</div>}
         {!!labelFields.length&&<div className="note rd-table-detail">病例表　{r.tableLabels?labelFields.map((f,j)=>f+' '+(localValue(r,j)??fieldStatus(r,f,j))).join('　'):'未匹配到表行'}</div>}
+        {clinicalPanel}
         {seriesMode&&base&&<div className="rd-series-state">
           <span>{[base.studyKey&&studyTitle(studies,base),phaseTitle(base),seriesTitle(base)+' '+imageState].filter(Boolean).join(' · ')}</span>
           {!unknownRole(base)&&<span>{trial?'候选标注 · 未确认':base.usable===false?'未计为实验底图':candidate?'候选不计入科研配对':m?'当前标注 · '+maskStatus(m):'本序列暂无对应标注'}</span>}
@@ -370,15 +377,16 @@ window.__ModuleLoader__.load({
           {!m&&<option value="" disabled>当前序列无对应标注</option>}{masks.map(a=><option key={a.path} value={a.path}>{a.maskCandidate?'候选 · ':''}{a.path}</option>)}</select>}
         {!seriesMode&&dcm&&nearbyFor(r,which).map(i=><div className="note" key={i.path}>{short(i.path)} · {i.dicomReason||'空间对应未经核实，不能叠加。'}</div>)}
         {maskPicker}
+        {primaryPanel}
         {canAssign&&<AssignMask mask={m} paths={eligible.map(i=>i.path)} choice={choice}
           choose={path=>{choose(path);if(path)pick(path)}} assign={assign} busy={busy}/>}
           {canLocate&&<div className="rd-crop">
             <strong>疑似裁剪 · 待人工复核</strong>
             <p>按文件头定位，体素偏移 ({m.cropOffset.join(', ')})。橙色仅示意标注位置，不会改写文件或计入已配对。</p>
-            <button aria-pressed={locating} onClick={()=>locate(!locating)}>{locating?'关闭定位预览':'预览裁剪位置'}</button>
+            <button aria-pressed={locating} onClick={()=>locate(locating?'':m.path)}>{locating?'关闭定位预览':'预览裁剪位置'}</button>
           </div>}
         {base?<>{blocked?<>{heading}<div className="hint">{dcm?base.previewIssue||'当前 DICOM 序列仅支持查看序列头。':base.overLimit?'超过单体积读取上限，未做整卷检查。':'文件读取异常，暂不能预览。'}</div></>:
-          <SliceViewer key={JSON.stringify([token,which,mask,locating,!!trial])} base={base} id={r.id} token={token} call={call} mask={mask} locating={locating} heading={heading} trial={trial} candidate={candidate}/>}
+          <SliceViewer key={JSON.stringify([token,which,mask,locating,!!trial])} base={base} id={r.id} token={token} call={call} mask={mask} locating={locating} heading={heading} trial={trial} candidate={candidate} onOverlay={onOverlay}/>}
           <div className={'meta'+(dcm?' rd-dicom':'')}>
             {dcm?<><div>DICOM</div><b>{dicomName(base,dicomIndex??dicom.indexOf(base))}</b>
               <div>序列描述</div><b>{base.seriesDescription||'未提供'}</b>

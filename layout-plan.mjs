@@ -107,7 +107,7 @@ export function publicProfile(p) {
     corrections:projectCorrections(p.corrections,codes),correctionsChanged,
     ...numeric({...extras,...p},Object.keys(extras)),
     sidecars:numeric({nifti:0,dicom:0,folders:0,other:0,...p.sidecars},sidecarKeys),
-    ...(p.tables?{tables:numeric(p.tables,['csv','xlsx','nested'])}:{}),
+    tables:numeric({csv:0,xlsx:0,nested:0,...p.tables},['csv','xlsx','nested']),
     levels:p.levels.map(projectLevel),
     patterns:p.patterns.map(({pattern,count})=>{
       check(typeof pattern==='string'&&pattern.length<=160&&/\.(nii|dcm)$/.test(pattern)&&positive(count))

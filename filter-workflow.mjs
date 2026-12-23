@@ -1,6 +1,6 @@
 // All actions replay against the session inventory. No filesystem or model calls.
 import {sequences} from './layout-plan.mjs'
-import {phaseNames,splitNames,knownNiftiImage} from './research-checks.mjs'
+import {phaseNames,splitNames,knownNiftiImage,imagingTypes,imagingType,seriesName} from './research-checks.mjs'
 
 export class FilterError extends Error {}
 function check(ok,message='筛选条件无效，请核对后重试。') {
@@ -22,6 +22,8 @@ export const inventoryCase = c => !c.absent && !has(c,'unclassified') &&
 const maxConditions=24
 const statuses={pass:'未见异常',miss:'有缺项',review:'待复核'}
 const issues={
+  reviewed:'医生已核阅',unreviewed:'医生尚未核阅',needs_primary:'多份标注待选主 ROI',manual_label:'人工修订标签',
+  label_conflict:'病例表取值冲突',clinical_changed:'人工判断需要重核',
   mask_candidate:'标注用途待确认',identity_conflict:'患者编号冲突',sidecar:'疑似辅助文件',
   split_overlap:'数据划分编号重叠',usable_image:'有可读底图',verified_pair:'有通过检查的配对',
   repeated_patient:'患者编号跨组重复',pending_study:'双期检查归属待核对',
@@ -51,6 +53,8 @@ const plain = value => value && typeof value==='object' && [null,Object.prototyp
 // A missing prerequisite is different from an available check matching zero
 // groups. Only these fixed reasons can cross the local / model boundary.
 const unavailable={
+  center:'没有找到这个中心，请先核对中心层及名称。',
+  series:'没有找到该序列名，请先在右栏核对本地序列。',
   split:'尚未识别训练、验证或测试划分，请先核对目录用途。',
   phase:'尚未识别采集期相，请先确认期相来源。',
   required:'尚未设置必需序列，无法判断。请先指定必需序列。',
@@ -68,6 +72,9 @@ const unavailable={
 
 function unavailableReason(b,f) {
   const {issue}=f
+  if(f.center && !b.data.cases.some(c=>c.center===f.center))return unavailable.center
+  if(f.series && !b.data.cases.some(c=>c.images.some(i=>imagingType(i)&&seriesName(i)===f.series)))return unavailable.series
+  if(f.labelEquals && !b.data.labelFields?.includes(f.labelEquals.field))return unavailable.field
   if ((f.split||issue==='split_overlap') && !b.data.cases.some(c=>c.split)) return unavailable.split
   if ((f.phase||issue==='pending_study') && !b.data.cases.some(c=>
       [...c.images,...c.masks].some(i=>['arterial','venous'].includes(i.phase)))) return unavailable.phase
@@ -149,6 +156,16 @@ function conditions(b,filter,replaying=false) {
           result.push({fields:[replaying?v:fieldFor(b,v)]})
         } else result.push({[key]:[sequence(v)]})
       }
+    } else if(key==='center'||key==='series') {
+      check(validText(value,128) && (key!=='center'||!/[\\/]/.test(value)),'请从右栏选择中心或序列。')
+      result.push({[key]:value.trim()})
+    } else if(key==='imagingType') {
+      check(imagingTypes.includes(value),'请选择支持的影像模态。')
+      result.push({imagingType:value})
+    } else if(key==='labelEquals') {
+      check(plain(value)&&Object.keys(value).length===2 && validText(value.field,128) &&
+        (validText(value.value,128)||Number.isFinite(value.value)),'请给出标签列和准确取值。')
+      result.push({labelEquals:{field:replaying?value.field:fieldFor(b,value.field),value:String(value.value).trim()}})
     } else if (key==='phase'||key==='split') {
       check(typeof value==='string' && Object.hasOwn(key==='phase'?phaseNames:splitNames,value),
         '请选择支持的期相条件或数据划分。')
@@ -184,16 +201,18 @@ function conditions(b,filter,replaying=false) {
 function same(a,b) {
   const key=Object.keys(a)[0]
   if (!Object.hasOwn(b,key)) return false
+  if (key==='labelEquals') return a[key].field===b[key].field && a[key].value===b[key].value
   if (key==='query') return a.query.toLowerCase()===b.query.toLowerCase()
   return Array.isArray(a[key]) ? a[key][0]===b[key][0] : a[key]===b[key]
 }
 
 const opposite=[
-  ['missing_label','has_label','unmatched_table'],['has_directory_label','missing_directory_label'],
+  ['reviewed','unreviewed'],['missing_label','has_label','unmatched_table'],['has_directory_label','missing_directory_label'],
   ['missing_modality','complete_modalities'],['absent_case','extra_case'],['has_mask','no_mask']
 ]
 function conflicts(a,b) {
-  if (a.phase && b.phase || a.split && b.split ||
+  if (a.center && b.center || a.labelEquals && a.labelEquals.field===b.labelEquals?.field ||
+      a.phase && b.phase || a.split && b.split ||
       a.status && b.status || a.query && b.query || a.folderGroup && b.folderGroup ||
       a.directoryLabel && b.directoryLabel) return true
   if (a.issue && b.issue && opposite.some(pair=>pair.includes(a.issue) && pair.includes(b.issue))) return true
@@ -218,6 +237,10 @@ function combine(current,added) {
 }
 
 function labelFor(f,redact=false,headers=[]) {
+  if(f.center)return redact?'指定中心':'中心「'+f.center+'」'
+  if(f.series)return redact?'指定序列':'序列「'+f.series+'」'
+  if(f.imagingType)return '模态 '+f.imagingType
+  if(f.labelEquals)return redact?'指定标签值':'标签「'+f.labelEquals.field+'」等于「'+f.labelEquals.value+'」'
   if (f.phase) return phaseNames[f.phase]
   if (f.split) return splitNames[f.split]
   if (f.status) return statuses[f.status]
@@ -242,6 +265,10 @@ function issueMatches(c,code,b) {
   switch (code) {
     case 'no_mask': return c.images.some(knownNiftiImage) && !c.masks.length && !c.images.some(i=>i.maskCandidate || i.roleUnknown)
     case 'mask_candidate': return c.images.some(i=>i.maskCandidate)
+    case 'reviewed':return !!c.reviewedAt
+    case 'unreviewed':return received(c) && !c.reviewedAt
+    case 'needs_primary':return !!c.needsPrimary
+    case 'manual_label':return !!c.manualFields?.length
     case 'unknown_role': return c.images.some(i=>i.roleUnknown&&!i.maskCandidate)
     case 'dicom_inventory': return c.images.some(i=>i.format==='DICOM')
     case 'sidecar': return !!c.sidecarCount
@@ -260,7 +287,7 @@ function issueMatches(c,code,b) {
     case 'has_label': return labeled(c)
     case 'missing_label': return received(c) && !!c.tableLabels?.length && !labeled(c) &&
       (!c.labelConflicts?.length || has(c,'missing_label'))
-    case 'unmatched_table': return received(c) && !c.tableLabels?.length
+    case 'unmatched_table': return received(c) && (has(c,'unmatched_table') || !c.tableLabels?.length)
     case 'complete_modalities': return covered(c,b.config.required)
     case 'missing_observed': return inventoryCase(c) && !covered(c,b.observed)
     case 'mask_foreground': return c.masks.some(m=>m.labels?.length)
@@ -275,6 +302,7 @@ function issueMatches(c,code,b) {
 // Reasons are fixed strings, including for local exports. A failed row gets
 // precisely one reason on the first step that excludes it.
 const reasons={
+  center:'中心不符',series:'未检出所选序列',imagingType:'未检出所选影像模态',labelValue:'标签值不同',
   split:'数据划分不符',study:'不能确定属于同次检查',separate:'动静脉期分别来自不同检查',
   phase:'缺少可用的指定期相影像',role:'疑似标注，文件用途待确认',conflict:'患者编号冲突',
   issue:'不符合指定检查条件',source:'来源分组不符',directory:'目录标签不符',query:'编号不匹配',
@@ -324,6 +352,16 @@ function exclusion(c,f,b) {
     return s===f.status ? null : statuses[s]
   }
   if (f.issue) return issueMatches(c,f.issue,b) ? null : reasons.issue
+  if(f.center)return c.center===f.center?null:reasons.center
+  if(f.imagingType)return c.images.some(i=>imagingType(i)===f.imagingType)?null:reasons.imagingType
+  if(f.series)return c.images.some(i=>imagingType(i)&&seriesName(i)===f.series)?null:reasons.series
+  if(f.labelEquals) {
+    const {field,value}=f.labelEquals,j=b.data.labelFields.indexOf(field)
+    if(c.labelConflicts?.includes(field))return reasons.disputed
+    if(!c.tableLabels)return reasons.noTable
+    if(!c.tableLabels[j] || c.tableValues?.[j]==null)return reasons.noField
+    return String(c.tableValues[j])===value?null:reasons.labelValue
+  }
   if (f.query) return [c.id,c.patientId].some(id=>id?.toLowerCase().includes(f.query.toLowerCase())) ? null : reasons.query
   if (f.folderGroup) return c.folderGroup===f.folderGroup ? null : reasons.source
   if (f.directoryLabel) return b.byCase.get(c.id)===f.directoryLabel ? null : reasons.directory
@@ -415,6 +453,7 @@ export function applyFilters(b,request={}) {
 
 const publicLabels=new Set([
   ...Object.values(splitNames),...Object.values(phaseNames),
+  '指定中心','指定序列','指定标签值',...imagingTypes.map(name=>'模态 '+name),
   ...Object.values(statuses),...Object.values(issues),'指定目录标签','按编号筛选','指定字段已填写',
   ...Object.values(fieldNames).map(name=>name+'已填写'),
   ...['HGG','LGG'].flatMap(group=>['来源 '+group,'目录标签 '+group]),
@@ -439,6 +478,9 @@ export function sanitizeInvalidations(items) {
 
 export function publicInvalidations(b) {
   return sanitizeInvalidations((b.invalidatedFilters??[]).map(({label,reason})=>{
+    if(label.startsWith('中心「'))label='指定中心'
+    if(label.startsWith('序列「'))label='指定序列'
+    if(label.startsWith('标签「'))label='指定标签值'
     if (label.startsWith('目录标签 ') && !publicLabels.has(label)) label='指定目录标签'
     if (label.startsWith('「') && label.endsWith('」已填写')) label='指定字段已填写'
     return {label,reason}

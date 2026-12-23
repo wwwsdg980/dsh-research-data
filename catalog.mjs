@@ -3,10 +3,12 @@ import path from 'node:path'
 import {randomUUID} from 'node:crypto'
 import {createDatasets,datasetCounts,datasetPanel} from './management/datasets.mjs'
 import {publicLayer} from './management/results.mjs'
+import {paneOverview,clinicalSummary} from './management/overview.mjs'
+import {clinicalDetail,replayClinical,updatePrimaryChoices} from './management/clinical.mjs'
 import {stableFiles,engineIndex,ensure} from './management/sources.mjs'
 import {createDraft,compileLayout,checkCorrectionScope,LayoutError,sequences,publicCorrections} from './layout-plan.mjs'
 import {acquisitionPhases,candidateKind} from './layout-profile.mjs'
-import {assessCase,annotateInventory,researchCounts,engineLayout,validPair,knownNiftiImage} from './research-checks.mjs'
+import {assessCase,annotateInventory,researchCounts,engineLayout,validPair,knownNiftiImage,selectedMask} from './research-checks.mjs'
 
 import {applyFilters, replayFilters, reconcileFilters, publicSteps, publicInvalidations, FilterError,
   has, onlyZero, status, labeled, covered, inventoryCase, knownField, received} from './filter-workflow.mjs'
@@ -131,11 +133,11 @@ function sequenceChecks(c) {
     const images = c.images.filter(i=>knownNiftiImage(i) && i.modality===m)
     const masks = c.masks.filter(a=>!a.dicomImage && (a.modality===m || images.some(i=>i.path===a.image)))
     if (!images.length && !masks.length) continue
-    const mask=masks.length===1 ? masks[0] : null
+    const mask=selectedMask(masks)
     const selected=images.find(i=>i.path===mask?.image)
     // A human decision resolves the version only. Keep both original files
     // in the inventory. Empty masks and failed spatial checks never qualify.
-    const resolved=images.length===1 ? images[0] : (mask?.manual||mask?.external) ? selected : undefined
+    const resolved=images.length===1 ? images[0] : (mask?.manual||mask?.external||mask?.primary) ? selected : undefined
     const annotated=masks.length>0
     const nonempty=masks.some(a=>a.labels?.length && a.nonzero!==0)
     const aligned=masks.some(a=>a.image && images.some(i=>i.path===a.image) && (a.aligned || a.state==='ok'))
@@ -223,7 +225,7 @@ function count(cases) {
     if (c.masks.some(m=>m.cropOffset)) r.cropGroups++
     if (c.masks.some(m=>m.labels?.length)) r.labelCases++
     if (labeled(c)) r.tableLabels++
-    if(received(c) && c.tableLabels?.length) {
+    if(received(c) && c.tableLabels?.length && !has(c,'unmatched_table')) {
       r.tableMatched++
       if(labeled(c)) r.tableFilled++
       if(c.labelConflicts?.length)r.tableConflicts++
@@ -278,14 +280,14 @@ function summarize(b) {
   for(const [i,name] of labels.entries()) {
     if(name && labels.indexOf(name)===labels.lastIndexOf(name)) {
       fieldCoverage[name]=b.rows.filter(row=>row.tableLabels?.[i]).length
-      receivedFieldCoverage[name]=b.rows.filter(row=>received(row) && row.tableLabels?.[i]).length
+      receivedFieldCoverage[name]=b.rows.filter(row=>received(row) && !has(row,'unmatched_table') && row.tableLabels?.[i]).length
     }
   }
   if(Object.keys(fieldCoverage).length)Object.assign(r,{fieldCoverage,receivedFieldCoverage})
   if(!labels.length) for(const key of ['tableMatched','tableUnmatched','tableFilled','tableBlank','tableConflicts']) delete r[key]
   const classes = b.config.useDirectoryLabels ? directoryCounts(b.rows,b.byCase) : null
   const {pass,miss,review,pairedCounts}=b.totals
-  return {...r,...datasetCounts(b), total:b.data.cases.length, shown:b.rows.length, files:b.data.fileCount,
+  return {...r,...datasetCounts(b),...clinicalSummary(b), total:b.data.cases.length, shown:b.rows.length, files:b.data.fileCount,
     sidecarNifti:b.data.sidecars?.nifti??0,sidecarDicom:b.data.sidecars?.dicom??0,sidecarFolders:b.data.sidecars?.folders??0,
     batch:{pass,miss,review,pairedCounts:{...pairedCounts}},
     requirementChecks:requirementChecks(b),invalidatedFilters:publicInvalidations(b),
@@ -327,6 +329,7 @@ function assemble(input,stored=false) {
     for(const c of data.cases) {
       if(layout?.pendingLevel && received(c))c.issues.push({code:'pending_directory',
         message:'第 '+layout.pendingLevel+' 层目录含义待确认，暂不跨目录配对。请在对话中说明各目录用途。'})
+      updatePrimaryChoices(c)
       c.sequences=sequenceChecks(c)
     }
     annotateInventory(data.cases,layout,state.groups,state.dataset?.splitFolders)
@@ -402,6 +405,19 @@ export function createCatalog(engine, safeRoot, demo,options={}) {
     if(p.action!=='open') {
       ensure(b,'请先盘点目录或打开已保存的数据集。')
       if(local)reviewScope(sessionId,b,p)
+    }
+    if(p.action==='clinicalDetail' || p.action==='clinical') {
+      ensure(local,'请在本机右栏核对和修改标签。')
+      if(p.action==='clinicalDetail')return clinicalDetail(b,p)
+    }
+    if(p.action==='labelExport') {
+      ensure(local && b.dataset && b.data.labelFields.length && b.rows.length,'请在本机打开有病例标签的已保存清单。')
+      await exportable(b,sessionId,signal)
+      const fields=b.data.labelFields
+      ensure(!b.rows.some(c=>c.clinicalStale || c.labelConflicts?.length || c.identityConflict || c.sourceConflict),
+        '存在未解决的来源或标签冲突，请先复核或调整筛选。')
+      return {fields,version:b.dataset.version,rows:b.rows.map(c=>({id:c.id,center:c.center,
+        values:fields.map((_,i)=>c.tableValues?.[i]??null),manual:c.manualFields??[],reviewedAt:c.reviewedAt}))}
     }
     if(['snapshot','verify','history'].includes(p.action))return datasets.read(b,p,signal)
     const next=await update(sessionId,progress=>datasets.edit(b,p,signal,progress))
@@ -533,6 +549,7 @@ export function createCatalog(engine, safeRoot, demo,options={}) {
     const reconciled={...row,...data.cases[0]}
     reconciled.issues.push(...row.issues.filter(i=>['missing_label','unmatched_table','extra_case','duplicate_source_id','split_overlap','split_unconfirmed','pending_directory','label_conflict','source_conflict','pending_result'].includes(i.code)))
     reconciled.status=status(reconciled)
+    updatePrimaryChoices(reconciled)
     reconciled.sequences=sequenceChecks(reconciled)
     assessCase(reconciled)
     for(const image of row.images) b.previews.delete(image.path)
@@ -565,6 +582,14 @@ export function createCatalog(engine, safeRoot, demo,options={}) {
       b.reviewReset=true
       b.data.warnings.push('病例分组、文件或候选关系已变化，无法沿用的人工对应已撤下，请重新确认。')
     }
+    if(b.dataset) {
+      replayClinical(b)
+      for(const c of b.data.cases) {
+        c.sequences=sequenceChecks(c)
+        assessCase(c)
+        c.status=status(c)
+      }
+    }
     b.totals=count(b.data.cases)
     Object.assign(b,reconcileFilters(b,previous.filters))
     const last=previous.lastReview
@@ -573,12 +598,18 @@ export function createCatalog(engine, safeRoot, demo,options={}) {
   }
   // Only an excluded item in the current ordered trace can open this path.
   // Its source snapshot is private, and no preview ever changes b.rows.
+  function clinicalReview(b,row,step) {
+    if(!b.dataset || !row || !received(row))return false
+    const f=b.filters[step]
+    return !!(row.needsPrimary || row.clinicalStale || f?.fields || f?.labelEquals ||
+      ['reviewed','unreviewed','has_label','missing_label','label_conflict','manual_label'].includes(f?.issue))
+  }
   function excludedCase(b,id) {
-    check(typeof id==='string' && b.reviews.has(id) &&
-      b.steps.some(step=>step.removed.some(r=>r.id===id)), '该组不在当前可复核的排除明细中。')
-    const row=b.data.cases.find(c=>c.id===id)
-    check(row,'清单已更新，请重新选择。')
-    return row
+    const found=b.data.cases.find(c=>c.id===id)
+    check(typeof id==='string' &&
+      b.steps.some((step,index)=>(b.reviews.has(id)||clinicalReview(b,found,index)) && step.removed.some(r=>r.id===id)), '该组不在当前可复核的排除明细中。')
+    check(found,'清单已更新，请重新选择。')
+    return found
   }
   function panelRow(b,{cellEvidence,...row}) {
     const binary=b.data.binaryFields
@@ -738,11 +769,13 @@ export function createCatalog(engine, safeRoot, demo,options={}) {
       if(b.dataset)await exportable(b,sessionId,signal)
     }
     if (method==='sessionReport' || method==='sessionExportSnapshot') {
+      const byId=new Map(b.data.cases.map(c=>[c.id,c]))
       return {revision:b.revision, config:b.config, filters:b.filters, token:b.token,sidecars:b.data.sidecars,
-        ...datasetPanel(b),
+        ...datasetPanel(b),clinical:paneOverview(b),
         totals:b.totals, filteredTotals:count(b.rows), total:b.data.cases.length, fileCount:b.data.fileCount,
         requirementChecks:requirementChecks(b),invalidatedFilters:b.invalidatedFilters,
-        steps:b.steps.map(step=>({...step,removed:step.removed.map(r=>b.reviews.has(r.id)?{...r,reviewable:true}:r)})),
+        steps:b.steps.map((step,i)=>({...step,removed:step.removed.map(r=>b.reviews.has(r.id) ||
+          clinicalReview(b,byId.get(r.id),i)?{...r,reviewable:true}:r)})),
         manual:{...b.manual}, reviewReset:!!b.reviewReset,
         exportRequest:Date.now()<b.exportUntil?b.exportRequest:undefined,
         directoryOptions:b.config.useDirectoryLabels ? [...b.directories].map(([value,count])=>({value,count})) : [],

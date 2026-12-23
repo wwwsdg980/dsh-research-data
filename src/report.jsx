@@ -10,7 +10,7 @@
     function layoutText(l){
       const c=l.caseLevel===-1?'文件名首词':l.caseLevel===0?'自动识别':'第 '+l.caseLevel+' 层'
       const scope=r=>r.folder?'第 '+r.level+' 层 '+r.folder:''
-      return ['病例取'+c,l.labelLevel?'标签取第 '+l.labelLevel+' 层':'不取目录标签',
+      return [...(l.centerLevel?['中心取第 '+l.centerLevel+' 层']:[]),'病例取'+c,l.labelLevel?'标签取第 '+l.labelLevel+' 层':'不取目录标签',
         ...(l.splitLevel?['数据划分取第 '+l.splitLevel+' 层']:[]),
         ...(l.pendingLevel?['第 '+l.pendingLevel+' 层用途待确认，暂不跨目录配对']:[]),
         l.sequenceLevel?'序列取第 '+l.sequenceLevel+' 层':'序列自动识别',
@@ -131,7 +131,20 @@
             else if(edit?.mode)view(edit.mode)
             else if(changed || (d.dataset && mode==='save'))view('overview')
             else if(!d.dataset && mode!=='cases')view('overview')
-            if(edit?.message)notify(edit.message+' · 当前候选 '+d.cases.length+' 组')
+            if(edit?.where) {
+              const {id,before,outside:prior}=edit.where
+              const index=d.cases.findIndex(c=>c.id===id)
+              const excluded=index<0&&exclusionFor(d,id)
+              if(index>=0){
+                select(index)
+                restore(edit.where)
+              }else if(prior&&excluded?.reviewable){
+                try{setOutside(await details(d,excluded));restore(edit.where)}catch(e){if(current)fail(fmt(e))}
+                if(!current||writing.current)return
+              }
+              notify(edit.message+' · '+id+' · 当前候选 '+(before===d.cases.length?'仍为 '+before:before+' → '+d.cases.length)+
+                ' 组'+(excluded?'。未通过「'+excluded.label+'」，'+excluded.reason+'。':''))
+            }else if(edit?.message)notify(edit.message+' · 当前候选 '+d.cases.length+' 组')
             else notify('')
             managed.current=null
           }
@@ -193,7 +206,7 @@
           if(pane.current&&isForeground()){writeError.current=fmt(e);retry(n=>n+1)}
         }finally{setExporting(false)}
       }
-      async function update(method,payload,decision){
+      async function update(method,payload,decision,where){
         if(writing.current||busy)return
         writing.current=true;spin(true);fail('');notify('')
         try{
@@ -201,8 +214,8 @@
           if(decision)review.current={...decision,revision:result.revision,token:result.token}
           if(method==='sessionDataset'){
             const action=payload.action
-            managed.current={
-              message:({save:'数据集已保存',open:'已重新打开',saveCohort:'队列已保存',useCohort:'已应用研究条件',
+            managed.current={where,
+              message:({clinical:clinicalMessage(payload),save:'数据集已保存',open:'已重新打开',saveCohort:'队列已保存',useCohort:'已应用研究条件',
                 freeze:'已固定实验快照',apply:'已更新数据集',discard:'已取消比较',keepOriginal:'已保留原件',
                 reviewResult:payload.decision==='approve'?'已确认处理结果':payload.decision==='undo'?'已撤销决定':'已记录不采用'})[action],
               mode:({open:'overview',save:'overview',useCohort:'overview',apply:data.dataset?.pending?.kind==='result'?'results':'changes',
@@ -217,7 +230,7 @@
       }
       const change=params=>update('sessionFilter',params)
       const tools={call,sessionId,mode,view,targetResult,inspectResult,
-        run:(action,args={})=>update('sessionDataset',{token:data.token,action,...args}),
+        run:(action,args={},where)=>update('sessionDataset',{token:data.token,action,...args},null,where),
         read:(action,args={})=>call('sessionDataset',{sessionId,token:data.token,revision:data.revision,action,...args}),
         preview:args=>call('sessionPreview',{sessionId,revision:data.revision,...args})}
       const cancel=()=>update('sessionCancelLayout',{})
@@ -261,7 +274,7 @@
         {err&&<div className="error" role="alert">{err} <button onClick={()=>retry(n=>n+1)}>重试</button></div>}
         {!!notice&&<div className="rd-notice" role="status">{notice}<button aria-label="关闭提示" onClick={()=>notify('')}><Icon n="cross" size={13}/></button></div>}
         {!data&&!err&&<p className="empty">正在读取本次清单…</p>}
-        {data&&active&&<CaseBrowser key={data.token} data={data} chosen={chosen} pick={pick} focus={focus} assign={assign} busy={busy}
+        {data&&active&&<CaseBrowser key={data.token} data={data} tools={tools} chosen={chosen} pick={pick} focus={focus} assign={assign} busy={busy}
           excluded={excluded} preview={preview} inspectResult={inspectResult}/>}
         {data?.planning&&<Structure data={data} cancel={cancel} busy={busy}/>}
         {data?.probing&&<div className="rd-inventory"><h1>正在读取目录结构</h1><progress aria-label="正在识别目录层级"/></div>}
@@ -326,9 +339,10 @@
     }
 
     const needsPairing=m=>!maskTarget(m)&&m.eligible?.length&&m.nonzero!==0&&!m.overLimit&&['ambiguous','unmatched'].includes(m.state)
-    function CaseBrowser({inspectResult,data,chosen,pick,preview,focus,assign,busy,excluded}){
+    function CaseBrowser({inspectResult,data,chosen,pick,preview,focus,assign,busy,excluded,tools}){
       const r=excluded?.row||data.cases[chosen]
       const [selected,setSeries]=state(focus), [query,search]=state('')
+      const [seen,mark]=state('')
       const linked=defaultImage(r)
       const image=r.images.find(i=>selected?.id===r.id&&i.path===selected.path)
         ||r.images.find(i=>i.path===linked)||r.images.find(i=>i.format==='NIfTI')||r.images[0]
@@ -363,13 +377,22 @@
       </section>
       const relevant=new Set([image?.path,...bound.map(m=>m.path)])
       const issues=r.issues.filter(i=>!i.file||relevant.has(i.file)||i.code==='zero_byte'||i.code==='invalid_dicom')
-      const selectedMask=(selected?.id===r.id&&bound.find(m=>m.path===selected.mask))||bound[0]
+      const selectedMask=(selected?.id===r.id&&bound.find(m=>m.path===selected.mask))||bound.find(m=>m.primary)||bound[0]
+      const where={id:r.id,path:image?.path,mask:selectedMask?.path,before:data.cases.length,outside:!!excluded}
+      const locked=busy||!!data.dataset?.stale||!!data.dataset?.outdated||!!data.dataset?.pending?.entries.length
+      const commit=(values,edit=false)=>tools.run('clinical',{caseId:r.id,...values},{...where,edit})
+      const saveHere=name=>tools.run('save',{name},{...where,edit:true})
+      const clinicalPanel=data.clinical&&!r.absent&&r.id!=='未分组'&&
+        <ClinicalEditor data={data} row={r} busy={locked} read={tools.read} submit={commit} save={saveHere}
+          initial={focus?.id===r.id && focus?.edit}/>
+      const primaryPanel=!trial&&selectedMask?.primaryOption&&<PrimaryChoice image={image} mask={selectedMask}
+        busy={locked} saved={!!data.dataset} submit={commit} seen={seen===selectedMask.path}/>
       const hasCandidates=bound.some(m=>m.maskCandidate)
       const maskPicker=image&&(!isDicom(image)||!!bound.length)&&<section className="box rd-masks"><h2>{image.modality||'当前序列'} {hasCandidates?'叠加层':'Mask'} <small>{bound.length}</small></h2>
         {!bound.length&&<p className="note">当前序列没有已配对的 Mask</p>}
         {bound.map(m=><button key={m.path} title={m.path} className={m.maskCandidate?'rd-overlay-candidate':''}
           aria-pressed={m===selectedMask} onClick={()=>setSeries({id:r.id,path:image.path,mask:m.path})}>
-          <span>{short(m.originalPath||m.path)}</span><small>{m.external?'外部结果 · 已复核':m.maskCandidate?'候选 · 用途待确认':m.cropOffset?'疑似裁剪':maskStatus(m)}{m.labels?.length?' · 非零值 '+m.labels.slice(0,12).join('、')+(m.labels.length>12?' 等 '+m.labels.length+' 种':''):''}</small>
+          <span>{m.primary?'主 ROI · ':''}{short(m.originalPath||m.path)}</span><small>{m.external?'外部结果 · 已复核':m.maskCandidate?'候选 · 用途待确认':m.cropOffset?'疑似裁剪':maskStatus(m)}{m.labels?.length?' · 非零值 '+m.labels.slice(0,12).join('、')+(m.labels.length>12?' 等 '+m.labels.length+' 种':''):''}</small>
         </button>)}
       </section>
       const missing=data.config.required.filter(m=>!r.images.some(i=>!unknownRole(i)&&!i.phaseConflict&&i.format==='NIfTI'&&i.modality===m))
@@ -383,13 +406,15 @@
           <h2>病例 <small>{data.cases.length}</small></h2>
           <input type="search" aria-label="搜索病例" placeholder="查编号" value={query} onChange={e=>search(e.target.value)}/>
           {list.map(({item,i})=><button key={item.id} title={item.id+' · '+label(item)} aria-pressed={chosen===i} onClick={()=>pick(i)}>
-            <i className={'rd-dot '+group(item)}/><span>{item.id}{patientId(item)&&<small>{patientId(item)}</small>}<LocalLabels row={item} fields={data.labelFields}/></span></button>)}
+            <i className={'rd-dot '+group(item)}/><span>{item.id}{patientId(item)&&<small>{patientId(item)}</small>}<LocalLabels row={item} fields={data.labelFields}/>{item.reviewedAt&&<small className="rd-checked">已核阅</small>}</span></button>)}
           {!list.length&&<p className="note">未找到编号</p>}
           {list.length<options.length&&<p className="note">输入编号查找其他病例</p>}
         </div>}
         <SeriesList row={r} image={image} dicom={dicom} missing={missing} select={s=>setSeries({id:r.id,path:s.path})}/>
-        <div className="rd-readout" key={r.id+':'+(image?.path||'')}>
-          <Detail key={JSON.stringify([image?.path,selectedMask?.path])} seriesMode={true} labelLevel={data.config.layout?.labelLevel}
+        <div className="rd-readout" key={r.id}>
+          <Detail seriesMode={true} labelLevel={data.config.layout?.labelLevel}
+            clinicalPanel={clinicalPanel} primaryPanel={primaryPanel}
+            onOverlay={!trial&&selectedMask?.primaryOption?()=>mark(selectedMask.path):undefined}
             caseRow={r} reviewPanel={reviewPanel} assign={assign} busy={busy} trial={trial} excluded={excluded}
             r={{...r,issues,images:image?[image]:[],masks:selectedMask&&!trial?[selectedMask]:[]}} maskPicker={isDicom(image)&&maskPicker}
             token={data.token} manual={data.manual||{}} labelFields={data.labelFields} total={data.cases.length} at={chosen} dicomIndex={dicomIndex}
@@ -550,6 +575,11 @@
         <span>当前 {d.filteredTotals.dicomCandidateGroups} 组可在 DICOM 上试叠加，标注用途待确认。</span>
         <button disabled={busy} onClick={()=>pick(example)}>查看叠加</button>
       </div>
+      const primary=d.cases.findIndex(r=>r.needsPrimary)
+      if(primary>=0)return <div className="rd-next">
+        <span>同一底图有多份可用标注，请核对用途并选择主 ROI。</span>
+        <button disabled={busy} onClick={()=>pick(primary)}>查看 {d.cases[primary].id}</button>
+      </div>
       const row=d.cases.find(r=>group(r)==='review'||r.phaseChecks?.pendingStudy)||d.cases.find(r=>group(r)==='miss')
       if(!row)return null
       const reason=row.identityConflict?'编号冲突，需核对资料归属。':row.splitOverlap?studyRisks(row):
@@ -572,7 +602,7 @@
       if(unknownDicom>0)dicom.push(['未知模态',unknownDicom])
       const problems=fileProblemText(t)
       const onlyProblems=problems&&!t.images&&!t.masks&&!t.dicomSeries&&!t.maskCandidates&&!t.unknownRoles
-      const metrics=[[d.received,'实收'],[t.usableImageGroups,'有底图'],[t.confirmedPairGroups,'有配对'],[t.review,'待复核']]
+      const metrics=[[d.received,'实收'],[t.usableImageGroups,'有底图'],[t.confirmedPairGroups,'有配对'],[d.clinical?.attentionGroups??t.review,'待处理']]
       const splits=[['train',t.splitTrain],['validation',t.splitValidation],['test',t.splitTest]].filter(([,n])=>n)
       // The host owns intersections and replacement of exclusive conditions.
       // Mirror its ordered, atomic filters even if they came from chat.
@@ -618,10 +648,11 @@
             {metrics.map(([v,n])=>
               <div key={n}><b>{v}</b><span>{n}</span></div>)}
           </div>
+          <ClinicalOverview data={d} control={control}/>
           {!!labelFields.length&&<div className="rd-fact rd-table"><b>病例表</b><span>
             匹配 {t.tableMatched} 组 · 未匹配 {t.tableUnmatched} 组 · 匹配后字段未填 {t.tableBlank} 组{!!t.tableConflicts&&' · 取值冲突 '+t.tableConflicts+' 组'}
             <br/>{labelFields.map((f,j)=>f+' 已填 '+(d.receivedCoverage||d.coverage)[j]+'/'+d.received).join('　')}（按实收）
-            {d.binaryLabels?.map((counts,j)=>counts&&<React.Fragment key={j}><br/>{labelFields[j]} 0 有 {counts[0]} 组 · 1 有 {counts[1]} 组</React.Fragment>)}
+            <LabelChoices data={d} change={change} busy={busy}/>
           </span></div>}
           <details className="rd-breakdown">
           <summary>文件、检查与归组依据 <span>{d.fileCount} 个文件</span></summary>
@@ -659,7 +690,7 @@
           {!!t.masks&&!!t.images&&<div className="rd-fact"><b>逐份检查</b><span>{t.usableMasks} 可叠加到 NIfTI · {t.shapeFailures} 尺寸不同 · {t.coordinateFailures} 空间校验失败 · {t.unmatchedFiles} 未配对</span></div>}
           {!!t.cropCandidates&&<div className="rd-fact"><b>疑似裁剪</b><span>尺寸不同的标注中有 {t.cropCandidates} 份可定位预览，仍需复核</span></div>}
           {!!t.masks&&<div className="rd-fact"><b>Mask 值</b><span>{d.maskValues.length?d.maskValues.slice(0,12).join('、')+(d.maskValues.length>12?' 等 '+d.maskValues.length+' 种':'')+' · '+t.labelCases+' 组有前景':t.overLimitMasks?'超限部分未做整卷统计':'未检出'}</span></div>}
-          <div className="rd-fact"><b>表格来源</b><span>{cfg.manifest||'可在对话中指定名单'}{cfg.manifest&&!labelFields.length&&' · 未识别标签列，可指定列名'}</span></div>
+          <div className="rd-fact"><b>表格来源</b><span>{d.clinical?.clinicalTables>1?d.clinical.clinicalTables+' 份，字段来源可在病例中核对':cfg.manifest||'可在对话中指定名单'}{cfg.manifest&&!labelFields.length&&' · 未识别标签列，可指定列名'}</span></div>
           <div className="rd-basis">
             <b>归组依据</b>
             <p>{cfg.layout?layoutText(cfg.layout):'依据目录和文件名分组'}。{d.expectedCount!=null&&'已对照应收名单。'}</p>
@@ -717,12 +748,13 @@
               r.tableLabels.every(Boolean)&&!labelFields.some((_,j)=>localValue(r,j)!==null)?'病例标签已填':'':
               labelFields.length?'未匹配到表行':''
             const good=Object.entries(r.sequences).filter(([,v])=>v.paired).map(([m])=>m)
-            const line=[splitTitle(r),studyRisks(r),r.sourceConflict&&'补交文件冲突',
+            const line=[r.clinicalStale&&'修订待重核',r.needsPrimary&&'待选主 ROI',r.masks.some(m=>m.primary)&&'主 ROI 已选',
+              r.reviewedAt&&'已核阅',r.manualFields?.length&&'人工修改标签',splitTitle(r),studyRisks(r),r.sourceConflict&&'补交文件冲突',
               !!r.labelConflicts?.length&&'标签冲突',!!r.results?.length&&'外部结果 '+r.results.length+' 份',r.absent?'未收到文件':seq.join(' / ')||'无可读底图',errors,
               phaseCheck(r),r.sidecarCount&&'疑似辅助文件 '+r.sidecarCount+' 个',candidates.length&&'用途待确认 '+candidates.length+' 份',trials&&'可试叠加 '+trials+' 份',
               !r.absent&&(r.images.length||r.masks.length)&&(good.length?'配对 '+good.join(' / '):mask),table].filter(Boolean).join(' · ')
             return <button className="rd-case" key={r.id} onClick={()=>pick(i)} disabled={busy}>
-              <span><strong title={r.id}>{r.id}</strong>{patientId(r)&&<small>PatientID {patientId(r)}</small>}<LocalLabels row={r} fields={labelFields}/><small title={line}>{line}</small></span>
+              <span><strong title={r.id}>{r.id}</strong>{r.reviewedAt&&<em className="rd-checked">已核阅</em>}{patientId(r)&&<small>PatientID {patientId(r)}</small>}<LocalLabels row={r} fields={labelFields}/><small title={line}>{line}</small></span>
               {r.directoryLabel&&<span className="rd-class" title={'病例标签 · '+r.directoryLabel}>{r.directoryLabel}</span>}
               <span className={'tag '+group(r)}>{label(r)}</span><Icon n="next" size={14}/>
             </button>
