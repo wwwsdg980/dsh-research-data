@@ -48,7 +48,7 @@ export function freeze(b,name,now) {
         return {file:ref(byPath.get(m.path)),labels:m.labels,nonzero:m.nonzero,
           origin:result?'external':'original',pairing:m.manual?'manual':result?'reviewed':'verified',
           ...(result?{resultId:result.id,method:result.method,modelVersion:result.modelVersion,
-            reviewedAt:result.reviewedAt}:{}),selected:m===primary,
+            reviewedAt:result.reviewedAt,taskId:result.taskId,taskVersion:result.taskVersion}:{}),selected:m===primary,
           ...(m.primary?{primaryBy:'manual',selectedAt:m.primary}:{})}
       })
       // Do not let a consumer mistake directory order for the selected image.
@@ -71,6 +71,8 @@ export function freeze(b,name,now) {
   const snap={schema:'dsh-research-data/experiment-manifest/v1',id,name:nameOf(name,'快照 '+(d.snapshots.length+1)),
     datasetId:d.id,datasetVersion:d.version,createdAt:now,cohort:cohort?.name??null,
     filters:b.filters,requirements:b.rules,layout:d.layout,splitFolders:d.splitFolders,caseCount:cases.length,cases,
-    sources:d.index.sources,files:[...files.values()]}
+    sources:d.index.sources.map(({generation,...s})=>generation?
+      {...s,generation:{id:generation.id,sha256:generation.sha256,datasetVersion:generation.datasetVersion,
+        adapterSha256:generation.adapterSha256}}:s),files:[...files.values()]}
   return {...snap,sha256:hash(snap)}
 }

@@ -110,7 +110,8 @@ export async function safeRoot(root,sub=''){
 
 export function createService(ctx,engine=worker(),options={}){
   const picked=new Map(), scans=new Map()
-  const catalog=createCatalog(engine,safeRoot,DEMO,options)
+  const catalog=createCatalog(engine,safeRoot,DEMO,{...options,python:python(),
+    adapter:options.adapter??process.env.DSH_RESEARCH_SEGMENTER})
   const reg=()=>ctx.get('workspaceRegistry')
   const picker=()=>ctx.get('directoryPicker')?.capability()
   const remember=(m,v)=>{if(m.size>=12)m.delete(m.keys().next().value);const key=randomUUID();m.set(key,v);return key}

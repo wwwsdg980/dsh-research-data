@@ -55,7 +55,6 @@
           </button>)}</div>
           <p>DICOM 使用头信息，NIfTI 按已识别的序列名推定模态。同一组可能有多种序列。</p>
         </details>}
-}
         {!!chips.length&&<div className="rd-clinic-row"><b>核阅</b><div className="rd-chips">
           {chips.map(([issue,name,n])=><button key={issue} {...control('issue',issue)}>{name} <b>{n} 组</b></button>)}
         </div></div>}

@@ -1,7 +1,7 @@
     const formatTime=value=>new Date(value).toLocaleString('zh-CN',{hour12:false})
     function datasetDownload(m){
       const link=document.createElement('a')
-      link.download='dataset-'+m.datasetId.slice(0,8)+'-v'+m.datasetVersion+'-'+m.id.slice(0,8)+'.json'
+      link.download=(m.tasks?'segmentation-':'dataset-')+m.datasetId.slice(0,8)+'-v'+m.datasetVersion+'-'+m.id.slice(0,8)+'.json'
       link.href=URL.createObjectURL(new Blob([JSON.stringify(m,null,2)],{type:'application/json'}))
       document.body.append(link);link.click();link.remove()
       setTimeout(()=>URL.revokeObjectURL(link.href),30000)
@@ -145,6 +145,8 @@
             <small>{c.steps.join(' + ')||'部分条件已失效，请核对检查要求。'}</small></span>
             <button disabled={busy||c.blocked} onClick={()=>run('useCohort',{id:c.id})}>使用队列</button></div>)}
         </section>
+        <SegmentationPanel key={d.segmentation?.id||data.revision} data={data} read={read} run={run}
+          busy={busy||reading||!!d.pending?.entries.length}/>
         <section className="box rd-manage"><h2>实验快照</h2>
           <p>固定当前 {data.cases.length} 组的文件引用、条件和指纹。不会复制影像，源文件可能后续变化。</p>
           <NamedAction label="固定快照" busy={busy||!data.cases.length} initial={'快照 '+(d.snapshots.length+1)}
@@ -185,6 +187,7 @@
       return <section className="rd-manage box rd-layer">
         <div className="between"><h2>{l.caseId||'未匹配病例'}</h2><b>{resultState[l.state]}</b></div>
         <div>{l.originalPath}<small>{l.method} · {l.modelVersion} · {formatTime(l.createdAt)}</small></div>
+        {l.taskId&&<p className="note">输入来自版本 {l.taskVersion} · 任务 {l.taskId.slice(0,8)}</p>}
         {l.reason&&<p className="hint">{l.reason}</p>}
         {l.needsRecheck&&<p className="hint">来源已变化，上次对应关系不再生效。</p>}
         {l.secondary&&<p className="note">已保留为独立版本。原标注仍是当前配对。</p>}

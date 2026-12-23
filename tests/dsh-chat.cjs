@@ -32,6 +32,7 @@ Object.assign(env,{ELECTRON_RUN_AS_NODE:'1',DSH_HOME:home,HOME:home,USERPROFILE:
   NO_UPDATE_NOTIFIER:'1',npm_config_update_notifier:'false',npm_config_offline:'true',
   HTTP_PROXY:'http://127.0.0.1:1',HTTPS_PROXY:'http://127.0.0.1:1',NO_PROXY:'127.0.0.1,localhost'})
 const clean=v=>String(v).replace(/([?&]token=)[^&\s"']+/g,'$1[redacted]').slice(0,800)
+if(process.argv.includes('--clinical'))env.DSH_RESEARCH_SEGMENTER=path.join(__dirname,'fixtures','segment_adapter.py')
 if(external)env.DSH_PERMISSION_MODE='danger-full-access' // confined to this disposable fixture
 const hashFiles=(base=target)=>Object.fromEntries(fs.readdirSync(base,{recursive:true}).sort().map(entry=>{
   const file=path.join(base,entry),stat=fs.lstatSync(file)

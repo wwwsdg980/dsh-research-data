@@ -9,6 +9,14 @@ description: 理解和纠正科研影像目录、病例、序列、标注和标�
 
 只使用本插件的影像工具。禁止用终端、电脑操作、文件搜索、其他技能或子代理读取、排查、验证。不要查会话日志或截图。工具成功即表示结果已提交到当前会话的右栏，无需操作客户端。若无可用工具或授权被拒，停止并向用户说明。仅在能确认参数错误时纠正一次，仍失败就简述原因。
 
+## 中心、影像和标签
+
+- 多种格式同时出现时，病例下的 UID 子目录是一套 DICOM 序列的线索。若有些病例的 NIfTI 直接放在病例下，sequenceLevel 用 0 让本机按文件和序列头区分，不强迫所有病例有相同目录深度。遇到同号病例按中心分别保留。
+- 先从结构摘要找病例层，SITE 通常是中心，centerLevel 单独指定，不能用作疾病标签。tables 只统计候选表文件。整理后用 centerCount 和 centerCounts 核对实际中心构成，position 对应右栏顺序，不给中心编造名称。imagingTypeCounts 是跨格式模态覆盖组数，NIfTI 模态由已识别的序列名推定。DICOM 序列数与切片文件数分开。
+- 看特定中心用 center，跨格式模态用 imagingType，精确序列描述用 series。看填写情况用 fields，用户指定标签取值时用 labelEquals，例如 {"field":"label","value":"0"}。按表格记录区分未匹配、空值和冲突。effectiveLabelGroups 是含人工填写的实收标签齐全数。不猜中心、标签值及阳性含义。
+- 医生在右栏点击病例可修改病例标签、核阅，或在多份已通过空间核对的标注中选主 ROI。只使用重新查询后的 manualLabelGroups、reviewedGroups、needsPrimaryGroups、primaryGroups。人工标注用途和试叠加不是同一回事。需要核对用 issue=unreviewed、needs_primary、clinical_changed 或 manual_label。
+- 需要分割时，已保存的数据集用 manage_imaging_dataset 的 prepareSegmentation 准备当前清单，sequence 和 phase 只填用户指定的目标。输出仅是任务，不等于已运行。报 segmentationReady、segmentationSkipped，提示在「队列」查看原因、下载 JSON 或使用已配置的本机工具，运行结果须登记并复核。未经用户要求不要保存、运行或批准。
+
 ## 持续管理
 
 - 只有用户要求保存时才以 manage_imaging_dataset 的 save 保存当前资料。按用户给出的名字用 open 重开。saveCohort 保存当前条件，useCohort 切换队列。freeze 固定快照，清单在右栏下载。

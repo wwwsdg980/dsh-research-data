@@ -8,10 +8,11 @@ import {ensure,hash,DatasetError,source,baseFiles,changes,resolveIndex,engineInd
   sameRoot,nameOf,normalized} from './sources.mjs'
 import {inspectResults,setDecision,publicLayer} from './results.mjs'
 import {changeClinical} from './clinical.mjs'
+import {prepareSegmentation,publicPlan,planCounts,segmentationManifest,runSegmentation} from './segmentation.mjs'
 import {cohortSelection,cohortViews,freeze} from './manifest.mjs'
 
 const now=()=>new Date().toISOString()
-const revision=()=>({revision:randomUUID(),token:randomUUID(),exportRequest:undefined,pending:undefined})
+const revision=()=>({revision:randomUUID(),token:randomUUID(),exportRequest:undefined,pending:undefined,segmentation:undefined})
 const serialPreviews=previews=>[...previews].map(([k,v])=>[k,{...v,masks:[...v.masks]}])
 const savedView=b=>({data:b.data,reviews:[...b.reviews],previews:serialPreviews(b.previews),filters:b.filters,
   manual:b.manual,lastReview:b.lastReview,config:b.config,history:b.history,groups:b.groups})
@@ -38,7 +39,7 @@ export function datasetCounts(b) {
   })).length
   const views=cohortViews(b)
   const changes=b.pending?.description
-  return {...(changes?{addedFiles:changes.added,modifiedFiles:changes.modified,removedFiles:changes.removed,
+  return {...planCounts(b.segmentation),...(changes?{addedFiles:changes.added,modifiedFiles:changes.modified,removedFiles:changes.removed,
       incomingDuplicates:changes.duplicates,incomingConflicts:changes.conflicts,incomingResults:changes.results,
       newGroups:changes.newCases.length,lostGroups:changes.lostCases.length,projectedShown:changes.after.shown,
       labelChanges:changes.labelChanges.length,newlyUsable:changes.completed.length,joinedGroups:changes.joined.length,leftGroups:changes.left.length,
@@ -66,7 +67,9 @@ export function datasetPanel(b) {
     return {image,base:{path:image,format,modality,shape,spacing}}
   })}))
   const data={id:d.id,name:d.name,version:d.version,updatedAt:d.updatedAt,stale:!!b.stale,outdated:!!b.outdated,
-    sources:managedSources(d).map(({root,...s})=>({...s,title:path.basename(root)})),
+    sources:managedSources(d).map(({root,generation,...s})=>({...s,title:path.basename(root),
+      ...(generation?{taskId:generation.id,taskVersion:generation.datasetVersion}:{})})),
+    segmentation:publicPlan(b.segmentation),
     layers,cohorts:cohortViews(b),snapshots:d.snapshots,
     pending:b.pending?.description,lastChange:d.lastChange,
     conflicts:d.index.files.filter(f=>f.status==='conflict').map(({path,source,caseId,conflictId})=>({path,source,caseId,conflictId})),
@@ -103,7 +106,7 @@ function compare(before,after,delta) {
     reused:after.dataset.reused}
 }
 
-export function createDatasets({engine,safeRoot,assemble,restore,folder}) {
+export function createDatasets({engine,safeRoot,assemble,restore,folder,adapter,python}) {
   const directory=folder??path.join(process.env.DSH_HOME||path.join(homedir(),'.dsh'),'research-data')
   const db=(action,args={},signal)=>engine.run({op:'library',folder:directory,action,...args},signal)
   async function authorize(sources,permission) {
@@ -208,7 +211,7 @@ export function createDatasets({engine,safeRoot,assemble,restore,folder}) {
     await unchanged(d,signal)
     return persist(next,'create',{counts:counts(next)},signal)
   }
-  async function stage(b,p,signal,progress) {
+  async function stage(b,p,signal,progress,generation) {
     ready(b)
     const d=b.dataset
     const sources=[...managedSources(d)]
@@ -220,6 +223,13 @@ export function createDatasets({engine,safeRoot,assemble,restore,folder}) {
       b.data.cases.map(c=>c.id),d.resolutions)
     if(sources.length>d.index.sources.length)ensure(index.files.some(f=>f.source===sources.at(-1).id),
       '指定目录内没有可登记的影像、标注或病例表。')
+    if(generation) {
+      const output=sources.at(-1)
+      const byPath=new Map(index.files.filter(f=>f.source===output.id && f.status==='result').map(f=>[f.path,f]))
+      ensure(byPath.size===generation.tasks.length && generation.tasks.every(t=>byPath.has(t.output)),
+        '分割结果与输入任务不一致，未登记。')
+      output.generation={...generation,tasks:generation.tasks.map(t=>({...t,sha256:byPath.get(t.output).sha256}))}
+    }
     const delta=changes(d.index,index)
     const next=delta.entries.length ? await materialize({...d,index},b,signal,progress) : b
     const description={...compare(b,next,delta),id:randomUUID(),kind:p.kind==='result'?'result':'delivery'}
@@ -263,6 +273,19 @@ export function createDatasets({engine,safeRoot,assemble,restore,folder}) {
     if(p.action==='discard')return {...b,...revision()}
     available(b)
     if(['reviewResult','keepOriginal'].includes(p.action))return adjust(b,p,signal,progress)
+    if(p.action==='prepareSegmentation') {
+      await unchanged(d,signal)
+      await currentVersion(d,signal)
+      const plan=await prepareSegmentation(b,p,adapter)
+      return {...b,...revision(),segmentation:plan}
+    }
+    if(p.action==='runSegmentation') {
+      const manifest=await read(b,{action:'segmentationInput',planId:p.planId},signal)
+      const result=await runSegmentation(b,manifest,{directory,python,adapter},signal)
+      await currentVersion(d,signal)
+      await unchanged(d,signal,true)
+      return stage(b,result,signal,progress,result.generation)
+    }
     if(p.action==='clinical') {
       const {record,audit}=changeClinical(b,p)
       await unchanged(d,signal,true)
@@ -303,6 +326,13 @@ export function createDatasets({engine,safeRoot,assemble,restore,folder}) {
     const d=b?.dataset
     ensure(d,'请先打开已保存的数据集。')
     if(p.action==='history')return db('changes',{datasetId:d.id},signal)
+    if(p.action==='segmentationInput') {
+      available(b)
+      const manifest=segmentationManifest(b,p.planId)
+      await unchanged(d,signal,true)
+      await currentVersion(d,signal)
+      return manifest
+    }
     const s=findNamed(d.snapshots,p)
     ensure(s,'请选择当前数据集中的快照。')
     const manifest=await db('snapshot',{datasetId:d.id,snapshotId:s.id},signal)

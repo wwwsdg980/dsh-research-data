@@ -128,6 +128,7 @@
             const edit=managed.current
             const changed=d.dataset?.id!==data?.dataset?.id
             if(d.dataset?.pending)view('changes')
+            else if(d.dataset?.segmentation && d.dataset.segmentation.id!==data?.dataset?.segmentation?.id)view('studies')
             else if(edit?.mode)view(edit.mode)
             else if(changed || (d.dataset && mode==='save'))view('overview')
             else if(!d.dataset && mode!=='cases')view('overview')
@@ -215,7 +216,7 @@
           if(method==='sessionDataset'){
             const action=payload.action
             managed.current={where,
-              message:({clinical:clinicalMessage(payload),save:'数据集已保存',open:'已重新打开',saveCohort:'队列已保存',useCohort:'已应用研究条件',
+              message:({prepareSegmentation:'已准备分割输入',runSegmentation:'已生成待登记结果，请核对来源变化',clinical:clinicalMessage(payload),save:'数据集已保存',open:'已重新打开',saveCohort:'队列已保存',useCohort:'已应用研究条件',
                 freeze:'已固定实验快照',apply:'已更新数据集',discard:'已取消比较',keepOriginal:'已保留原件',
                 reviewResult:payload.decision==='approve'?'已确认处理结果':payload.decision==='undo'?'已撤销决定':'已记录不采用'})[action],
               mode:({open:'overview',save:'overview',useCohort:'overview',apply:data.dataset?.pending?.kind==='result'?'results':'changes',

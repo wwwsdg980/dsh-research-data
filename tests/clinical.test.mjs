@@ -22,14 +22,15 @@ const sourceHash=folder=>fs.readdirSync(folder,{recursive:true}).sort().flatMap(
   const f=path.join(folder,rel)
   return fs.statSync(f).isFile()?[[rel,createHash('sha256').update(fs.readFileSync(f)).digest('hex')]]:[]
 })
-function fixture(t) {
+const syntheticAdapter=fileURLToPath(new URL('./fixtures/segment_adapter.py',import.meta.url))
+function fixture(t,adapter='') {
   const tmp=fs.mkdtempSync(path.join(root,'run-'))
   const data=path.join(tmp,'source')
   fs.cpSync(input,data,{recursive:true})
   const services=[]
   t.after(()=>services.forEach(s=>s.close()))
   function connect(sessionId,shared) {
-    const service=shared??createService({},undefined,{libraryRoot:path.join(tmp,'state')})
+    const service=shared??createService({},undefined,{libraryRoot:path.join(tmp,'state'),adapter})
     services.push(service)
     const c=service.catalog
     const manage=(action,p={})=>c.manage({sessionId,action,...p})
@@ -44,7 +45,7 @@ function fixture(t) {
       {definitions:defs,current:()=>({kind:'current',text})})
     const tool=(name,args={},message='')=>{
       text=message
-      return defs.get(name+'_imaging_data').execute(args,{agent:{session:{id:sessionId}},signal:new AbortController().signal})
+      return defs.get(name==='manage'?'manage_imaging_dataset':name+'_imaging_data').execute(args,{agent:{session:{id:sessionId}},signal:new AbortController().signal})
     }
     const scan=async(extra={})=>{
       const probe=await c.probe({sessionId,root:data})
@@ -269,4 +270,118 @@ test('unrelated case switching and foreign grants cannot reach a case table or r
   await assert.rejects(s.clinical('../中心甲/P001'),/选择/)
   await assert.rejects(s.clinical(a,{kind:'label',field:'label',value:1}),/单行/)
   assert.equal((await s.report()).dataset.version,1)
+})
+
+test('a prepared T2 job contains only unannotated input references and expires with the current cohort',async t=>{
+  const {connect,data}=fixture(t),s=connect('plan')
+  await s.scan()
+  await s.manage('save',{name:'底图'})
+  const request={action:'prepareSegmentation',sequence:'T2'}
+  await assert.rejects(s.tool('manage',request,'如果做 T2 分割会怎样？'),/明确/)
+  await assert.rejects(s.tool('manage',request,'请准备 CT 的分割任务'),/明确/)
+  for(const msg of ['分割任务有几组？','不要给 T2 准备分割任务','T2 分割任务已经准备了多少组？','请准备 T2F 分割任务']){
+    await assert.rejects(s.tool('manage',request,msg),/明确/)
+  }
+  assert.equal((await s.report()).dataset.segmentation,undefined)
+  const counts=await s.tool('manage',request,'请准备 T2 的分割任务，先不运行。')
+  assert.deepEqual([counts.segmentationReady,counts.segmentationExisting,counts.segmentationUnavailable],[3,2,1])
+  assert.doesNotMatch(JSON.stringify(counts),/中心甲|P001|\.nii|segment_adapter|LOCAL_PATIENT_ONLY/)
+  const r=await s.report(),plan=r.dataset.segmentation,p={...auth(r),planId:plan.id}
+  assert.equal(plan.configured,false)
+  assert.equal(r.dataset.version,1)
+  const manifest=await s.rpc('Dataset',{...p,action:'segmentationInput'})
+  assert.equal(manifest.tasks.length,3)
+  assert.equal(manifest.tasks[0].files.length,1)
+  assert.ok(manifest.tasks.every(x=>x.output===x.caseId+'/T2_pred.nii.gz' &&
+    fs.existsSync(x.files[0].absolutePath) && !x.labels && !x.patientId && !x.files.some(f=>!f.absolutePath.startsWith(data))))
+  await assert.rejects(s.manage('runSegmentation',{planId:plan.id}),/本机右栏/)
+  await assert.rejects(s.rpc('Dataset',{...p,action:'runSegmentation',adapter:syntheticAdapter}),/仅可运行/)
+  await assert.rejects(s.rpc('Dataset',{...p,action:'runSegmentation'}),/适配器/)
+  s.filter({center:'中心乙'})
+  assert.equal((await s.report()).dataset.segmentation,undefined)
+  await assert.rejects(s.rpc('Dataset',{...p,action:'segmentationInput'}),/更新/)
+})
+
+test('configured synthetic adapter stages generated masks without approval and binds them to the original inputs',async t=>{
+  const {connect,data,tmp}=fixture(t,syntheticAdapter),s=connect('segment')
+  await s.scan()
+  await s.manage('save',{name:'结果'})
+  const files=sourceHash(data)
+  s.filter({center:'中心甲'})
+  const summary=await s.manage('prepareSegmentation',{sequence:'T2'})
+  assert.equal(summary.segmentationReady,1)
+  const r=await s.report()
+  const {id:planId,configured}=r.dataset.segmentation
+  assert.ok(configured)
+  const pending=await s.rpc('Dataset',{...auth(r),planId,action:'runSegmentation'})
+  assert.deepEqual([pending.incomingResults,pending.externalResults,pending.shown],[1,0,3])
+  const applied=await s.apply()
+  assert.deepEqual([applied.pendingResults,applied.approvedResults,applied.confirmedPairGroups],[1,0,1])
+  const report=await s.report()
+  const l=report.dataset.layers[0]
+  assert.equal(l.taskId,planId)
+  assert.equal(l.state,'pending')
+  assert.equal(l.candidates.length,1)
+  assert.equal(l.candidates[0].image,'中心甲/P002/T2.nii.gz')
+  const image=l.candidates[0].image
+  assert.ok((await s.rpc('Preview',{...auth(report),resultId:l.id,mask:l.path,image})).overlay)
+  const approved=await s.manage('reviewResult',{resultId:l.id,decision:'approve',image})
+  assert.deepEqual([approved.approvedResults,approved.includedExternalGroups,approved.confirmedPairGroups],[1,1,2])
+  await s.manage('freeze',{name:'预测后'})
+  const snap=await s.manage('snapshot',{name:'预测后'})
+  const derivative=snap.cases.find(c=>c.caseId===l.caseId).images.find(i=>i.masks.length).masks[0]
+  assert.equal(derivative.taskId,planId)
+  assert.equal(derivative.origin,'external')
+  assert.deepEqual(sourceHash(data),files)
+  assert.equal(fs.readdirSync(path.join(tmp,'state')).filter(n=>n.startsWith('segmentation-')).length,1)
+  fs.copyFileSync(path.join(data,'中心乙/P003/T2.nii.gz'),path.join(data,image))
+  await s.manage('stage')
+  await s.apply()
+  const changed=(await s.report()).dataset.layers[0]
+  assert.equal(changed.state,'unmatched')
+  assert.equal(changed.candidates.length,0)
+  assert.match(changed.reason,/输入底图/)
+})
+
+test('DICOM handoff uses physical slice order and verifies returned NIfTI on the same series',async t=>{
+  const {connect,data}=fixture(t,syntheticAdapter),s=connect('bridge')
+  const dir=path.join(data,a,'动脉期','1.2.840.903.42.1')
+  for(const f of fs.readdirSync(dir))if(f.endsWith('.nii.gz'))fs.unlinkSync(path.join(dir,f))
+  await s.scan()
+  await s.manage('save',{name:'CT交接'})
+  await s.manage('prepareSegmentation',{sequence:'CT',phase:'arterial'})
+  const r=await s.report(),planId=r.dataset.segmentation.id
+  const p={...auth(r),planId}
+  const job=await s.rpc('Dataset',{...p,action:'segmentationInput'})
+  assert.deepEqual(job.tasks[0].files.map(f=>path.basename(f.absolutePath)),['slice3.dcm','slice2.dcm','slice1.dcm'])
+  await s.rpc('Dataset',{...p,action:'runSegmentation'})
+  await s.apply()
+  const after=await s.report(),layer=after.dataset.layers[0]
+  assert.equal(layer.state,'pending')
+  assert.equal(layer.caseId,a)
+  const frame=await s.rpc('Preview',{...auth(after),image:layer.candidates[0].image,mask:layer.path,resultId:layer.id})
+  assert.ok(frame.overlay)
+})
+
+test('changed adapter, changed inputs and extra outputs are rejected before registration',async t=>{
+  const local=path.join(root,'test_adapter.py')
+  fs.copyFileSync(syntheticAdapter,local)
+  const {connect,data}=fixture(t,local),s=connect('binding')
+  await s.scan()
+  await s.manage('save',{name:'核对输入'})
+  const plan=async()=>{
+    await s.manage('prepareSegmentation',{sequence:'T2'})
+    const r=await s.report()
+    return {...auth(r),planId:r.dataset.segmentation.id,action:'runSegmentation'}
+  }
+  const initial=await plan()
+  fs.appendFileSync(local,"\n(args.output / 'unexpected.txt').write_text('extra')\n")
+  await assert.rejects(s.rpc('Dataset',initial),/适配器/)
+  await assert.rejects(s.rpc('Dataset',await plan()),/任务之外/)
+  const latest=await plan()
+  fs.unlinkSync(path.join(data,'中心甲/P002/T2.nii.gz'))
+  await assert.rejects(s.rpc('Dataset',latest),/变化/)
+  const report=await s.report()
+  assert.equal(report.dataset.version,1)
+  assert.equal(report.dataset.pending,undefined)
 })

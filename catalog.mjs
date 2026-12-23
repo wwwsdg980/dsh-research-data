@@ -366,7 +366,8 @@ export function createCatalog(engine, safeRoot, demo,options={}) {
   // Every revision gets a new batch object. Store only the normalized proposal
   // against that exact revision, outside the live report and export state.
   const simulations = new WeakMap()
-  const datasets=createDatasets({engine,safeRoot,assemble,restore,folder:options.libraryRoot})
+  const datasets=createDatasets({engine,safeRoot,assemble,restore,folder:options.libraryRoot,
+    adapter:options.adapter,python:options.python})
   function draftFor(id) {
     const draft=drafts.get(id)
     if (draft && Date.now()>=draft.expires) drafts.delete(id)
@@ -385,7 +386,7 @@ export function createCatalog(engine, safeRoot, demo,options={}) {
   function publish(sessionId,b) {
     if(b.dataset)for(const [id,other] of batches) {
       if(id!==sessionId && other.dataset?.id===b.dataset.id && other.dataset.version<b.dataset.version)
-        batches.set(id,{...other,outdated:true,pending:undefined,token:randomUUID(),revision:randomUUID(),exportRequest:undefined})
+        batches.set(id,{...other,outdated:true,pending:undefined,segmentation:undefined,token:randomUUID(),revision:randomUUID(),exportRequest:undefined})
     }
     commit(sessionId,b)
   }
@@ -409,6 +410,16 @@ export function createCatalog(engine, safeRoot, demo,options={}) {
     if(p.action==='clinicalDetail' || p.action==='clinical') {
       ensure(local,'请在本机右栏核对和修改标签。')
       if(p.action==='clinicalDetail')return clinicalDetail(b,p)
+    }
+    if(['segmentationInput','runSegmentation'].includes(p.action)) {
+      ensure(local,'请在本机右栏查看任务并确认分割。')
+      if(p.action==='segmentationInput') {
+        const manifest=await datasets.read(b,p,signal)
+        ensure(batches.get(sessionId)===b && !busy.has(sessionId) && !draftFor(sessionId),'清单已变更，请重新准备任务。')
+        return manifest
+      }
+      ensure(Object.keys(p).every(k=>['token','revision','action','planId'].includes(k)),
+        '仅可运行右栏已准备的分割任务。')
     }
     if(p.action==='labelExport') {
       ensure(local && b.dataset && b.data.labelFields.length && b.rows.length,'请在本机打开有病例标签的已保存清单。')
@@ -689,7 +700,7 @@ export function createCatalog(engine, safeRoot, demo,options={}) {
       if(!proposal) throw new FilterError('当前清单没有可用的试算，可能已更新。请重新试算并由用户确认后再应用。')
       selection=replayFilters(b,proposal)
     } else selection=applyFilters(b,request)
-    const updated={...b,...selection,revision:randomUUID(),exportRequest:undefined,pending:undefined}
+    const updated={...b,...selection,revision:randomUUID(),exportRequest:undefined,pending:undefined,segmentation:undefined}
     commit(sessionId,updated)
     return summarize(updated)
   }

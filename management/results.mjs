@@ -1,5 +1,6 @@
 import {hash,ensure,engineIndex} from './sources.mjs'
 import {engineLayout} from '../research-checks.mjs'
+import {generationMatches} from './segmentation.mjs'
 
 function binding(files,layer,image) {
   const key=rel=>{
@@ -24,6 +25,18 @@ export async function inspectResults(engine,record,data,signal) {
     layer.modelVersion=source.modelVersion
     layer.createdAt=source.addedAt
     layer.id=hash([layer.source,layer.originalPath])
+    if(source.generation) {
+      layer.taskId=source.generation.id
+      layer.taskVersion=source.generation.datasetVersion
+      layer.candidates=layer.candidates.filter(item=>{
+        const image=c?.images.find(i=>i.path===item.image)
+        return image && generationMatches(source,layer,c,image,files)
+      })
+      if(!layer.candidates.length && layer.state==='pending'){
+        layer.state='unmatched'
+        layer.reason='输入底图或输出文件与当次分割任务不一致，请重新处理。'
+      }
+    }
     const choice=record.decisions[layer.id]
     const links=layer.candidates.map(candidate=>{
       const im=c.images.find(i=>i.path===candidate.image)

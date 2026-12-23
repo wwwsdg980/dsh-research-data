@@ -581,6 +581,7 @@ export function registerTools(ctx, manager, turns) {
   if(manager.manage)register('manage_imaging_dataset',
     '在本机保存或按名称重开科研数据集、比较补交与外部结果、保存或切换研究队列、固定实验快照。' +
     '本轮新来源由用户路径绑定，不传路径。比较不改清单，另一次用户确认才能应用。禁止自行确认标注。' +
+    'prepareSegmentation 仅准备输入。segmentationReady 和 segmentationSkipped 是可处理和跳过的组数。由用户在队列页下载任务或启动本机已配置的适配器，不能声称已完成分割。' +
     'changeState 为 resultsPreview 时只发现了 incomingResults 份新结果，尚未登记。请用户点击「登记结果」，再在「结果」复核。filesPreview 表示尚未应用补交。' +
     'cohortCounts 按右栏队列顺序给出现有 shown 和预计 projected 组数，blocked 表示条件缺少依据，不能当作零组。' +
     '返回总数和当前条件下的数。名称与路径仅在本机右栏可见。独立于对话记录保存，不能用于首次扫描目录。',

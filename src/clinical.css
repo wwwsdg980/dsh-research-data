@@ -50,3 +50,6 @@
 .rd-report button.rd-label-choice{display:inline;padding:2px 7px;font-size:12px;height:auto;border-radius:6px;color:var(--teal)}
 .rd-report button.rd-label-choice[aria-pressed=true]{color:white;background:var(--teal);border-color:var(--teal)}
 .rd-report .rd-label-export{display:flex;align-items:center;gap:9px;color:var(--muted);font-size:12px;flex-wrap:wrap}
+.rd-report .rd-segmentation .row{display:flex;flex-wrap:wrap;gap:7px}
+.rd-report .rd-segmentation select{flex:1 1 108px;min-width:0;width:auto}
+.rd-report .rd-segmentation summary{cursor:pointer;color:var(--teal)}

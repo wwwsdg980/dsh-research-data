@@ -52,7 +52,7 @@ function scopeForReport(text) {
   if(/只(?:查询|读|问)|保持(?:现有|当前)(?:清单|筛选)/.test(text))return {...current,readOnly:true}
   // Keep a bare question read-only but let the model calculate an alternative.
   // An instruction followed by a request for the count is still an instruction.
-  const change=/导出|下载|导成|另存|再加|增加|筛出|筛一下|选出|保留|只看|只留|只显示|再要求|改为|改成|重新|纠正|更正|清除|移除|恢复全部|算作|认作|指定为/
+  const change=/(?:准备|安排|生成|发起|创建|交给|帮.{0,4}跑).{0,16}(?:分割|自动勾画|自动标注)|导出|下载|导成|另存|再加|增加|筛出|筛一下|选出|保留|只看|只留|只显示|再要求|改为|改成|重新|纠正|更正|清除|移除|恢复全部|算作|认作|指定为/
   if(!change.test(text) && !apply.test(text)) {
     if(/用了哪些筛选|什么原因|为什么|是否已|已[经]?纳入/.test(text))return {...current,readOnly:true}
     if(/多少|几个|几组|几例|有哪些|哪些|是什么|纳入|入选|入围|算上|算进|是否|用了什么|还剩|剩下几|[?？]/.test(text))

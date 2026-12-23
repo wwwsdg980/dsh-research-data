@@ -1,15 +1,19 @@
 import {ensure} from './sources.mjs'
+import {acquisitionPhases} from '../layout-profile.mjs'
+import {segmentationCounts,segmentationTargets} from './segmentation.mjs'
 
-export const datasetFields=['datasetVersion','sourceCount','savedCohorts','savedSnapshots','externalResults',
+export const datasetFields=[...segmentationCounts,'datasetVersion','sourceCount','savedCohorts','savedSnapshots','externalResults',
   'approvedResults','secondaryResults','includedExternalGroups','pendingResults','duplicateFiles','conflictFiles','reusedGroups','changedSources','outdatedDataset',
   'addedFiles','modifiedFiles','removedFiles','incomingDuplicates','incomingConflicts','incomingResults',
   'newGroups','lostGroups','projectedShown','pendingChange','changedCohorts','blockedCohorts','resetPairings','resetResults','labelChanges','newlyUsable','joinedGroups','leftGroups']
 
-const names=['save','open','saveCohort','useCohort','freeze']
+const names=['save','open','saveCohort','useCohort','freeze','prepareSegmentation']
 export const datasetParameters={
   action:{type:'string',enum:[...names,'compare','compareResults','applyChanges','cancelChanges'],
-    description:'save 保存当前数据集。open 打开已有数据集。saveCohort 保存当前研究条件。useCohort 按名称重用。freeze 固定当前实验快照。compare 比较原目录变化或补交。compareResults 只比较外部标注，尚未登记。applyChanges 应用上轮变化。cancelChanges 取消比较。'},
+    description:'save 保存当前数据集。open 打开已有数据集。saveCohort 保存当前研究条件。useCohort 按名称重用。freeze 固定当前实验快照。prepareSegmentation 为当前候选准备待分割底图，跳过已有标注、来源不清或多版本，不能启动程序。compare 比较原目录变化或补交。compareResults 只比较外部标注，尚未登记。applyChanges 应用上轮变化。cancelChanges 取消比较。'},
   name:{type:'string',description:'用户明示的名称，不能包含路径。保存和固定快照可以省略。'},
+  sequence:{type:'string',enum:segmentationTargets,description:'仅准备分割时指定用户要求的目标序列或 DICOM 模态。不指定则每组只接受唯一可用底图。'},
+  phase:{type:'string',enum:acquisitionPhases,description:'仅准备分割时限定用户指定的目标期相。'},
   method:{type:'string',description:'仅 compareResults，用户提供的处理工具名称。'},
   modelVersion:{type:'string',description:'仅 compareResults，用户给出的处理版本。'},
   stripLevels:{type:'integer',minimum:0,maximum:6,description:'仅用户明确要求略过外围批次目录时选择层数。'}
@@ -19,6 +23,8 @@ export async function datasetAction(manager,args,sessionId,turn,resolveRoot,sign
   const {action,name,method,modelVersion,stripLevels}=args
   const text=turn?.text?.replace(turn.target??'','')??''
   const comparison=['compare','compareResults'].includes(action)
+  ensure(action==='prepareSegmentation' || args.sequence===undefined && args.phase===undefined,
+    '目标序列和期相只用于准备分割任务。')
   const negative=/(?:(?<!类|分|区|识|个|级|特)别|暂缓|不(?:要|用|必|能|想|需要)?|禁止|取消|放弃|拒绝)[^。！？，,；;]{0,10}(?:保存|写入|建库|建档|创建|另存|存为|采纳|固定|冻结|锁定|导入|接收|登记|提交|合入|合并|打开|切换|重开|载入|加载|应用|变更|更新|执行|接受|改动|确认|比较|检查|追加|补交)/
   const passive=/只(?:是|想|问|需要|要)?(?:想|先)?(?:了解|问|知道|说明|看看|查询)|怎么(?:样)?(?:做|保存|操作|应用|更新|打开)|如何|是否|能否|假设|假如|如果|试算|会不会|[吗么][?？。]?$/
   if(turn?.kind==='library')ensure(action==='open','本轮只允许按名称打开已保存的数据集。')
@@ -53,7 +59,20 @@ export async function datasetAction(manager,args,sessionId,turn,resolveRoot,sign
     return summary
   }
   ensure(!turn.target || turn.published,'本轮有新来源，请先比较或整理，不能直接写入。')
-  if(action==='open'){
+  if(action==='prepareSegmentation') {
+    const target=/分割|自动勾画|自动标注/
+    const request=/准备|安排|生成|交给|启动|运行|跑|做|发起|创建|建个|建一/
+    const decline=/(?:不(?:用|必|要|想|需|需要)?|别|禁止|取消|暂缓|无需|放弃)[^，,。；;！？\n]{0,18}(?:准备|安排|生成|创建|发起|分割|自动勾画|自动标注)/
+    ensure(target.test(text) && request.test(text) && !decline.test(text) &&
+      !/做过|做了|跑过|跑了|准备好了|准备过|准备了|已(?:经)?(?:准备|生成|创建|运行)|(?:说明|查看|查询|检查|汇报).{0,10}分割任务/.test(text),
+      '请先明确要准备分割任务。')
+    const stated=new Set(text.toUpperCase().match(/[A-Z][A-Z0-9]*/g)??[])
+    ensure(args.sequence===undefined || stated.has(args.sequence),'请只指定用户明确要求的目标序列。')
+    const phaseWords={arterial:/动脉|arterial/i,venous:/(?<!门)静脉|venous/i,portal:/门静脉|portal/i,plain:/平扫|plain/i,delayed:/延迟|delayed/i}
+    ensure(args.phase===undefined || phaseWords[args.phase]?.test(text),'请只指定用户明确要求的目标期相。')
+    req.sequence=args.sequence
+    req.phase=args.phase
+  } else if(action==='open'){
     ensure(/打开|载入|加载|切换|重开|继续|恢复|接着/.test(text),'请先明确要打开的数据集。')
     req.permission=resolveRoot
   } else if(action==='applyChanges'||action==='cancelChanges'){
