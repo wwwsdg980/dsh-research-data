@@ -11,6 +11,8 @@ description: 理解和纠正科研影像目录、病例、序列、标注和标�
 
 ## 中心、影像和标签
 
+- 陌生上级目录如果没有分组或划分依据，先省略 centerLevel，保留完整病例层级再查。整理后以 centerDirectoryLevel 为准，centerEvidenceGroups 大于零说明每个顶层目录都有病例表中心列与完整编号共同支持。仍未明确时再询问，不能猜测。只有用户要求取消中心划分时传 centerLevel=0。
+- 多份已识别标注和用途待确认的文件分开说。需要选主 ROI 只报 needsPrimaryGroups 组，不能改成标注份数。只有 dicomCandidateOverlays 大于零才有 DICOM 用途待确认的试叠加。报告一次后不要在结尾重复数量。
 - 首次盘点先简述中心、实收、底图、配对、标签和下一步。可用底图组数按 niftiBaseGroups、dicomBaseGroups 分开，bothBaseGroups 是交集，usableImageGroups 是并集。mixedGroups 含只用 NIfTI 存放标注的 DICOM 组。不要把影像文件份数、可读文件数或格式混合组数说成有底图组数。
 - 病例表按 clinicalTables 报实际读到几张，rootTables 是顶层，nestedTables 是下级。未提供位置时不要说表格在哪一层。多份可用标注时先核对叠加，保存数据集后点对应标注下的「设为主 ROI」。病例标签用「编辑标签」核对原表并修改。仅医生可以在本机核阅，不能代替用户确认。
 

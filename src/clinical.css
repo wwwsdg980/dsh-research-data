@@ -36,6 +36,7 @@
 .rd-report .rd-evidence span{color:var(--muted)}
 .rd-report .rd-evidence small{display:block;line-height:1.55}
 .rd-report .rd-value-line{display:grid;grid-template-columns:minmax(0,1fr) 30px 30px;gap:5px;align-items:center}
+.rd-report .rd-value-line.rd-free-value{grid-template-columns:minmax(0,1fr)}
 .rd-report .rd-value-line button[aria-pressed=true]{background:var(--teal);color:white;border-color:var(--teal)}
 .rd-report .rd-local-form input{width:100%;height:31px;min-width:0;font-size:12px;padding:4px 8px}
 .rd-report .rd-checked,.rd-report .rd-clinic-line .rd-checked,.rd-report .rd-explorer small.rd-checked{color:var(--teal);font-style:normal;font-size:12px}

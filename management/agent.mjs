@@ -26,10 +26,13 @@ export async function datasetAction(manager,args,sessionId,turn,resolveRoot,sign
   ensure(action==='prepareSegmentation' || args.sequence===undefined && args.phase===undefined,
     '目标序列和期相只用于准备分割任务。')
   const negative=/(?:(?<!类|分|区|识|个|级|特)别|暂缓|不(?:要|用|必|能|想|需要)?|禁止|取消|放弃|拒绝)[^。！？，,；;]{0,10}(?:保存|写入|建库|建档|创建|另存|存为|采纳|固定|冻结|锁定|导入|接收|登记|提交|合入|合并|打开|切换|重开|载入|加载|应用|变更|更新|执行|接受|改动|确认|比较|检查|追加|补交)/
-  const passive=/只(?:是|想|问|需要|要)?(?:想|先)?(?:了解|问|知道|说明|看看|查询)|怎么(?:样)?(?:做|保存|操作|应用|更新|打开)|如何|是否|能否|假设|假如|如果|试算|会不会|[吗么][?？。]?$/
+  const passive=/只(?:是|想|问|需要|要)?(?:想|先)?(?:了解|问|知道|说明|看看|查询)|怎么(?:样)?(?:做|保存|操作|应用|更新|打开)|如何|是否|能否|假设|假如|如果|会不会|[吗么][?？。]?$/
+  // A request to apply a trial and then save is fulfilled in order. A
+  // prediction or the word "apply" alone cannot authorize saving stale rows.
+  const pendingTrial=/试算/.test(text) && !turn?.appliedSimulation
   if(turn?.kind==='library')ensure(action==='open','本轮只允许按名称打开已保存的数据集。')
   ensure(text && !turn.readOnly && !turn.simulation &&
-    (comparison || action==='cancelChanges' || !(negative.test(text) || passive.test(text))),
+    (comparison || action==='cancelChanges' || !(negative.test(text) || passive.test(text) || pendingTrial)),
     '请根据用户本轮明确要求管理数据集，不要在查询或试算时写入。')
   for(const word of [name,method,modelVersion])if(word!==undefined)
     ensure(word.trim()===word && !!word && text.toLowerCase().includes(word.toLowerCase()),

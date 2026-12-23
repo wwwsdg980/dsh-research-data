@@ -126,10 +126,10 @@
         {f.manual&&<p className={f.manual.stale?'rd-warn':''}>
           {f.manual.stale?'来源已变动，上次修改已停用':'人工修改'} · {f.manual.value??'空'} · {formatTime(f.manual.at)}
           {f.manual.note&&' · '+f.manual.note}</p>}
-        <div className="rd-value-line">
+        <div className={'rd-value-line'+(f.binary?'':' rd-free-value')}>
           <input aria-label={f.field+' 标签值'} placeholder="输入新值，留空表示未填" maxLength={128}
             disabled={disabled} value={value} onChange={e=>type(e.target.value)}/>
-          {['0','1'].map(v=><button key={v} type="button" disabled={disabled} aria-label={f.field+' 填入 '+v}
+          {f.binary&&['0','1'].map(v=><button key={v} type="button" disabled={disabled} aria-label={f.field+' 填入 '+v}
             aria-pressed={value===v} onClick={()=>type(v)}>{v}</button>)}
         </div>
         {!unchanged&&<input aria-label={f.field+' 备注'} value={note} placeholder="修改依据（可选，仅本机）" disabled={disabled}

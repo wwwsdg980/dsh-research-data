@@ -397,7 +397,8 @@ function summary(result,{simulation=false,includeSimulation=false}={}) {
       Math.max(output.tableBlank,conflicts)<=incomplete && incomplete<=output.tableBlank+conflicts,'病例表统计不可用，请核对清单。')
     if(result.receivedFieldCoverage) {
       output.receivedFieldCoverage=countMap(result.receivedFieldCoverage,fieldLabels)
-      check(Object.values(output.receivedFieldCoverage).every(n=>n<=output.tableMatched),'实收字段统计不可用，请核对清单。')
+      const limit=Math.min(output.received,output.tableMatched+(output.manualLabelGroups??0))
+      check(Object.values(output.receivedFieldCoverage).every(n=>n<=limit),'实收字段统计不可用，请核对清单。')
     }
   }
   if (Object.hasOwn(result,'dicomModalities')) output.dicomModalities = countMap(result.dicomModalities, dicomModalities)
@@ -456,6 +457,7 @@ function summary(result,{simulation=false,includeSimulation=false}={}) {
 
 const meaning = 'total 和 files 是整批组数和文件数，shown 是当前匹配数。' +
   '报告底图只用 niftiBaseGroups（有可用 NIfTI 底图）、dicomBaseGroups（有可用 DICOM 底图）、bothBaseGroups（两者都有）。mixedGroups 含只有 DICOM 底图和 NIfTI 标注的组。masks 内也含叠在 DICOM 上的 NIfTI 标注。' +
+  'centerDirectoryLevel 是已采用的中心目录层，0 代表未按目录确定。centerEvidenceGroups 大于零表示该层得到病例表中心列和完整编号的交叉核对，数值是整批直接吻合组数，不是中心数。' +
   'clinicalTables 是读取成功的整批表数。层级按 rootTables、nestedTables，格式按 csvTables、xlsxTables 分别报告，不能推断对应位置。' +
   '表到病例按整批表格行数 sourceRows 计，找到实收病例的行数为 sourceRowsMatchedToReceived，其余为 sourceRowsWithoutReceived。病例到表格按当前实收组数计，tableUnmatched 是没有表记录的病例组数，不能拿来回答行数。' +
   'files 已剔除辅助文件，sidecarNifti、sidecarDicom 是影像扩展名下另行排除的疑似辅助文件，sidecarFolders 按一级目录计。' +
@@ -478,7 +480,7 @@ const meaning = 'total 和 files 是整批组数和文件数，shown 是当前�
   'pairedCounts 按序列统计当前范围内明确对应且可叠加的候选组数，未确认标签语义和身份。shapeFailures 为尺寸不同、coordinateFailures 为同尺寸空间校验失败的 Mask 文件数。' +
   'cropCandidates 为尺寸不同中疑似裁剪的文件数，cropGroups 为涉及组数。仅供人工复核，不能作为通过。' +
   'received 为实收编号组，completeModalities 为所需序列均检出的组数，images 是 NIfTI 影像文件数，modalityCounts 按组计。maskCases 有标注，usableMaskCases 至少有一份可叠加，' +
-  'labelCases 含非零标注。tableLabels 和 fieldCoverage 含名单未收，null 表示未核对。报告实收请按 received，tableMatched 匹配，tableUnmatched 未匹配，tableFilled 全填，tableBlank 匹配但有空项，tableConflicts 多表取值冲突（同组可能同时有空项），receivedFieldCoverage 各列已填。未匹配用 unmatched_table，已匹配有空项用 missing_label。' +
+  'labelCases 含非零标注。tableLabels 和 fieldCoverage 含名单未收，null 表示未核对。报告实收请按 received，tableMatched 匹配，tableUnmatched 未匹配，tableFilled 全填，tableBlank 匹配但有空项，tableConflicts 多表取值冲突（同组可能同时有空项），receivedFieldCoverage 各列当前已填（含人工补填，仍可没有原表记录）。未匹配用 unmatched_table，已匹配有空项用 missing_label。' +
   'hasDirectoryLabels 为真时，directoryLabels 和 directoryClasses 表示当前有目录病例标签的组数及类别数。表格未核对不代表无病例标签。' +
   'inventoryGroups 和 folderCounts 统计 HGG/LGG 来源目录。目录标签保留原名，不自行编码或推断病理含义。' +
   'usableMasks、gridFailures、unmatchedFiles 分别是可叠加、网格未通过、未配对的 Mask 文件数。gridMismatch、duplicateGroups、imageErrors 等异常按组计。' +
@@ -504,6 +506,11 @@ const failures = {
 const meanings={TUMOR:'肿瘤相关',LESION:'病灶相关',PERITUMOR:'瘤周相关',ROI:'轮廓或靶区相关',
   MULTIPLE:'多种命名线索',UNSPECIFIED:'无明确命名线索'}
 function renderSummary(value) {
+  if(value.needsPrimaryGroups || value.dicomCandidateOverlays) {
+    value={当前标注核对:{待选主ROI组数:value.needsPrimaryGroups,已知标注份数:value.masks,
+      DICOM已识别叠加份数:value.dicomOverlayMasks,DICOM用途待确认试叠加份数:value.dicomCandidateOverlays,
+      已有明确配对组数:value.confirmedPairGroups},...value}
+  }
   if(value.clinicalTables && Number.isSafeInteger(value.sourceRows)) {
     // Show direction and units together. Only counts from the sanitized tool
     // response may be rendered here, never raw headers or individual values.
@@ -577,7 +584,9 @@ export function registerTools(ctx, manager, turns) {
           exec.signal.throwIfAborted()
           if(turn && profile)turn.layoutId=result.layoutId
           if(turn && (name==='organize_imaging_data'||name==='inspect_imaging_data'))turn.published=true
-          return profile ? publicProfile(result) : summary(result,{simulation,includeSimulation:args.includeSimulation})
+          const response=profile ? publicProfile(result) : summary(result,{simulation,includeSimulation:args.includeSimulation})
+          if(turn && name==='filter_imaging_data')turn.appliedSimulation=args.applySimulation===true
+          return response
         } catch (err) {
           exec.signal.throwIfAborted()
           if(turn && err instanceof AccessDenied)turn.denied=true
@@ -592,6 +601,7 @@ export function registerTools(ctx, manager, turns) {
   }
   if(manager.manage)register('manage_imaging_dataset',
     '在本机保存或按名称重开科研数据集、比较补交与外部结果、保存或切换研究队列、固定实验快照。' +
+    '用户要求应用上次试算并保存或准备任务时，必须先单独调用 filter_imaging_data({applySimulation:true})，成功后按顺序管理，逐步核对。' +
     '本轮新来源由用户路径绑定，不传路径。比较不改清单，另一次用户确认才能应用。禁止自行确认标注。' +
     'prepareSegmentation 仅准备输入。segmentationReady 和 segmentationSkipped 是可处理和跳过的组数。由用户在队列页下载任务或启动本机已配置的适配器，不能声称已完成分割。' +
     'changeState 为 resultsPreview 时只发现了 incomingResults 份新结果，尚未登记。请用户点击「登记结果」，再在「结果」复核。filesPreview 表示尚未应用补交。' +

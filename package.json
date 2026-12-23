@@ -34,6 +34,7 @@
     "client.js",
     "cordis.patch.yml",
     "engine/*.py",
+    "examples/read_snapshot.py",
     "demo-data",
     "icon.svg",
     "locale/*.json",

@@ -27,7 +27,7 @@ def cached_reviewer(review, root, groups, cache, layout, required, mask_for):
     def evaluate(root, cid, *args):
         key = keys[cid]
         found = cache['previous'].get(key)
-        if found is None:
+        if found is None or (found.get('identityConflict') and 'conflictPatientKeys' not in found):
             found = review(root, cid, *args)
         else:
             with lock:
@@ -66,7 +66,22 @@ def _tables(folders, sources, arg, notes):
 
 
 def _join(folders, sources, data, tables, expected, files, arg):
-    prefixes = site_scope(data, arg.get('layout'))
+    layout = arg.get('layout')
+    namespace = folders[sources[0]['id']]
+    prefixes = site_scope(data, layout)
+    index = ClinicalIndex(data, namespace)
+    notes = data['warnings']
+    # Select root tables before trying to interpret unfamiliar site names.
+    # A table below an unconfirmed site must not confirm its own scope.
+    for j, (sid, folder, name, labels, evidence, fallback) in enumerate(tables):
+        if fallback:
+            name, labels, _, evidence = _match_csv(folder, fallback, data['cases'], notes, scoped=True, index=index)
+            tables[j] = (sid, folder, name, labels, evidence, [])
+    if not prefixes:
+        selected = (t[4] for t in tables if t[2])
+        prefixes = site_scope(data, layout, selected)
+        if prefixes:
+            index = ClinicalIndex(data, namespace)
     if prefixes and arg.get('discover', True) and not arg.get('manifest'):
         for sid, prefix, filename in site_tables(data, prefixes, {s['id']: s for s in sources}, files):
             folder = folders[sid]
@@ -81,15 +96,11 @@ def _join(folders, sources, data, tables, expected, files, arg):
                 tables.append((sid, folder, filename, labels, evidence, []))
     fields, names, matched, conflicts = [], [], defaultdict(dict), set()
     cells = defaultdict(list)
-    index = ClinicalIndex(data)
     entries = defaultdict(list)
     unmatched = 0
     columns, origins, nonbinary = {}, defaultdict(list), set()
-    notes = data['warnings']
     members = {(f['source'], f['path']): f for f in files if f['format'] == 'table'}
-    for sid, folder, name, labels, evidence, fallback in tables:
-        if fallback:
-            name, labels, _, evidence = _match_csv(folder, fallback, data['cases'], notes, scoped=True, index=index)
+    for sid, folder, name, labels, evidence, _ in tables:
         if not name:
             continue
         ref = members.get((sid, name))
@@ -147,6 +158,7 @@ def _join(folders, sources, data, tables, expected, files, arg):
                 labelFields=fields, labelCount=0, binaryFields=[f not in nonbinary for f in fields])
     roster = set(expected or [])
     for case in data['cases']:
+        case.pop('conflictPatientKeys', None)
         key = case['id']
         if expected is not None:
             case['outsideRoster'] = key not in roster

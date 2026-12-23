@@ -207,7 +207,7 @@ function same(a,b) {
 }
 
 const opposite=[
-  ['reviewed','unreviewed'],['missing_label','has_label','unmatched_table'],['has_directory_label','missing_directory_label'],
+  ['reviewed','unreviewed'],['missing_label','has_label'],['missing_label','unmatched_table'],['has_directory_label','missing_directory_label'],
   ['missing_modality','complete_modalities'],['absent_case','extra_case'],['has_mask','no_mask']
 ]
 function conflicts(a,b) {
@@ -285,7 +285,7 @@ function issueMatches(c,code,b) {
     // Explicit rosters can include expected cases that have not arrived.
     // Preserve that table view separately from received-only coverage.
     case 'has_label': return labeled(c)
-    case 'missing_label': return received(c) && !!c.tableLabels?.length && !labeled(c) &&
+    case 'missing_label': return received(c) && !has(c,'unmatched_table') && !!c.tableLabels?.length && !labeled(c) &&
       (!c.labelConflicts?.length || has(c,'missing_label'))
     case 'unmatched_table': return received(c) && (has(c,'unmatched_table') || !c.tableLabels?.length)
     case 'complete_modalities': return covered(c,b.config.required)

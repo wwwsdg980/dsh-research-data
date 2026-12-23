@@ -1,7 +1,7 @@
 import {imagingType,seriesName,inventoryImage} from '../research-checks.mjs'
 import {received,labeled,status} from '../filter-workflow.mjs'
 
-export const clinicalFields=['attentionGroups','centerCount','centerUnknownGroups','manualLabelGroups','reviewedGroups','needsPrimaryGroups',
+export const clinicalFields=['attentionGroups','centerCount','centerUnknownGroups','centerEvidenceGroups','centerDirectoryLevel','manualLabelGroups','reviewedGroups','needsPrimaryGroups',
   'primaryGroups','confirmedRoleMasks','staleClinicalGroups','effectiveLabelGroups','clinicalTables','sourceRows','sourceRowsMatchedToReceived','sourceRowsWithoutReceived','unmatchedTableRows','rootTables','nestedTables','csvTables','xlsxTables']
 export const centerFields=['position','groups','images','masks','completeLabels','paired','reviewed','ct','mr']
 
@@ -71,7 +71,8 @@ function tableCounts(data) {
     else sourceRowsWithoutReceived+=n
   }
   // Older saved views do not establish table format or location.
-  return {clinicalTables:data.tableCount??0,unmatchedTableRows:data.unmatchedTableRows??0,
+  return {centerDirectoryLevel:data.centerLevel??0,centerEvidenceGroups:data.centerEvidenceGroups??0,
+    clinicalTables:data.tableCount??0,unmatchedTableRows:data.unmatchedTableRows??0,
     ...(formats?{sourceRows:sourceRowsMatchedToReceived+sourceRowsWithoutReceived,
       sourceRowsMatchedToReceived,sourceRowsWithoutReceived,rootTables:data.tableCount-formats.nested,nestedTables:formats.nested,
       csvTables:formats.csv,xlsxTables:formats.xlsx}:{})}

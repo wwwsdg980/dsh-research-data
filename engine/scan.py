@@ -17,7 +17,7 @@ import stat
 import warnings
 import numpy as np
 
-from clinical_tables import CLINICAL_NAMES, SITE_LABELS
+from clinical_tables import CLINICAL_NAMES, SITE_LABELS, patient_reference
 from ra_core import (NIFTI_SUFFIX, TIMEPOINT, VirtualRoot, VolumeLimitError, check_grid, check_root, crop_offset,
                      describe, ensure_unlinked, folder_series_identity, labels_of, load_volume, member,
                      series_scope)
@@ -193,6 +193,10 @@ def _series_rows(root, paths, problems, case, local_identity, rules):
               for patient, issuer, _ in ids if patient}
     if (len(people) > 1 or any(len(ids) > 1 for ids in observations.values())):
         case["identityConflict"] = True
+        # Conflicting observations can veto another apparently unique match.
+        # They can never provide a value, a pairing or a display identity.
+        if local_identity:
+            case['conflictPatientKeys'] = sorted({patient_reference(root, pid) for pid, _ in people})
         _issue(case, "identity_conflict", "同一目录含不同患者编号、来源或序列归属冲突，不自动合并检查。")
     elif len(people) == 1:
         patient, issuer = next(iter(people))

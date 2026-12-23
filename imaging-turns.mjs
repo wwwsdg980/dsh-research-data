@@ -46,7 +46,8 @@ function scopeForReport(text) {
   // remainder of a dataset is compatible with a scoped correction.
   const freeze=/(?:不改|别改|先不动|先别动)(?:变|动)?(?:当前|现有|右侧|右栏|实际|原有)?(?:清单|筛选|结果|数据集)|^(?:请|先)?(?:不改|别改|先不动|先别动)(?:[。，,！]|$)/
   const apply=/应用|采用|照办|按.{0,8}(?:来|执行|更新|筛)|落实|生效|确认执行|执行刚才/
-  if(hypothetical.test(text) || freeze.test(text) || /试算/.test(text)&&!apply.test(text) ||
+  const noCommit=/(?:不(?:用|必|要|想|需要)?|别|禁止|暂缓|是否|能否|怎么|如何|有没有)[^。！？，,；;]{0,12}(?:应用|采用|执行|生效|落实)|应用过|应用了|[吗么][?？。]?$/
+  if(hypothetical.test(text) || freeze.test(text) || /试算/.test(text)&&(!apply.test(text)||noCommit.test(text)) ||
       /(?:不要求|不算|拿掉|去掉|少了|不考虑|放宽|去除|不限制|不看|取消).*(?:呢|多少|几组|几例|[?？])/.test(text))
     return {...current,readOnly:true,simulation:true}
   if(/只(?:查询|读|问)|保持(?:现有|当前)(?:清单|筛选)/.test(text))return {...current,readOnly:true}

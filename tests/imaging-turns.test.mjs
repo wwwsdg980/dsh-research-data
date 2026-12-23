@@ -224,6 +224,7 @@ test('a hypothetical can only describe and simulate, applying it needs a later u
   const f=fixture(), a=f.agent('what-if')
   f.setStage('report')
   for(const text of ['如果不要求 T1，还剩多少组？','假如不再检查结局呢？','要是放宽 T2 配对条件呢？',
+    '不要应用刚才的试算','是否已经应用刚才的试算？','试算需要怎么应用？','先不应用试算，把数量告诉我。',
     '去掉 T1 的话会剩多少？','先别改清单，试算仅保留影像的情况','T1 不算呢？','如果拿掉 T1 呢？']){
     const batch=f.start(a,text)
     assert.deepEqual(a.ctx.tools.getAll().map(x=>x.name).sort(),['describe_imaging_data','simulate_imaging_data'],text)
@@ -238,6 +239,39 @@ test('a hypothetical can only describe and simulate, applying it needs a later u
     assert.equal(f.guard(f.exec(a,'filter_imaging_data')),undefined)
     f.finish(a,2)
   }
+})
+
+test('a requested save and segmentation plan may follow a successful trial apply only on that turn',async()=>{
+  const counts={total:6,shown:1,pass:1,miss:0,review:0}
+  let stale=true
+  const calls=[]
+  const f=fixture({
+    async filter(req){assert.ok(req.applySimulation);if(stale)throw Error('stale');return counts},
+    async manage(req){calls.push(req.action);return {...counts,datasetVersion:1}}
+  })
+  const a=f.agent('combined')
+  f.setStage('report')
+  const save=()=>f.call(a,'manage_imaging_dataset',{action:'save',name:'分割交接练习'})
+  const plan=()=>f.call(a,'manage_imaging_dataset',{action:'prepareSegmentation',sequence:'T2'})
+  const apply=()=>f.call(a,'filter_imaging_data',{applySimulation:true})
+  const request='应用刚才的试算，把这批保存为数据集「分割交接练习」，再为当前候选准备 T2 分割任务。'
+  f.start(a,request,1)
+  await assert.rejects(save)
+  await assert.rejects(apply)
+  await assert.rejects(plan)
+  assert.deepEqual(calls,[])
+  f.finish(a,1)
+  stale=false
+  f.start(a,request,2)
+  await apply()
+  await save()
+  await plan()
+  assert.deepEqual(calls,['save','prepareSegmentation'])
+  f.finish(a,2)
+  f.start(a,'不要应用试算，能否保存为数据集「分割交接练习」？',3)
+  await assert.rejects(apply)
+  await assert.rejects(save)
+  f.dispose()
 })
 
 test('even late model discovery of a what-if keeps other tools out and cannot publish',async()=>{

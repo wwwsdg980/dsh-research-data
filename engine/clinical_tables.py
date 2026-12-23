@@ -5,6 +5,8 @@ from collections import defaultdict
 from pathlib import PurePosixPath
 import re
 
+from dicom_stack import digest
+
 SITE = re.compile(r'^(?:center|centre|site|hospital|institution|中心|医院|院区)|(?:医院|院区|中心)$', re.I)
 CENTER_FIELDS = {'center', 'centre', 'site', 'hospital', 'center_id', 'site_id', '中心', '中心编号', '医院', '院区'}
 VISIT_FIELDS = {'visit', 'visit_id', 'timepoint', 'session', '访视', '访视编号', '时间点'}
@@ -50,10 +52,16 @@ def scoped_key(key, row, columns, prefix):
     return key, (site, visit)
 
 
+def patient_reference(root, patient):
+    """Compare table PatientID across sites locally without returning conflicting IDs."""
+    return digest(str(root), 'table-patient', patient)
+
+
 class ClinicalIndex:
     """Resolve exact, unique keys. Never merge image groups or use names."""
 
-    def __init__(self, data):
+    def __init__(self, data, root):
+        self.root = root
         self.cases = {r['id']: r for r in data['cases'] if r['id'] != '未分组'}
         self.level = data.get('centerLevel', 0)
         self.local = defaultdict(list)
@@ -65,7 +73,9 @@ class ClinicalIndex:
                 # A collection or dataset split can precede the actual site.
                 self.local[(case['center'], '/'.join(key.split('/')[self.level:]))].append(key)
             if case.get('patientId') and not case.get('identityConflict') and case.get('patientKey'):
-                self.patients[case['patientId']].append(key)
+                self.patients[patient_reference(root, case['patientId'])].append(key)
+            for blocked in case.get('conflictPatientKeys', ()):
+                self.patients[blocked].append(key)
 
     def resolve(self, evidence, key):
         site, visit = evidence.scopes[key]
@@ -76,7 +86,7 @@ class ClinicalIndex:
             # site or visit that eliminates every other candidate.
             patient = local[:-(len(visit) + 1)] if visit else local
             choices = []
-            for cid in self.patients.get(patient, ()):
+            for cid in self.patients.get(patient_reference(self.root, patient), ()):
                 c = self.cases[cid]
                 if evidence.prefix and not cid.startswith(evidence.prefix + '/'):
                     continue
@@ -85,7 +95,9 @@ class ClinicalIndex:
                 if visit and (cid.count('/') <= self.level or not cid.endswith('/' + visit)):
                     continue
                 choices.append(cid)
-            return (choices[0], 'dicom', site) if len(choices) == 1 else None
+            if len(choices) != 1 or self.cases[choices[0]].get('identityConflict'):
+                return None
+            return choices[0], 'dicom', site
         if key in self.cases:
             case = self.cases[key]
             if site and case.get('center') and case['center'] != site:
@@ -103,7 +115,30 @@ class ClinicalIndex:
         return None
 
 
-def site_scope(data, layout):
+def center_evidence(data, tables):
+    """Support an unfamiliar top-level site by exact, independent table keys.
+
+    Require at least one delivered full group in every directory. Never use
+    values, PatientID, missing roster rows or a nested table to infer its scope.
+    The filename-only layout probe has no access to this information.
+    """
+    groups = {c['id'] for c in data['cases'] if not c['absent'] and c['id'] != '未分组'}
+    if not groups or any('/' not in cid for cid in groups):
+        return 0
+    roots = {cid.split('/', 1)[0] for cid in groups}
+    matched = set()
+    for table in tables:
+        if table.prefix or table.id_column in DICOM_KEYS:
+            continue
+        for key, (site, _) in table.scopes.items():
+            if site and key in groups and key.startswith(site + '/'):
+                matched.add(key)
+    if len(matched) < 2 or {key.split('/', 1)[0] for key in matched} != roots:
+        return 0
+    return len(matched)
+
+
+def site_scope(data, layout, tables=()):
     """Use a declared layer, or a single unambiguous site layer above the case."""
     layout = layout or {}
     ids = [r['id'].split('/') for r in data['cases'] if not r['absent'] and r['id'] != '未分组']
@@ -113,6 +148,11 @@ def site_scope(data, layout):
                       if i + 1 not in [layout.get('splitLevel'), layout.get('labelLevel')]
                       and all(SITE.search(parts[i]) for parts in ids)]
         level = candidates[0] if len(candidates) == 1 else 0
+        if not candidates and 1 not in (layout.get('splitLevel'), layout.get('labelLevel')):
+            matched = center_evidence(data, tables)
+            if matched:
+                level = 1
+                data['centerEvidenceGroups'] = matched
     if not level:
         return set()
     prefixes = set()

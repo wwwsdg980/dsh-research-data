@@ -109,6 +109,31 @@ test('rows without delivered cases count separately from delivered groups missin
   assert.deepEqual((await s.report()).clinical.sourceRowsWithoutReceived,2)
 })
 
+test('the table corroborates an unfamiliar site layer, including the unlisted case, without leaking site names',async t=>{
+  const {data,connect}=fixture(t),s=connect('new-centers')
+  const root=path.join(data,'labels.csv')
+  let csv=fs.readFileSync(root,'utf8')
+  for(const [before,after] of [['中心甲','西岭'],['中心乙','青原']]) {
+    fs.renameSync(path.join(data,before),path.join(data,after))
+    csv=csv.replaceAll(before,after)
+  }
+  fs.writeFileSync(root,csv)
+  const {probe,summary}=await s.scan()
+  assert.equal(probe.levels[0].siteHints,0)
+  assert.deepEqual([summary.centerDirectoryLevel,summary.centerEvidenceGroups,summary.centerUnknownGroups,
+    summary.clinicalTables,summary.tableUnmatched],[1,5,0,2,1])
+  assert.equal(s.render(summary).当前标注核对.待选主ROI组数,1)
+  assert.equal(s.render(summary).当前标注核对.DICOM已识别叠加份数,2)
+  assert.doesNotMatch(JSON.stringify([probe,s.render(summary)]),/西岭|青原|P00/)
+  const saved=await s.manage('save',{name:'匿名核对'})
+  assert.deepEqual(saved.centerCounts,summary.centerCounts)
+  assert.equal(saved.centerEvidenceGroups,5)
+  assert.equal((await s.tool('filter',{center:'青原'},'只保留青原中心')).shown,3)
+  const matched=await s.report()
+  assert.equal(pick(matched,'青原/P003').center,'青原')
+  assert.equal(pick(matched,'青原/P003').tableValues,undefined)
+})
+
 test('a case edit is local, reversible and replayed into cohorts, trials, snapshots and subsequent sessions',async t=>{
   const {connect,data}=fixture(t),s=connect('A')
   const before=sourceHash(data)
@@ -163,6 +188,32 @@ test('a case edit is local, reversible and replayed into cohorts, trials, snapsh
   assert.deepEqual(sourceHash(data),before)
 })
 
+test('the downstream Python example verifies local sources, selected layers and changed files without exposing values',async t=>{
+  const {connect,data,tmp}=fixture(t),s=connect('consumer')
+  await s.scan()
+  await s.manage('save',{name:'实验数据'})
+  await s.manage('freeze',{name:'未选主层'})
+  const snapshot=await s.manage('snapshot',{name:'未选主层'})
+  const p=path.join(tmp,'manifest.json')
+  const read=()=>execFileSync(process.env.DSH_RESEARCH_PYTHON||'python',
+    ['-B',fileURLToPath(new URL('../examples/read_snapshot.py',import.meta.url)),p],{encoding:'utf8',stdio:'pipe'})
+  fs.writeFileSync(p,JSON.stringify(snapshot))
+  const result=read()
+  assert.doesNotMatch(result,/中心|P001|label|clinical|\.nii|\.dcm/)
+  assert.deepEqual(JSON.parse(result),{cases:6,files_checked:snapshot.files.length,selected_images:9,
+    paired_images:2,unselected_images:0,pending_roi:1,reviewed_cases:0})
+  const ct=snapshot.cases.find(c=>c.caseId===a).images[0]
+  assert.ok(ct.masks.every(m=>!m.selected))
+  for(const layer of ct.masks)layer.selected=true
+  fs.writeFileSync(p,JSON.stringify(snapshot))
+  assert.throws(read,/could not be verified/)
+  for(const layer of ct.masks)layer.selected=false
+  fs.writeFileSync(p,JSON.stringify(snapshot))
+  const csv=path.join(data,'labels.csv')
+  fs.writeFileSync(csv,fs.readFileSync(csv,'utf8').replace('中心乙,P001,1','中心乙,P001,0'))
+  assert.throws(read,/could not be verified/)
+})
+
 test('choosing one verified CT ROI retains alternatives, updates the pair filter, and is independently reversible',async t=>{
   const {connect}=fixture(t),s=connect('A')
   await s.scan()
@@ -205,11 +256,34 @@ test('missing source row and effective manual value remain independent, includin
   assert.equal(pick(r,id).tableLabels[0],true)
   assert.doesNotMatch(JSON.stringify([out,r]),/局部核定/)
   assert.equal((await s.clinical(id)).fields[0].value,'局部核定')
+  assert.equal((await s.clinical(id)).fields[0].binary,false)
+  assert.equal(out.receivedFieldCoverage.标签,5)
+  assert.equal(r.receivedCoverage[0],5)
   assert.equal(s.filter({labelEquals:{field:'label',value:'局部核定'}}).shown,1)
   assert.equal(s.filter({issue:'unmatched_table'}).shown,1)
   await assert.rejects(s.clinical(id,{kind:'label',field:'__proto__',value:'no'}),/字段/)
   await assert.rejects(s.clinical(id,{kind:'label',field:'label',value:'bad\nvalue'}),/单行/)
   await assert.rejects(s.clinical(id,{kind:'label',field:'label',value:'1',note:'x'.repeat(241)}),/备注/)
+})
+
+test('manual labels on a group without a table keep the original match status independent',async t=>{
+  const {data,connect}=fixture(t),s=connect('partial')
+  const id='中心乙/P003'
+  const table=path.join(data,'labels.csv')
+  fs.writeFileSync(table,fs.readFileSync(table,'utf8').trimEnd().split(/\r?\n/)
+    .map((line,i)=>line+(i?',A':',group')).join('\n')+'\n')
+  await s.scan()
+  await s.manage('save',{name:'补填多个字段'})
+  await s.clinical(id,{kind:'label',field:'label',value:'0'})
+  const partial=await s.tool('describe')
+  assert.equal(partial.receivedFieldCoverage.标签,5)
+  assert.equal(s.filter({issue:'missing_label'},'replace').shown,partial.tableBlank)
+  assert.equal(s.filter({issue:'unmatched_table'},'replace').shown,1)
+  const complete=await s.clinical(id,{kind:'label',field:'group',value:'A'})
+  assert.deepEqual([complete.tableMatched,complete.tableBlank,complete.tableUnmatched,complete.effectiveLabelGroups],[0,0,1,1])
+  const combined=s.filter({issue:'has_label'})
+  assert.equal(combined.steps.length,2)
+  assert.equal(combined.shown,1)
 })
 
 test('changed source evidence retires the old override and review, while unrelated rows preserve decisions',async t=>{
@@ -268,6 +342,7 @@ test('manual label without an original table is explicit, filterable and never c
   assert.deepEqual([first.tableMatched,first.tableUnmatched,first.effectiveLabelGroups],[0,6,1])
   const shown=await s.tool('filter',{labelEquals:{field:'label',value:'0'}},'保留 label 为 0 的')
   assert.equal(shown.shown,1)
+  assert.equal(shown.receivedFieldCoverage.标签,1)
   const updated=await s.clinical(b,{kind:'label',field:'label',reset:true})
   assert.equal(updated.shown,6)
   assert.equal(updated.invalidatedFilters.length,1)

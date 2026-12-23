@@ -154,3 +154,64 @@ def test_patientid_is_never_a_study_or_a_name(tmp_path, monkeypatch):
     assert d['labelCount'] == 1 and d['unmatchedTableRows'] == 1
     assert cases['CT123/visit1']['tableValues'] == ['0']
     assert 'tableLabels' not in cases['CT123/visit2']
+
+
+@pytest.mark.parametrize('saved', [False, True])
+@pytest.mark.parametrize('name', ['临床资料.csv', 'analysis_2024.csv'])
+def test_unfamiliar_site_names_supported_by_delivered_keys_in_every_folder(tmp_path, saved, name):
+    for site in ('青原', '西岭'):
+        for group in ['A01', 'A02', 'A03']:
+            row(tmp_path, site+'/'+group)
+    (tmp_path / name).write_text('site,case_id,label\n青原,A01,0\n西岭,A01,1\n青原,A02,1\n', encoding='utf-8')
+    (tmp_path / '西岭' / 'labels.csv').write_text('case_id,label\nA02,0\n', encoding='utf-8')
+    d, cases = collect(tmp_path, saved)
+    assert d['centerLevel'] == 1 and d['centerEvidenceGroups'] == 3
+    assert d['tableCount'] == 2
+    assert cases['西岭/A01']['tableValues'] == ['1']
+    assert cases['青原/A01']['tableValues'] == ['0']
+    assert cases['西岭/A02']['tableValues'] == ['0']
+    assert cases['西岭/A03']['center'] == '西岭'
+    assert 'tableValues' not in cases['西岭/A03']
+    for override in ({'centerLevel': 0}, {'labelLevel': 1}, {'splitLevel': 1}):
+        d, cases = collect(tmp_path, saved, **override)
+        assert d['tableCount'] == 1 and not d.get('centerEvidenceGroups')
+        assert not cases['西岭/A03'].get('center')
+
+
+def test_unknown_site_requires_direct_evidence_for_each_folder(tmp_path):
+    for key in ('一部/P01', '一部/P02', '二部/P01', '二部/P02'):
+        row(tmp_path, key)
+    # The second site is listed on a missing row only.
+    (tmp_path/'expected.csv').write_text('center,case_id,label\n一部,P01,1\n一部,P02,0\n二部,P001,1\n', encoding='utf-8')
+    (tmp_path/'二部'/'labels.csv').write_text('case_id,label\nP02,1\n', encoding='utf-8')
+    d, cases = collect(tmp_path)
+    assert not d.get('centerLevel') and d['tableCount'] == 1
+    assert 'center' not in cases['二部/P02'] and 'tableValues' not in cases['二部/P02']
+
+
+@pytest.mark.parametrize('saved', [False, True])
+def test_conflicting_patient_ids_cannot_make_another_match_look_unique(tmp_path, saved, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / 'tests'))
+    import pydicom
+    from dsh_dicom_fixture import write_series
+
+    for n, folder in enumerate(('中心甲/P01', '中心乙/P02', '中心甲/P03'), 1):
+        stack = tmp_path / folder / ('1.2.34.' + str(n))
+        write_series(stack, str(n), 'CT', shifted=False)
+        changed = [stack / 'slice1.dcm'] if n == 1 else list(stack.glob('*.dcm')) if n == 3 else []
+        for path in changed:
+            ds = pydicom.dcmread(path)
+            ds.PatientID = 'MIXED' if n == 1 else 'OTHER'
+            ds.save_as(path)
+    table = tmp_path / 'labels.csv'
+    table.write_text('PatientID,label\nLOCAL_PATIENT_ONLY,1\nOTHER,0\n', encoding='utf-8')
+    d, cases = collect(tmp_path, saved)
+    assert cases['中心甲/P01']['identityConflict']
+    assert 'tableValues' not in cases['中心乙/P02']
+    assert cases['中心甲/P03']['tableValues'] == ['0']
+    assert d['unmatchedTableRows'] == 1
+    assert 'MIXED' not in str(cases)
+    table.write_text('center,PatientID,label\n中心乙,LOCAL_PATIENT_ONLY,1\n', encoding='utf-8')
+    d, cases = collect(tmp_path, saved)
+    assert cases['中心乙/P02']['tableValues'] == ['1']
+    assert d['unmatchedTableRows'] == 0

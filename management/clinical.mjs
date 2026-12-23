@@ -2,13 +2,13 @@
 // runs on the host only. No cell, note, ID or identifying path is a tool result.
 import {ensure,hash} from './sources.mjs'
 import {validImage,validPair} from '../research-checks.mjs'
+import {received,has} from '../filter-workflow.mjs'
 
 const clean=(text,max)=>typeof text==='string' && text.length<=max && !/[\p{C}\u2028\u2029]/u.test(text)
 const blank=()=>({labels:{},primary:{},reviews:{},roles:{}})
 const key=(id,item)=>hash([id,item])
 const fieldKey=(c,field)=>key(c.id,field.toLowerCase())
 const matches=(r,field)=>r.fields.findIndex(name=>name.toLowerCase()===field.toLowerCase())
-const received=c=>!c.absent && !c.issues.some(i=>i.code==='unclassified')
 const verified=(c,i)=>c.masks.filter(m=>validPair(c,i,m))
 const anchors=d=>new Map(d.index.files.filter(f=>f.status==='active'||f.status==='result')
   .map(f=>[f.logical,hash([f.source,f.path,f.sha256])]))
@@ -87,7 +87,7 @@ export function clinicalDetail(b,p) {
       const edit=clinical.labels[fieldKey(c,field)]
       const evidence=originals(c,field)
       const values=new Set(evidence.map(r=>r.value).filter(v=>v!=null))
-      return {field,value:c.tableValues?.[j]??null,conflict:!!c.labelConflicts?.includes(field),evidence,
+      return {field,binary:b.data.binaryFields?.[j]!==false,value:c.tableValues?.[j]??null,conflict:!!c.labelConflicts?.includes(field),evidence,
         original:values.size===1?[...values][0]:null,
         ...(edit?{manual:{value:edit.value,note:edit.note,at:edit.at,stale:!!edit.stale}}:{})}
     }),
@@ -189,7 +189,7 @@ function labelIssues(c,fields) {
   c.issues=c.issues.filter(i=>!['missing_label','label_conflict'].includes(i.code))
   if(c.labelConflicts?.length)c.issues.push({code:'label_conflict',message:'多份表格取值冲突，暂不采用：'+c.labelConflicts.join('、')})
   const missing=fields.filter((f,i)=>!c.tableLabels[i] && !c.labelConflicts?.includes(f))
-  if(missing.length)c.issues.push({code:'missing_label',message:'病例标签未填写：'+missing.join('、')})
+  if(missing.length && !has(c,'unmatched_table'))c.issues.push({code:'missing_label',message:'病例标签未填写：'+missing.join('、')})
 }
 
 // Call once on a fresh scan, after replaying manual image/Mask pairings.

@@ -25,7 +25,7 @@ const digest = value => typeof value==='string' && /^[a-f0-9]{64}$/.test(value)
 // the digests off the wire, including in legacy scan responses.
 export function preparePreviews(scan) {
   const previews=new Map(), reviews=new Map()
-  const cases=scan.cases.map(({reviewSource,...c})=>{
+  const cases=scan.cases.map(({reviewSource,conflictPatientKeys,...c})=>{
     if(reviewSource) reviews.set(c.id,reviewSource)
     const local=new Map()
     const images=c.images.map(({stackKey,dicomKey,...image})=>{
@@ -107,7 +107,7 @@ function directoryForCase(c,layout) {
     return value
   }
   const name = sources[0]?.[0]
-  if (!name || !c.id.startsWith(name+'/') || !c.id.slice(name.length+1)) return ''
+  if (!name || name===c.center || !c.id.startsWith(name+'/') || !c.id.slice(name.length+1)) return ''
   // A visit under a patient and a train/site split are not class labels.
   if (/^(?:ses|session|visit|tp|timepoint)[-_]?[a-z0-9]+$/i.test(c.id.split('/')[1])) return ''
   if (/^(?:center|centre|site|hospital|institution|中心|医院|院区|批次)|^(?:train(?:ing)?|test(?:ing)?|val(?:idation)?|dev|eval|训练集?|验证集?|测试集?|影像|图像|标注|分割|mask[s]?|labels?|image[s]?|dicom|nifti|roi[s]?|scans?)(?:[-_ ]?\d+)?$/i.test(name)) return ''
@@ -280,7 +280,7 @@ function summarize(b) {
   for(const [i,name] of labels.entries()) {
     if(name && labels.indexOf(name)===labels.lastIndexOf(name)) {
       fieldCoverage[name]=b.rows.filter(row=>row.tableLabels?.[i]).length
-      receivedFieldCoverage[name]=b.rows.filter(row=>received(row) && !has(row,'unmatched_table') && row.tableLabels?.[i]).length
+      receivedFieldCoverage[name]=b.rows.filter(row=>received(row) && row.tableLabels?.[i]).length
     }
   }
   if(Object.keys(fieldCoverage).length)Object.assign(r,{fieldCoverage,receivedFieldCoverage})
