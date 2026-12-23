@@ -702,7 +702,7 @@
           <div className="rd-basis">
             <b>归组依据</b>
             <p>{cfg.layout?layoutText(cfg.layout):'依据目录和文件名分组'}。{d.expectedCount!=null&&'已对照应收名单。'}</p>
-            {!!d.clinical?.centerEvidenceGroups&&<p>首层目录与病例表中心列、完整编号交叉核对，{d.clinical.centerEvidenceGroups} 组直接吻合，覆盖全部中心。其他组按所在中心目录归属，不补填标签。</p>}
+            {!!d.clinical?.centerEvidenceGroups&&<p>中心目录与根目录病例表的中心列、完整编号交叉核对，{d.clinical.centerEvidenceGroups} 组直接吻合，涉及 {d.clinical.centerEvidenceSites} 个中心。没有表格记录的病例不自动补填标签。</p>}
             {!!cfg.layout?.splitOrder?.length&&<p>已确认划分　{cfg.layout.splitOrder.map((key,i)=>[cfg.splitFolders?.[i],splitNames[key]].filter(Boolean).join(' → ')).join('、')}。</p>}
             {!!t.dicomSeries&&<p>PatientID 用于核对编号，检查按 DICOM 检查标识区分。不同来源的重号需复核。患者编号仅在本机显示。</p>}
             <p>目录与命名提供线索，影像与标注需核对内容、空间和来源。已人工指定 {Object.keys(d.manual||{}).length} 份。</p>

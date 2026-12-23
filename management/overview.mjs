@@ -1,7 +1,7 @@
 import {imagingType,seriesName,inventoryImage} from '../research-checks.mjs'
 import {received,labeled,status} from '../filter-workflow.mjs'
 
-export const clinicalFields=['attentionGroups','centerCount','centerUnknownGroups','centerEvidenceGroups','centerDirectoryLevel','manualLabelGroups','reviewedGroups','needsPrimaryGroups',
+export const clinicalFields=['attentionGroups','centerCount','centerUnknownGroups','centerEvidenceGroups','centerEvidenceSites','centerDirectoryLevel','manualLabelGroups','reviewedGroups','needsPrimaryGroups',
   'primaryGroups','confirmedRoleMasks','staleClinicalGroups','effectiveLabelGroups','clinicalTables','sourceRows','sourceRowsMatchedToReceived','sourceRowsWithoutReceived','unmatchedTableRows','rootTables','nestedTables','csvTables','xlsxTables']
 export const centerFields=['position','groups','images','masks','completeLabels','paired','reviewed','ct','mr']
 
@@ -65,13 +65,22 @@ function tableCounts(data) {
   // Count rows across all sources before filtering. Several tables can
   // corroborate a single case. A roster row is not proof of a delivery.
   let sourceRowsMatchedToReceived=0, sourceRowsWithoutReceived=data.unmatchedTableRows??0
+  const sites=new Set()
+  let supported=0
   for(const c of data.cases) {
     const n=c.tableSources?.length??0
-    if(received(c))sourceRowsMatchedToReceived+=n
-    else sourceRowsWithoutReceived+=n
+    if(!received(c)){sourceRowsWithoutReceived+=n;continue}
+    sourceRowsMatchedToReceived+=n
+    // Only an independent root table with an explicit site and exact case
+    // key corroborates the directory. A nested table inherits its scope.
+    if(data.centerLevel && c.center && c.tableSources?.some(t=>t.basis==='center' && t.path && !t.path.includes('/'))) {
+      supported++
+      sites.add(c.center)
+    }
   }
   // Older saved views do not establish table format or location.
-  return {centerDirectoryLevel:data.centerLevel??0,centerEvidenceGroups:data.centerEvidenceGroups??0,
+  return {centerDirectoryLevel:data.centerLevel??0,
+    ...(supported?{centerEvidenceGroups:supported,centerEvidenceSites:sites.size}:{}),
     clinicalTables:data.tableCount??0,unmatchedTableRows:data.unmatchedTableRows??0,
     ...(formats?{sourceRows:sourceRowsMatchedToReceived+sourceRowsWithoutReceived,
       sourceRowsMatchedToReceived,sourceRowsWithoutReceived,rootTables:data.tableCount-formats.nested,nestedTables:formats.nested,
