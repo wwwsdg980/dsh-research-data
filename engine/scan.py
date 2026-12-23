@@ -40,7 +40,7 @@ def _apple_double(path, length):
              and 0 < int.from_bytes(data[24:26], 'big') <= (length - 26) // 12))
 
 
-def _paths(root, counts, manifest=None, digest=None, empty=None, sidecars=None):
+def _paths(root, counts, manifest=None, digest=None, empty=None, sidecars=None, tables=None):
     stack = [root]
     while stack:
         folder = stack.pop()
@@ -63,6 +63,12 @@ def _paths(root, counts, manifest=None, digest=None, empty=None, sidecars=None):
                 stack.append(path)
             elif stat.S_ISREG(meta.st_mode):
                 name = path.name.lower()
+                if (tables is not None and name.endswith((".csv", ".xlsx"))
+                        and not name.startswith((".", "~$")) and meta.st_size <= 5 * 1024**2):
+                    rel = path.relative_to(root).as_posix()
+                    if "/" not in rel or (rel.count("/") <= 10 and path.stem.casefold() in {
+                            "labels", "label", "标签", "分组", "结局", "病例表"}):
+                        tables.append(rel)
                 fmt = ""
                 if name.endswith(NIFTI_SUFFIX):
                     fmt = "NIfTI"
@@ -103,13 +109,13 @@ def _paths(root, counts, manifest=None, digest=None, empty=None, sidecars=None):
                     counts["ignored"] += 1
 
 
-def _inventory(root, manifest=None, *, fingerprint=False, empty=None, sidecars=None):
+def _inventory(root, manifest=None, *, fingerprint=False, empty=None, sidecars=None, tables=None):
     if isinstance(root, VirtualRoot):
         from source_index import inventory
         return inventory(root, empty, sidecars)
     counts = Counter()
     digest = hashlib.sha256() if fingerprint else None
-    files = list(_paths(root, counts, manifest, digest, empty, sidecars))
+    files = list(_paths(root, counts, manifest, digest, empty, sidecars, tables))
     if digest is not None:
         digest.update(f'blocked:{counts["blocked"]}'.encode())
     return files, counts, digest.hexdigest() if digest is not None else None
@@ -122,14 +128,22 @@ def _companions(sidecars, counts):
                          "folders": len(dirs), "other": counts["sidecars"]}}
 
 
-def probe_layout(root):
+def probe_layout(root, table_hints=False):
     empty, sidecars = set(), {}
-    files, counts, fingerprint = _inventory(check_root(root), fingerprint=True, empty=empty, sidecars=sidecars)
+    tables = []
+    files, counts, fingerprint = _inventory(check_root(root), fingerprint=True, empty=empty, sidecars=sidecars, tables=tables)
     return {'files': [{'path': rel, 'format': fmt, **({'zeroByte': True} if rel in empty else {})}
                       for rel, fmt in files] + [{'path': rel, 'format': fmt, 'sidecar': True}
                                                for rel, fmt in sidecars.items()],
             **(_companions(sidecars, counts) if sidecars else {}),
+            **({'tables': table_counts(tables)} if tables and table_hints else {}),
             'blocked': counts['blocked'], 'layoutHash': fingerprint}
+
+
+def table_counts(tables):
+    return {'csv': sum(f.lower().endswith('.csv') for f in tables),
+            'xlsx': sum(f.lower().endswith('.xlsx') for f in tables),
+            'nested': sum('/' in f for f in tables)}
 
 
 def _series_rows(root, paths, problems, case, local_identity, rules):
@@ -594,7 +608,7 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra, *, des
 
 def scan(root: Path, required: list[str], mask_for: str, expected: list[str] | None = None,
          choices: dict | None = None, manifest=None, layout=None, expected_layout_hash=None, progress=None,
-         reviewable=False, local_identity=False, case_cache=None, replay_layout=False, record_evidence=False):
+         reviewable=False, local_identity=False, case_cache=None, replay_layout=False, record_evidence=False, tables=None):
     root = check_root(root)
     required = list(dict.fromkeys(s.strip().upper() for s in required if s.strip()))
     mask_for = mask_for.strip().upper()
@@ -608,7 +622,8 @@ def scan(root: Path, required: list[str], mask_for: str, expected: list[str] | N
     rules = Layout(layout) if layout is not None else None
     groups, used, descriptors = defaultdict(list), set(), {}
     empty, sidecars = set(), {}
-    files, counts, fingerprint = _inventory(root, manifest, fingerprint=record_evidence or expected_layout_hash is not None,
+    files, counts, fingerprint = _inventory(root, manifest, tables=tables,
+                                             fingerprint=record_evidence or expected_layout_hash is not None,
                                              empty=empty, sidecars=sidecars)
     if expected_layout_hash is not None and expected_layout_hash != fingerprint:
         raise ValueError("影像目录已变化，请重新探查后再整理。")

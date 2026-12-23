@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from copy import deepcopy
+from clinical_tables import site_scope, site_tables
 import threading
 
 from cli import _TableEvidence, _match_csv, discover_table, read_roster
@@ -37,24 +38,25 @@ def cached_reviewer(review, root, groups, cache, layout, required, mask_for):
     return evaluate
 
 
-def _tables(root, arg, notes):
+def _tables(folders, sources, arg, notes):
     tables = []
     expected = set()
     roster = False
-    index = arg['sourceIndex']
     column = arg.get('labelColumn') or ''
-    for n, source in enumerate(index['sources']):
+    for n, source in enumerate(sources):
         if source['kind'] == 'result':
             continue
-        folder = root.sources[source['id']]
-        fallback, evidence = [], _TableEvidence()
+        folder = folders[source['id']]
+        fallback, evidence = [], _TableEvidence(scoped=True)
         name = arg.get('manifest') if n == 0 else ''
         if name:
             ids, fields, _ = read_roster(folder, name, column, evidence=evidence)
             is_roster = True
-        else:
+        elif arg.get('discover', True) or n:
             name, is_roster, ids, fields, _ = discover_table(folder, column if not n else '', notes,
                                                             fallback=fallback, evidence=evidence)
+        else:
+            continue
         if is_roster:
             roster = True
             expected.update(ids)
@@ -63,14 +65,30 @@ def _tables(root, arg, notes):
     return tables, sorted(expected) if roster else None
 
 
-def _join(root, data, tables, expected, files):
+def _join(folders, sources, data, tables, expected, files, arg):
+    prefixes = site_scope(data, arg.get('layout'))
+    if prefixes and arg.get('discover', True) and not arg.get('manifest'):
+        for sid, prefix, filename in site_tables(data, prefixes, {s['id']: s for s in sources}, files):
+            folder = folders[sid]
+            evidence = _TableEvidence(scoped=True, prefix=prefix)
+            try:
+                path = member(folder, filename)
+                _, labels, _ = read_roster(path.parent, path.name, automatic=True, evidence=evidence)
+            except (OSError, ValueError):
+                data['warnings'].append('有中心病例表无法核对，请检查中心、编号和表头。')
+                continue
+            if labels:
+                tables.append((sid, folder, filename, labels, evidence, []))
     fields, names, matched, conflicts = [], [], defaultdict(dict), set()
+    cells = defaultdict(list)
+    ids = {r['id'] for r in data['cases']}
+    unmatched = 0
     columns, origins, nonbinary = {}, defaultdict(list), set()
     notes = data['warnings']
     members = {(f['source'], f['path']): f for f in files if f['format'] == 'table'}
     for sid, folder, name, labels, evidence, fallback in tables:
         if fallback:
-            name, labels, _, evidence = _match_csv(folder, fallback, data['cases'], notes)
+            name, labels, _, evidence = _match_csv(folder, fallback, data['cases'], notes, scoped=True)
         if not name:
             continue
         ref = members.get((sid, name))
@@ -88,8 +106,14 @@ def _join(root, data, tables, expected, files):
                 columns[k] = field
                 fields.append(field)
         for key, values in evidence.values.items():
+            if key not in ids:
+                unmatched += 1
+                continue
             row = matched[key]
-            origins[key].append(dict(source=sid, path=name))
+            origin = dict(source=sid, path=name, row=evidence.lines[key], sheet=evidence.sheet,
+                          key=evidence.id_column, basis='center' if evidence.prefix else 'id')
+            origins[key].append(origin)
+            cells[key].append(dict(**origin, fields=labels, values=values))
             for field, value in zip(labels, values):
                 col = columns[field.casefold()]
                 if value is not None and value not in ('0', '1'):
@@ -99,7 +123,10 @@ def _join(root, data, tables, expected, files):
                 if value is not None:
                     row[col] = value
 
-    data.update(manifestName=names[0] if names else '', isRoster=expected is not None,
+    if unmatched:
+        notes.append(f'有 {unmatched} 行病例表未匹配到完整的病例编号，未按同名或尾号合并。')
+    data.update(tableCount=len(names), unmatchedTableRows=unmatched,
+                manifestName=names[0] if names else '', isRoster=expected is not None,
                 expectedCount=len(expected) if expected is not None else None,
                 labelFields=fields, labelCount=0, binaryFields=[f not in nonbinary for f in fields])
     roster = set(expected or [])
@@ -112,6 +139,7 @@ def _join(root, data, tables, expected, files):
         if key not in matched:
             continue
         case['tableSources'] = origins[key]
+        case['cellEvidence'] = cells[key]
         if not fields:
             continue
         data['labelCount'] += 1
@@ -130,14 +158,38 @@ def _join(root, data, tables, expected, files):
 
 def dataset_scan(root, arg, progress):
     notes = []
-    tables, expected = _tables(root, arg, notes)
+    sources = arg['sourceIndex']['sources']
+    tables, expected = _tables(root.sources, sources, arg, notes)
     cache = dict(previous=arg.get('reuse', {}), checked={}, reused=0, caseByFile={})
     data = scan(root, arg.get('required', []), arg.get('maskFor', ''), expected,
                 layout=arg.get('layout'), progress=progress, reviewable=True,
                 local_identity=True, case_cache=cache, replay_layout=arg.get('replayLayout') is True)
     data['warnings'].extend(notes)
-    _join(root, data, tables, expected, arg['sourceIndex']['files'])
+    _join(root.sources, sources, data, tables, expected, arg['sourceIndex']['files'], arg)
     data['cache'] = cache['checked']
     data['reused'] = cache['reused']
     data['caseByFile'] = cache['caseByFile']
+    return data
+
+
+def local_scan(root, arg, progress):
+    """The ephemeral report and a subsequent save must interpret the same cells."""
+    folders, sources = {'local': root}, [{'id': 'local', 'kind': 'base'}]
+    notes, names = [], []
+    tables, expected = _tables(folders, sources, arg, notes)
+    manifest = tables[0][2] if tables else ''
+    data = scan(root, arg.get('required', []), arg.get('maskFor', ''), expected,
+                choices=arg.get('choices') or {}, manifest=manifest, layout=arg.get('layout'),
+                expected_layout_hash=arg.get('expectedLayoutHash'), progress=progress,
+                reviewable=arg.get('reviewable') is True, local_identity=True,
+                record_evidence=True, tables=names)
+    data['warnings'].extend(notes)
+    if manifest:
+        names.append(manifest)
+    files = [dict(source='local', path=p, format='table', stamp=file_stamp(member(root, p)))
+             for p in sorted(names)]
+    _join(folders, sources, data, tables, expected, files, arg)
+    data['tableStamps'] = [[f['path'], f['stamp']] for f in files]
+    if data['labelFields'] and any(c.get('identityConflict') and c.get('tableLabels') for c in data['cases']):
+        data['warnings'].append("部分标签仅按清单编号匹配，组内患者身份仍有冲突，请勿据此认定患者归属。")
     return data

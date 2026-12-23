@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from scan import probe_layout, review_group, scan
 from preview import preview, review_preview
 from ra_core import check_root, ensure_unlinked, file_stamp, member
+from clinical_tables import scope_columns, scoped_key
 
 ROSTER_ID_COLUMNS = ('case_id', '研究编号', '病例编号', 'id')
 ID_COLUMNS = ROSTER_ID_COLUMNS + ('patient_id',)
@@ -30,6 +31,10 @@ class _TableEvidence:
     id_column: str = ''
     stamp: list = field(default_factory=list)
     values: dict = field(default_factory=dict)
+    scoped: bool = False
+    prefix: str = ''
+    sheet: str = ''
+    lines: dict = field(default_factory=dict)
 
     def binary_columns(self, fields):
         indices = []
@@ -117,6 +122,9 @@ def read_roster(root, name, label_column='', *, automatic=False, evidence=None, 
             raise ValueError("没有标准标签列。")
         if evidence is not None:
             evidence.id_column = header[col]
+            evidence.sheet = book.worksheets[0].title if book is not None else ''
+        scoped = evidence is not None and evidence.scoped
+        columns = scope_columns(header) if scoped else (None, None)
         seen, ids, present = set(), [], {}
         for i, row in enumerate(rows, 2):
             if i > 10001:
@@ -129,6 +137,8 @@ def read_roster(root, name, label_column='', *, automatic=False, evidence=None, 
             key = str(v).strip() if v is not None else ''
             if not key or len(key) > 128 or not key.isprintable():
                 raise ValueError(f"名单第 {i} 行的编号为空或不规范。")
+            if scoped:
+                key = scoped_key(key, row, columns, evidence.prefix)
             if key in seen:
                 raise ValueError(f"名单第 {i} 行有重复编号。请使用每次检查唯一的编号。")
             seen.add(key)
@@ -140,6 +150,7 @@ def read_roster(root, name, label_column='', *, automatic=False, evidence=None, 
             present[key] = [v is not None for v in cells]
             if evidence is not None:
                 evidence.values[key] = cells
+                evidence.lines[key] = i
         if not ids:
             raise ValueError("名单没有可用的编号。")
         return ids, [fields[j] for j in indices], present
@@ -208,7 +219,7 @@ def discover_table(root, column, notes, *, fallback=None, evidence=None):
         return empty
 
 
-def _match_csv(root, names, cases, notes):
+def _match_csv(root, names, cases, notes, *, scoped=False):
     """A root CSV may annotate exact existing group IDs, never create expected groups."""
     empty = ('', [], {}, None)
     # This attaches to the inventory group, not a person inferred from a DICOM
@@ -220,7 +231,7 @@ def _match_csv(root, names, cases, notes):
     assigned = {}
     checks = []
     for name in names:
-        evidence = _TableEvidence()
+        evidence = _TableEvidence(scoped=scoped)
         try:
             ids, fields, present = read_roster(root, name, automatic=True, candidate=True, evidence=evidence)
         except (OSError, ValueError):
@@ -277,7 +288,7 @@ def run(arg, progress=None):
     if isinstance(root, Path) and (not root.is_dir() or root.parent == root):
         raise ValueError("请选择具体的数据文件夹。")
     if arg['op'] == 'layout':
-        return probe_layout(root)
+        return probe_layout(root, arg.get('tableHints') is True)
     if arg['op'] == 'review':
         return review_group(root, arg)
     if arg['op'] == 'reviewPreview':
@@ -286,6 +297,9 @@ def run(arg, progress=None):
         return preview(root, arg['image'], arg.get('mask') or '', arg.get('index'),
                        arg.get('reviewOffset'), layout=arg.get('layout'),
                        stack_key=arg.get('stackKey'), dicom_key=arg.get('dicomKey'))
+    if arg.get('recordEvidence') is True and arg.get('localIdentity') is True:
+        from dataset_scan import local_scan
+        return local_scan(root, arg, progress)
     name, column = arg.get('manifest') or '', arg.get('labelColumn', '')
     notes = []
     fallback = []

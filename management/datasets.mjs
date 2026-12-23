@@ -192,6 +192,11 @@ export function createDatasets({engine,safeRoot,assemble,restore,folder}) {
     ensure(!b.layoutHash || b.layoutHash===inventory0.evidence[0].layoutHash,'盘点后目录已变化，请重新盘点后保存。')
     const table=inventory0.files.find(f=>f.format==='table'&&normalized(f.path)===normalized(b.config.manifest))
     ensure(!b.tableStamp || JSON.stringify(b.tableStamp)===JSON.stringify(table?.stamp),'盘点后病例表已变化，请重新盘点后保存。')
+    if(b.tableStamps) {
+      const tables=new Map(inventory0.files.filter(f=>f.format==='table').map(f=>[normalized(f.path),f.stamp]))
+      ensure(tables.size===b.tableStamps.length && b.tableStamps.every(([f,stamp])=>
+        JSON.stringify(tables.get(normalized(f)))===JSON.stringify(stamp)),'盘点后病例表已变化，请重新盘点后保存。')
+    }
     const d={id:randomUUID(),name:nameOf(p.name,b.config.title),version:0,createdAt:now(),
       index:resolveIndex([first],inventory0),rules:b.rules,layout:b.config.layout,
       cohorts:[],snapshots:[],decisions:{},resolutions:{},layers:[]}
@@ -301,7 +306,10 @@ export function createDatasets({engine,safeRoot,assemble,restore,folder}) {
     probe:async(b,signal)=>{
       available(b)
       await unchanged(b.dataset,signal)
-      return {layoutHash:b.layoutHash,files:profileFiles(b.dataset.index)}
+      const tables=b.dataset.index.files.filter(f=>f.format==='table')
+      const csv=tables.filter(f=>f.path.toLowerCase().endsWith('.csv')).length
+      return {layoutHash:b.layoutHash,files:profileFiles(b.dataset.index),
+        tables:{csv,xlsx:tables.length-csv,nested:tables.filter(f=>f.path.includes('/')).length}}
     },
     review:async(b,signal)=>{
       await unchanged(b.dataset,signal)

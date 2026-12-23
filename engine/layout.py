@@ -65,7 +65,7 @@ class Layout:
     def __init__(self, spec):
         if not isinstance(spec, dict) or set(spec) - {
             'caseLevel', 'labelLevel', 'sequenceLevel', 'splitLevel', 'aliases', 'maskTokens',
-            'phaseRules', 'roleRules', 'pendingLevel'
+            'phaseRules', 'roleRules', 'pendingLevel', 'centerLevel'
         }:
             raise ValueError("目录整理规则无效。")
         self.case = _level(spec, 'caseLevel', -1)
@@ -76,6 +76,10 @@ class Layout:
         self.label = _level(spec, 'labelLevel')
         split = _level(spec, 'splitLevel')
         self.split = split
+        self.center = _level(spec, 'centerLevel')
+        if self.center and (self.center in (self.label, split)
+                            or 0 < self.case <= self.center or 0 < self.sequence <= self.center):
+            raise ValueError("中心层应位于病例层之前，不能与标签、数据划分重合。")
         if split and (split == self.label or (self.case > 0 and split >= self.case)
                       or (self.sequence and split >= self.sequence)):
             raise ValueError("数据划分应在病例层之前，与分组标签分开。")
@@ -107,7 +111,7 @@ class Layout:
         for rule in _corrections(spec, 'phaseRules', fields):
             scope = _scope(rule)
             level, folder = scope
-            if ('phase' not in rule or level in (self.case, self.label, split)
+            if ('phase' not in rule or level in (self.case, self.label, self.center, split)
                     or (self.case > 0 and level < self.case)
                     or folder.casefold() in PHASES or TIMEPOINT.fullmatch(folder)
                     or self._role_dir(folder) or scope in self.phases):

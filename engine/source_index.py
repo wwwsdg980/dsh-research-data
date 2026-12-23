@@ -5,9 +5,8 @@ from collections import Counter
 import hashlib
 import json
 from pathlib import Path
-import stat
 
-from ra_core import check_root, ensure_unlinked, file_stamp, member, VirtualRoot
+from ra_core import check_root, file_stamp, member, VirtualRoot
 from scan import _inventory
 
 
@@ -45,22 +44,15 @@ def source_index(arg, progress=None):
         source = s['id']
         root = roots[source]
         sides = {}
-        items, counts, fingerprint = _inventory(root, fingerprint=True, sidecars=sides)
+        tables = []
+        items, counts, fingerprint = _inventory(root, fingerprint=True, sidecars=sides, tables=tables)
         evidence.append(dict(source=source, layoutHash=fingerprint, blocked=counts['blocked'],
                              sidecars=counts['sidecars'], ignored=counts['ignored']))
         if s['kind'] == 'result':
             items = [(p, f) for p, f in items if f == 'NIfTI']
         else:
             items.extend(sides.items())
-            for table in sorted(root.iterdir()):
-                if table.suffix.casefold() not in ('.csv', '.xlsx') or table.name.startswith(('.', '~$')):
-                    continue
-                try:
-                    info = ensure_unlinked(table)
-                except (ValueError, OSError):
-                    continue
-                if stat.S_ISREG(info.st_mode) and info.st_size <= 5 * 1024**2:
-                    items.append((table.name, 'table'))
+            items.extend((p, 'table') for p in tables)
         for rel, fmt in sorted(items):
             inventory.append((source, rel, fmt, rel in sides))
     records = []

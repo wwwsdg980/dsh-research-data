@@ -56,7 +56,7 @@ for (const [hint,words] of [
 ]) for (const word of words.split(' ')) hints.set(word,hint)
 for (const word of possibleMasks.keys()) hints.set(word,'mask')
 
-const site = /^(?:center|centre|site|hospital|institution|中心|医院|院区)/
+const site = /^(?:center|centre|site|hospital|institution|中心|医院|院区)|(?:医院|院区|中心)$/
 // Keep the same ID and visit boundaries as engine/ra_core.py. Visit dates
 // are projected as TIME only, never as a literal date or an extra case.
 const time = /^(?:(?:session|ses|visit|tp|timepoint)[-_]?[a-z0-9]+|(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]))$/

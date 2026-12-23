@@ -618,11 +618,12 @@ export function registerTools(ctx, manager, turns) {
   register('organize_imaging_data',
     '依据 probe_imaging_layout 返回的结构和用户要求执行一次只读整理，在右栏显示病例、标签、模态、Mask 和异常。' +
     '新目录默认按实际资料盘点。除非用户明确指定，省略 required、maskFor、manifest、labelColumn，不能把文件中出现的序列或标注当成必需标准。' +
-    '示例 SITE/HGG/CASE/T2_MASK.nii 对应 caseLevel=3、labelLevel=2、sequenceLevel=0。' +
+    '示例 SITE/HGG/CASE/T2_MASK.nii 对应 centerLevel=1、caseLevel=3、labelLevel=2、sequenceLevel=0。' +
     '同一目录重新解释时省略的检查要求和名单沿用原设置。仅用户要求取消课题检查时传 clearRequirements=true。临时筛选请用 filter_imaging_data。' +
     '仅在用户明确纠正时传 phaseRules 或 roleRules。未改项省略；撤销最近一次结构或用途纠正传 undoCorrection=true。此工具不接受路径、代码或正则。规则变化请重新探查。',
     {layoutId:{type:'string',description:'本会话探查返回的一次性编号，15 分钟内有效。'},
       caseLevel:level('病例目录序号，从根目录下的 1 开始。下级还有未解释的子目录时必须先填 0 自动分组。-1 取 NIfTI 文件名中的编号前缀。',-1),
+      centerLevel:level('医院、中心或院区目录层级，从 1 开始。SITE 是中心线索，中心不是疾病标签。含义不清时询问。显式 0 解除中心划分。'),
       splitLevel:level('训练、验证、测试数据划分所在层级，与病例分组标签分开。0 清除划分。'),
       splitOrder:{type:'array',items:{type:'string',enum:Object.keys(splitNames)},minItems:2,maxItems:3,uniqueItems:true,
         description:'仅用户明确确认非标准划分目录顺序时，按右栏目录顺序填写。标准命名省略。'},

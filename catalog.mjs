@@ -109,6 +109,7 @@ function directoryForCase(c,layout) {
   // A visit under a patient and a train/site split are not class labels.
   if (/^(?:ses|session|visit|tp|timepoint)[-_]?[a-z0-9]+$/i.test(c.id.split('/')[1])) return ''
   if (/^(?:center|centre|site|hospital|institution|中心|医院|院区|批次)|^(?:train(?:ing)?|test(?:ing)?|val(?:idation)?|dev|eval|训练集?|验证集?|测试集?|影像|图像|标注|分割|mask[s]?|labels?|image[s]?|dicom|nifti|roi[s]?|scans?)(?:[-_ ]?\d+)?$/i.test(name)) return ''
+  if (/(?:医院|院区|中心)$/.test(name)) return ''
   if (known.has(name.toUpperCase()) || /^(?:case|patient|sub(?:ject)?)[-_]?\d+$/i.test(name)) return ''
   if (sources.some(parts=>parts.length<2 || parts[0]!==name)) return ''
   return name
@@ -420,7 +421,7 @@ export function createCatalog(engine, safeRoot, demo,options={}) {
       check(await safeRoot(root)===root,'目录已改变，请重新选择。')
       const current=batches.get(sessionId)
       const previous=current?.root===root ? current : undefined
-      const snapshot=previous?.dataset ? await datasets.probe(previous,signal):await engine.run({op:'layout',root},signal)
+      const snapshot=previous?.dataset ? await datasets.probe(previous,signal):await engine.run({op:'layout',root,tableHints:true},signal)
       signal?.throwIfAborted()
       const draft=createDraft(root,snapshot,previous?.config.layout,previous?.layoutHash)
       if (drafts.size>=8) drafts.delete(drafts.keys().next().value)
@@ -483,7 +484,7 @@ export function createCatalog(engine, safeRoot, demo,options={}) {
       signal?.throwIfAborted()
       check(await safeRoot(root) === root, '目录已改变，请重新选择。')
       const layout=execution?.layout
-      const {inventoryHash,tableStamp,...scanResult} = await engine.run({op:'scan',root,required,maskFor,manifest,labelColumn,reviewable:true,localIdentity:true,discover:!manifest,recordEvidence:true,
+      const {inventoryHash,tableStamp,tableStamps,...scanResult} = await engine.run({op:'scan',root,required,maskFor,manifest,labelColumn,reviewable:true,localIdentity:true,discover:!manifest,recordEvidence:true,
         ...(layout?{layout:engineLayout(layout),expectedLayoutHash:execution.expectedLayoutHash}:{})},signal,
         ({done,total})=>{
           if(Number.isSafeInteger(done)&&Number.isSafeInteger(total)&&total>0&&done>=0&&done<=total)
@@ -493,7 +494,7 @@ export function createCatalog(engine, safeRoot, demo,options={}) {
       signal?.throwIfAborted()
       const config={source:isDemo?'demo':'local',title:isDemo?'内置合成示例':path.basename(root),
         required,maskFor,manifest:scanResult.manifestName||manifest,labelColumn,...(layout?{layout}:{})}
-      const b=assemble({root,raw:scanResult,config,groups:execution?.groups,layoutHash:execution?.expectedLayoutHash??inventoryHash,tableStamp,
+      const b=assemble({root,raw:scanResult,config,groups:execution?.groups,layoutHash:execution?.expectedLayoutHash??inventoryHash,tableStamp,tableStamps,
         history:execution?.history,rules:{required,maskFor,manifest,labelColumn}})
       if(previous) await restore(b,previous,signal)
       signal?.throwIfAborted()
@@ -579,7 +580,7 @@ export function createCatalog(engine, safeRoot, demo,options={}) {
     check(row,'清单已更新，请重新选择。')
     return row
   }
-  function panelRow(b,row) {
+  function panelRow(b,{cellEvidence,...row}) {
     const binary=b.data.binaryFields
     // Keep source values in the saved record for the downstream manifest.
     // The pane only needs filled/blank and full-column binary values.

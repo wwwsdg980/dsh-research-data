@@ -43,7 +43,7 @@ export const correctionsSchema=object({
 export const profileSchema = object({
   layoutId:{type:'string'},...ints(['files','nifti','dicom','blocked',...Object.keys(extras)]),
   corrections:correctionsSchema,correctionsChanged:{type:'boolean'},
-  sidecars:object(ints(sidecarKeys)),
+  sidecars:object(ints(sidecarKeys)),tables:object(ints(['csv','xlsx','nested'])),
   levels:list(ints([...levelKeys,...relationKeys])),patterns:list({pattern:{type:'string'},count:{type:'integer'}}),
   tokens:list({code:codeField,hint:{type:'string'},concept:conceptField,...ints(tokenKeys),
     phaseFiles:list({phase:{type:'string',enum:acquisitionPhases},count:{type:'integer'}})})
@@ -107,6 +107,7 @@ export function publicProfile(p) {
     corrections:projectCorrections(p.corrections,codes),correctionsChanged,
     ...numeric({...extras,...p},Object.keys(extras)),
     sidecars:numeric({nifti:0,dicom:0,folders:0,other:0,...p.sidecars},sidecarKeys),
+    ...(p.tables?{tables:numeric(p.tables,['csv','xlsx','nested'])}:{}),
     levels:p.levels.map(projectLevel),
     patterns:p.patterns.map(({pattern,count})=>{
       check(typeof pattern==='string'&&pattern.length<=160&&/\.(nii|dcm)$/.test(pattern)&&positive(count))
@@ -125,7 +126,7 @@ export function createDraft(root, snapshot,previousLayout,previousHash) {
   const correctionsChanged=previousHash!==undefined && previousHash!==snapshot.layoutHash &&
     !!(previousLayout?.phaseRules?.length || previousLayout?.roleRules?.length)
   const corrections=publicCorrections(correctionsChanged ? undefined : {dictionary},previousLayout)
-  const data=publicProfile({...profile,emptyDicom,emptyNifti,sidecars:snapshot.sidecars,corrections,correctionsChanged,
+  const data=publicProfile({...profile,emptyDicom,emptyNifti,tables:snapshot.tables,sidecars:snapshot.sidecars,corrections,correctionsChanged,
     layoutId:randomUUID(),blocked:snapshot.blocked||0})
   // Keep a complete private directory vocabulary for scope checks. The
   // model-facing profile deliberately samples only a few common patterns.
@@ -277,12 +278,20 @@ export function compileLayout(draft, args, previousLayout,previousHash) {
       ({code:currentCode(term,modality),modality})),
     maskCodes=(previousLayout?.maskTokens??[]).map(term=>currentCode(term,'mask'))}=args
   const available=n=>Number.isInteger(n)&&n>0&&draft.data.levels.some(l=>l.level===n)
+  const siteLayers=draft.data.levels.filter(l=>l.files===draft.data.files && l.siteHints===l.files &&
+    (caseLevel>0 ? l.level<caseLevel : !l.directFiles) && l.level!==splitLevel && l.level!==labelLevel)
+  const oldCenter=previousLayout?.centerLevel
+  const centerLevel=args.centerLevel??(oldCenter && [splitLevel,labelLevel].includes(oldCenter) ? 0 :
+    oldCenter??(siteLayers.length===1?siteLayers[0].level:0))
+  check((centerLevel===0||available(centerLevel)) && (!centerLevel ||
+    (centerLevel!==splitLevel && centerLevel!==labelLevel && (caseLevel<=0 || centerLevel<caseLevel)
+      && (!sequenceLevel || centerLevel<sequenceLevel))),'中心层应位于病例层之前，不能同时作为分组、序列或划分。')
   const changed=previousHash!==undefined && previousHash!==draft.hash
   const oldPhases=previousLayout?.phaseRules??[], oldRoles=previousLayout?.roleRules??[]
   const phaseRules=scopedRules(draft,args.phaseRules,oldPhases,'phase',changed)
   const roleRules=scopedRules(draft,args.roleRules,oldRoles,'role',changed)
   for (const rule of phaseRules) {
-    check(rule.level>caseLevel && ![labelLevel,splitLevel].includes(rule.level),
+    check(rule.level>caseLevel && ![centerLevel,labelLevel,splitLevel].includes(rule.level),
       '期相目录应在病例层之下，与标签和划分层分开。')
   }
   // Editing a phase definition must not silently transfer an old decision
@@ -350,6 +359,7 @@ export function compileLayout(draft, args, previousLayout,previousHash) {
     '同一文件名词已用于整批标注。请先核对全局标注词，仅保留需要的范围。')
   const pendingLevel=pendingBranch(draft,caseLevel,sequenceLevel,phaseRules)
   return {caseLevel,labelLevel,sequenceLevel,...(splitLevel?{splitLevel}:{}),
+    ...(centerLevel || args.centerLevel===0 || previousLayout?.centerLevel===0 ? {centerLevel}:{}),
     ...(pendingLevel?{pendingLevel}:{}),
     ...(splitOrder.length?{splitOrder:[...splitOrder]}:{}),
     ...(phaseRules.length?{phaseRules}:{}),...(roleRules.length?{roleRules}:{}),
