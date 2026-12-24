@@ -19,7 +19,24 @@ const savedView=b=>({data:b.data,reviews:[...b.reviews],previews:serialPreviews(
 const counts=b=>({total:b.data.cases.length,shown:b.rows.length,received:b.data.cases.filter(c=>!c.absent).length,
   files:b.data.fileCount,usable:b.totals.usableImageGroups,paired:b.totals.confirmedPairGroups})
 const managedSources=d=>d.index.sources
-const profileFiles=index=>baseFiles(index).map(f=>({path:f.logical,format:f.format,zeroByte:f.stamp[0]==='0',sidecar:f.sidecar}))
+// Mirror the worker's compact probe when a saved dataset is reopened or
+// reinterpreted. Only discovery is weighted; the index retains every file.
+function profileFiles(index) {
+  const files=baseFiles(index), rows=[], bins=new Map()
+  const compact=files.reduce((n,f)=>n+(f.format==='DICOM'&&!f.sidecar?1:0),0)>=4096
+  for(const f of files) {
+    const row={path:f.logical,format:f.format,zeroByte:f.stamp[0]==='0',sidecar:f.sidecar}
+    if(compact && row.format==='DICOM' && !f.sidecar) {
+      const slot=Number(row.zeroByte)+'/'+row.path.slice(0,row.path.lastIndexOf('/')+1)
+      const prior=bins.get(slot)
+      if(prior){prior.instances++;continue}
+      row.instances=1
+      bins.set(slot,row)
+    }
+    rows.push(row)
+  }
+  return rows
+}
 const scope=d=>({root:managedSources(d)[0].root,layoutHash:d.index.treeHash,rules:d.rules,dataset:d})
 const findNamed=(items,p)=>items.find(v=>p.id?v.id===p.id:normalized(v.name)===normalized(nameOf(p.name)))
 const ready=b=>ensure(!b?.outdated,'数据集已由其他会话更新，请重新打开。')
@@ -135,7 +152,7 @@ export function createDatasets({engine,safeRoot,assemble,restore,folder,adapter,
     const affected=new Set(d.layers.filter(l=>l.caseId===caseId).map(l=>l.path))
     const canScope=d.index.files.some(f=>f.caseId===caseId && f.status==='active')
     const prior=canScope?{files:d.index.files.filter(f=>f.caseId!==caseId && f.format!=='table' &&
-      !affected.has(f.logical)).map(({source,path,stamp,sha256})=>({source,path,stamp,sha256}))}:undefined
+      !affected.has(f.logical)).map(({source,path,stamp,sha256,sidecar})=>({source,path,stamp,sha256,sidecar}))}:undefined
     const current=await inventory(managedSources(d),prior,signal,progress,!canScope)
     ensure(current.treeHash===d.index.treeHash,'来源文件已变化，请重新比较更新。')
   }

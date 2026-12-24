@@ -14,49 +14,49 @@ from functools import partial
 from pathlib import Path, PurePosixPath
 from collections import Counter, defaultdict
 import stat
+from time import monotonic
 import warnings
 import numpy as np
 
 from clinical_tables import CLINICAL_NAMES, SITE_LABELS, patient_reference
-from ra_core import (NIFTI_SUFFIX, TIMEPOINT, VirtualRoot, VolumeLimitError, check_grid, check_root, crop_offset,
+from ra_core import (NIFTI_SUFFIX, TIMEPOINT, VirtualRoot, VolumeLimitError, apple_double, check_grid, check_root,
+                     check_unlinked_stat, crop_offset,
                      describe, ensure_unlinked, folder_series_identity, labels_of, load_volume, member,
                      series_scope)
 from review_pool import review_cases
-from dicom_stack import ViewError, digest, header as _dicom, make_stack
+from dicom_stack import CompanionFile, ViewError, digest, header as _dicom, make_stack
 from dicom_overlay import bind_mask
 from preflight import (assess_pixels, binary_fingerprint, candidate_name, check_large_candidate,
-                       label_intent, tag_phase)
+                       inspect_large_mask, label_intent, tag_phase)
 from layout import Layout, series_case
+from annotation_names import annotate
+from numbered_layers import check_numbered_layer, finish_numbered_layers
 
 
-def _apple_double(path, length):
-    # A magic number alone could be a corrupt image. Validate the version
-    # and directory bounds for less obvious (renamed) AppleDouble companions.
-    with path.open("rb") as stream:
-        data = stream.read(26)
-    if data[:4] != b"\x00\x05\x16\x07":
-        return False
-    return (path.name.startswith("._") or
-            (len(data) == 26 and int.from_bytes(data[4:8], 'big') in (65536, 131072)
-             and 0 < int.from_bytes(data[24:26], 'big') <= (length - 26) // 12))
-
-
-def _paths(root, counts, manifest=None, digest=None, empty=None, sidecars=None, tables=None):
+def _paths(root, counts, manifest=None, digest=None, empty=None, sidecars=None, tables=None, notify=None):
     stack = [root]
+    last = monotonic()
     while stack:
         folder = stack.pop()
         try:
             ensure_unlinked(folder)
             with os.scandir(folder) as files:
-                paths = sorted(Path(entry.path) for entry in files)
+                entries = sorted((Path(e.path), e) for e in files)
         except (OSError, ValueError):
             counts["blocked"] += 1
             continue
-        for path in paths:
+        for path, entry in entries:
+            if notify and monotonic() - last >= 1:
+                notify(0, 0, phase='inventory', files=counts['DICOM'] + counts['NIfTI'],
+                       emptyFiles=len(empty or ()))
+                last = monotonic()
             if manifest and path == root / manifest:
                 continue
             try:
-                meta = ensure_unlinked(path)
+                # Windows already returned size, mtime and reparse attributes
+                # with the directory page. No per-slice lstat during discovery.
+                # Actual opens still re-resolve all components through member().
+                meta = check_unlinked_stat(entry.stat(follow_symlinks=False))
             except (ValueError, OSError):
                 counts["blocked"] += 1
                 continue
@@ -76,19 +76,25 @@ def _paths(root, counts, manifest=None, digest=None, empty=None, sidecars=None, 
                     fmt = "DICOM"
                 elif not path.suffix and meta.st_size >= 132:
                     try:
-                        with path.open("rb") as f:
+                        with member(root, path.relative_to(root).as_posix()).open("rb") as f:
                             f.seek(128)
                             if f.read(4) == b"DICM":
                                 fmt = "DICOM"
-                    except OSError:
+                    except (OSError, ValueError):
                         counts["blocked"] += 1
                 if fmt or name.startswith("._"):
                     rel = path.relative_to(root).as_posix()
-                    try:
-                        companion = meta.st_size >= 4 and _apple_double(path, meta.st_size)
-                    except OSError:
-                        counts["blocked"] += 1
-                        continue
+                    # A normal DICOM instance (128-byte preamble + DICM)
+                    # gets its companion check at the first full header read.
+                    # Placeholders stay in the inventory without being opened.
+                    companion = False
+                    if meta.st_size >= 4 and (fmt != "DICOM" or meta.st_size < 132 or name.startswith("._")):
+                        try:
+                            with member(root, rel).open('rb') as stream:
+                                companion = apple_double(path.name, meta.st_size, stream.read(26))
+                        except (OSError, ValueError):
+                            counts["blocked"] += 1
+                            continue
                     if companion:
                         if name.startswith("._"):
                             counts["sidecars"] += 1
@@ -109,13 +115,13 @@ def _paths(root, counts, manifest=None, digest=None, empty=None, sidecars=None, 
                     counts["ignored"] += 1
 
 
-def _inventory(root, manifest=None, *, fingerprint=False, empty=None, sidecars=None, tables=None):
+def _inventory(root, manifest=None, *, fingerprint=False, empty=None, sidecars=None, tables=None, notify=None):
     if isinstance(root, VirtualRoot):
         from source_index import inventory
         return inventory(root, empty, sidecars)
     counts = Counter()
     digest = hashlib.sha256() if fingerprint else None
-    files = list(_paths(root, counts, manifest, digest, empty, sidecars, tables))
+    files = list(_paths(root, counts, manifest, digest, empty, sidecars, tables, notify))
     if digest is not None:
         digest.update(f'blocked:{counts["blocked"]}'.encode())
     return files, counts, digest.hexdigest() if digest is not None else None
@@ -128,13 +134,35 @@ def _companions(sidecars, counts):
                          "folders": len(dirs), "other": counts["sidecars"]}}
 
 
-def probe_layout(root, table_hints=False):
+def _probe_rows(files, empty, compact):
+    """Instance numbers cannot identify cases. Weight repeated DICOM folders
+    only on the private worker-to-host leg. The inventory hash still includes
+    every actual filename, size and nanosecond timestamp in order.
+    """
+    bins = {}
+    for rel, fmt in files:
+        zero = rel in empty
+        row = {'path': rel, 'format': fmt}
+        if zero:
+            row['zeroByte'] = True
+        if compact and fmt == 'DICOM':
+            slot = rel.rpartition('/')[0], zero
+            if slot in bins:
+                bins[slot]['instances'] += 1
+                continue
+            row['instances'] = 1
+            bins[slot] = row
+        yield row
+
+
+def probe_layout(root, table_hints=False, *, compact=False, notify=None):
     empty, sidecars = set(), {}
     tables = []
-    files, counts, fingerprint = _inventory(check_root(root), fingerprint=True, empty=empty, sidecars=sidecars, tables=tables)
-    return {'files': [{'path': rel, 'format': fmt, **({'zeroByte': True} if rel in empty else {})}
-                      for rel, fmt in files] + [{'path': rel, 'format': fmt, 'sidecar': True}
-                                               for rel, fmt in sidecars.items()],
+    files, counts, fingerprint = _inventory(check_root(root), fingerprint=True, empty=empty, sidecars=sidecars,
+                                              tables=tables, notify=notify)
+    rows = list(_probe_rows(files, empty, compact and counts['DICOM'] >= 4096))
+    rows.extend({'path': rel, 'format': fmt, 'sidecar': True} for rel, fmt in sidecars.items())
+    return {'files': rows,
             **(_companions(sidecars, counts) if sidecars else {}),
             **({'tables': table_counts(tables)} if tables and table_hints else {}),
             'blocked': counts['blocked'], 'layoutHash': fingerprint}
@@ -146,11 +174,13 @@ def table_counts(tables):
             'nested': sum('/' in f for f in tables)}
 
 
-def _series_rows(root, paths, problems, case, local_identity, rules):
+def _series_rows(root, paths, problems, case, local_identity, rules, empty_folders=None):
     """Read each nonempty header, bound pending I/O, and aggregate errors per case."""
     def read(rel):
         try:
             return _dicom(member(root, rel))
+        except CompanionFile:
+            return CompanionFile
         except ImportError as exc:
             raise ValueError("缺少 DICOM 依赖 pydicom，请先安装 requirements.txt。") from exc
         except Exception:
@@ -162,14 +192,19 @@ def _series_rows(root, paths, problems, case, local_identity, rules):
     phases = defaultdict(set)
     study_dates = defaultdict(set)
     conflicts = set()
+    incomplete = Counter(empty_folders or {})
     with warnings.catch_warnings(), ThreadPoolExecutor(max_workers=6) as pool:
         warnings.simplefilter("ignore")
         for start in range(0, len(paths), 256):
             batch = paths[start:start+256]
             results = pool.map(read, batch) if len(batch) >= 8 else map(read, batch)
             for rel, result in zip(batch, results):
+                if result is CompanionFile:
+                    case.setdefault("_companions", []).append(rel)
+                    continue
                 if result is None:
                     problems["invalidDicom"] += 1
+                    incomplete[rel.rpartition('/')[0]] += 1
                     continue
                 uid, mod, number, description, identity, plane = result
                 observations[uid].add(identity)
@@ -220,13 +255,13 @@ def _series_rows(root, paths, problems, case, local_identity, rules):
         else:
             patient, issuer, study = next(iter(observations[uid]))
             if len(study_dates[study]) > 1:
-                row["seriesConflict"] = True
-                conflict_reason = "同一检查的日期不一致，请核对来源。"
+                row["studyDateConflict"] = True
+                conflict_reason = "同一检查的日期不一致，请核对来源。可逐套查看，不作为同次检查配对。"
             elif study and not case.get("identityConflict"):
                 row["studyKey"] = digest(str(root), issuer, patient, study)
         if row.get("phaseConflict"):
             _issue(case, "phase_conflict", "DICOM 目录或各切片的期相描述冲突，请核对。", row["path"])
-        elif row.get("seriesConflict"):
+        elif row.get("seriesConflict") or row.get("studyDateConflict"):
             _issue(case, "invalid_dicom", conflict_reason, row["path"])
         row["previewable"] = False
         try:
@@ -246,9 +281,18 @@ def _series_rows(root, paths, problems, case, local_identity, rules):
             row["previewIssue"] = str(exc)
         except Exception:
             row["previewIssue"] = "无法验证序列几何信息。"
-        row["usable"] = bool(row["previewable"] and not row["previewIssue"] and not row.get("unavailableCount")
-                             and not row.get("phaseConflict") and not row.get("seriesConflict")
-                             and not case.get("identityConflict"))
+        # A missing end slice can leave a perfectly regular grid. Only
+        # associate a placeholder with a series if the UID folder agrees.
+        directory = series_scope(row['path']) if incomplete else None
+        if directory and directory.name == uid and incomplete[directory.as_posix()]:
+            row['unreadableMembers'] = incomplete[directory.as_posix()]
+            row['previewIssue'] = row.get('previewIssue') or '序列目录含零字节或不可读的切片，仅预览其余切片。'
+        intact = bool(row["previewable"] and not row["previewIssue"] and not row.get("unavailableCount")
+                      and not row.get("phaseConflict") and not row.get("seriesConflict")
+                      and not case.get("identityConflict"))
+        row["usable"] = intact and not row.get("studyDateConflict")
+        if intact and row.get("studyDateConflict"):
+            row["isolatedPreview"] = True
         if uid not in conflicts and (row["previewIssue"] or row.get("unavailableCount")):
             _issue(case, "invalid_dicom", row["previewIssue"] or "部分切片像素不完整，仅预览其余切片。", row["path"])
     # Keep the header identity local even when localIdentity is off. An explicit
@@ -281,11 +325,13 @@ def _dicom_overlay(root, row, cid, rules, local_series):
     image, stack, patient = source
     if (row.get("phase") and image.get("phase") and row["phase"] != image["phase"]):
         return False
-    if not rules.dicom_compatible(rel, cid, stack.frames[0][1].study_date if stack else '',
-                                 patient if stack else ''):
+    if (image.get('studyDateConflict') or rules.role(rel) == 'roi_code' or
+            not rules.dicom_compatible(rel, cid, stack.frames[0][1].study_date if stack else '',
+                                       patient if stack else '')):
+        check_numbered_layer(root, row, image, stack, patient, rules, cid)
         return False
     row["dicomFolderHint"] = image["path"]
-    if not stack:
+    if not stack or image.get('unreadableMembers'):
         row["dicomReason"] = image.get("previewIssue")
     elif row["modality"] and row["modality"] != image["modality"]:
         row["dicomReason"] = "标注与影像模态冲突。"
@@ -357,6 +403,8 @@ def review_group(root, arg):
         case = _review(root, cid, entries, arg['required'], arg['maskFor'], choices, used, extra,
                        descriptors=descriptors, empty=set(snapshot['empty']), rules=rules,
                        local_identity=arg.get('localIdentity') is True)
+    finish_numbered_layers([case], snapshot.get('dicomTrials', {}))
+    case.pop('_companions', None)
     if choices.keys() != used or any(m.get("manual") and m["image"] not in m["eligible"]
                                      for m in case["masks"]):
         raise ValueError("人工配对的标注或影像不可用，请重新盘点。")
@@ -383,8 +431,11 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra, *, des
     names, volumes, dicom_paths, scopes = {}, {}, [], {}
     binary = {}
     problems = {"emptyDicom": 0, "emptyNifti": 0, "invalidDicom": 0}
+    empty_folders = Counter()
     for rel, fmt in sorted(entries):
         if empty and rel in empty:
+            if fmt == "DICOM":
+                empty_folders[rel.rpartition('/')[0]] += 1
             problems["emptyDicom" if fmt == "DICOM" else "emptyNifti"] += 1
             continue
         if fmt == "DICOM":
@@ -400,7 +451,10 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra, *, des
         else:
             row = {"path": rel, "format": fmt, "modality": mod, "shape": [], "spacing": []}
             case["images"].append(row)
-        if pairing.role(rel):
+        role = pairing.role(rel)
+        if role == 'roi_code':
+            row["roiCode"] = PurePosixPath(rel).name.split('_', 1)[0]
+        elif role:
             row["roleConfirmed"] = True
         if not is_mask:
             candidate_name(row)
@@ -421,11 +475,24 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra, *, des
                 if is_mask:
                     row["labels"] = labels_of(pixels)
                     row["nonzero"] = int(np.count_nonzero(pixels))
+                    annotate(row, vol)
                     if not row["labels"]:
                         row["state"] = "empty"
                         _issue(case, "empty_mask", f"{rel}：标注无前景，请确认是否为预期阴性。", rel)
                 else:
                     assess_pixels(row, pixels)
+                    if vol.names and not row.get('roleConfirmed'):
+                        # A valid table can describe a multi-class candidate.
+                        # Require all actual foreground values to be named.
+                        try:
+                            values = labels_of(pixels)
+                        except ValueError:
+                            values = []
+                        if values and set(values) <= vol.names.keys():
+                            row.update(maskCandidate=True, candidateBasis="header",
+                                       candidateLabels=values, candidateNonzero=int(np.count_nonzero(pixels)))
+                    if row.get('maskCandidate'):
+                        annotate(row, vol)
                     if not row.get("maskCandidate") and not np.any(pixels):
                         row["emptyImage"] = True
                         _issue(case, "invalid_image", f"{rel}：影像像素全零，未作为底图配对。", rel)
@@ -434,6 +501,23 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra, *, des
                 del pixels
         except VolumeLimitError as exc:
             row["headerReadable"] = True
+            if is_mask and row.get("roiCode"):
+                try:
+                    vol, labels, count = inspect_large_mask(member(root, rel))
+                    row.update(vol.metadata(), labels=labels, nonzero=count, streamChecked=True)
+                    annotate(row, vol)
+                    if not labels:
+                        row["state"] = "empty"
+                        _issue(case, "empty_mask", "标注没有非零值，需核对。", rel)
+                    # Only the series-local numbered-layer check may use this
+                    # bounded result. Do not add a full NIfTI review grant.
+                    continue
+                except VolumeLimitError:
+                    pass
+                except (ValueError, OSError):
+                    row["state"] = "invalid"
+                    _issue(case, "invalid_mask", "分块读取标注失败，请核对像素、标签值或来源。", rel)
+                    continue
             row["overLimit"] = True
             if is_mask:
                 row["state"] = "limit"
@@ -448,6 +532,9 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra, *, des
                 row["state"] = "invalid"
             _issue(case, "invalid_mask" if is_mask else "invalid_image",
                    f"{rel}：{'标注' if is_mask else '影像'}读取或校验失败。{exc}", rel)
+    for layer in [*case['masks'], *(i for i in case['images'] if i.get('maskCandidate'))]:
+        if 'annotationName' not in layer:
+            annotate(layer)
     # A named sequence can itself be a renamed copy of a binary annotation.
     # Compare foreground and verified geometry within the same pairing scope.
     label_copies = defaultdict(list)
@@ -468,7 +555,7 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra, *, des
             break
     local_series = {}
     if dicom_paths:
-        series, conflicts, stacks, patient = _series_rows(root, dicom_paths, problems, case, local_identity, pairing)
+        series, conflicts, stacks, patient = _series_rows(root, dicom_paths, problems, case, local_identity, pairing, empty_folders)
         case["images"].extend(series)
         if conflicts:
             _issue(case, "invalid_dicom", f"{len(conflicts)} 套序列的 UID 与目录名或模态信息不一致，请复核。")
@@ -612,7 +699,7 @@ def _review(root, cid, entries, required, mask_for, choices, used, extra, *, des
 
 def scan(root: Path, required: list[str], mask_for: str, expected: list[str] | None = None,
          choices: dict | None = None, manifest=None, layout=None, expected_layout_hash=None, progress=None,
-         reviewable=False, local_identity=False, case_cache=None, replay_layout=False, record_evidence=False, tables=None):
+         reviewable=False, local_identity=False, case_cache=None, replay_layout=False, record_evidence=False, tables=None, notify=None):
     root = check_root(root)
     required = list(dict.fromkeys(s.strip().upper() for s in required if s.strip()))
     mask_for = mask_for.strip().upper()
@@ -628,7 +715,7 @@ def scan(root: Path, required: list[str], mask_for: str, expected: list[str] | N
     empty, sidecars = set(), {}
     files, counts, fingerprint = _inventory(root, manifest, tables=tables,
                                              fingerprint=record_evidence or expected_layout_hash is not None,
-                                             empty=empty, sidecars=sidecars)
+                                             empty=empty, sidecars=sidecars, notify=notify)
     if expected_layout_hash is not None and expected_layout_hash != fingerprint:
         raise ValueError("影像目录已变化，请重新探查后再整理。")
     # A stored scope can temporarily have no members after a withdrawal.
@@ -687,6 +774,15 @@ def scan(root: Path, required: list[str], mask_for: str, expected: list[str] | N
             if not v or v.startswith(("/", "\\")) or ":" in v or ".." in v.split("/"):
                 raise ValueError("应收编号无效，请使用相对研究编号。")
             ids.add(v)
+    if notify:
+        zero_groups = partial_groups = 0
+        if empty:
+            for entries in groups.values():
+                zeros = sum(p in empty for p, _ in entries)
+                zero_groups += bool(zeros and zeros == len(entries))
+                partial_groups += bool(zeros and zeros < len(entries))
+        notify(0, len(ids), phase='checking', files=len(files), emptyFiles=len(empty),
+               zeroOnlyGroups=zero_groups, partialZeroGroups=partial_groups)
     # A digest taken only after pixel reads could authorize a replacement file.
     # Only groups with both NIfTI roles can yield manual candidates.
     before = {}
@@ -704,8 +800,13 @@ def scan(root: Path, required: list[str], mask_for: str, expected: list[str] | N
         reviewer = cached_reviewer(reviewer, root, groups, case_cache, layout, required, mask_for)
     cases = review_cases(root, ids, groups, required, mask_for, choices, used, extra,
                          reviewer, _new_case, _issue, progress)
+    finish_numbered_layers(cases)
     for item in cases:
         cid = item["id"]
+        for rel in item.pop("_companions", ()):
+            sidecars[rel] = 'DICOM'
+            excluded[cid]['DICOM'] += 1
+            counts['DICOM'] -= 1
         if cid in excluded:
             count = sum(excluded[cid].values())
             item.update(sidecarCount=count, sidecarNifti=excluded[cid]["NIfTI"],
@@ -721,6 +822,10 @@ def scan(root: Path, required: list[str], mask_for: str, expected: list[str] | N
             item["reviewSource"] = {"id": cid, "entries": entries, "digest": before[cid],
                                     "candidates": candidates,
                                     "empty": [p for p, _ in entries if p in empty]}
+            trials = {m['path']: m['dicomKey'] for m in item['masks'] if m.get('dicomTrial') or
+                      (m.get('roiCode') and m.get('dicomImage'))}
+            if trials:
+                item["reviewSource"]["dicomTrials"] = trials
         group = PurePosixPath(cid).parent.name.upper()
         if group in ("HGG", "LGG"):
             item["folderGroup"] = group

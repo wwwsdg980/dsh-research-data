@@ -38,7 +38,7 @@
       function accept(sessionId,status){
         const previous=reports.get(sessionId)
         if(previous?.revision===status?.revision){
-          if(previous?.progress?.done!==status?.progress?.done){
+          if(JSON.stringify(previous?.progress)!==JSON.stringify(status?.progress)){
             reports.set(sessionId,status)
             for(const update of listeners)update()
           }

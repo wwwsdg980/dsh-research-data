@@ -187,6 +187,7 @@
       return <section className="rd-manage box rd-layer">
         <div className="between"><h2>{l.caseId||'未匹配病例'}</h2><b>{resultState[l.state]}</b></div>
         <div>{l.originalPath}<small>{l.method} · {l.modelVersion} · {formatTime(l.createdAt)}</small></div>
+        <AnnotationNames layer={l}/>
         {l.taskId&&<p className="note">输入来自版本 {l.taskVersion} · 任务 {l.taskId.slice(0,8)}</p>}
         {l.reason&&<p className="hint">{l.reason}</p>}
         {l.needsRecheck&&<p className="hint">来源已变化，上次对应关系不再生效。</p>}
@@ -211,7 +212,7 @@
     function ResultPanel({data,busy,run,preview,targetResult}){
       const d=data.dataset
       const [id,choose]=state(targetResult),[q,type]=state('')
-      const rows=d.layers.filter(l=>[l.caseId,l.originalPath,l.method].join(' ').toLowerCase().includes(q.trim().toLowerCase()))
+      const rows=d.layers.filter(l=>[l.caseId,l.originalPath,l.method,namedValues(l)].join(' ').toLowerCase().includes(q.trim().toLowerCase()))
       const target=rows.find(l=>l.id===id)||rows.find(l=>l.state==='pending')||rows[0]
       return <>
         <section className="box rd-manage">

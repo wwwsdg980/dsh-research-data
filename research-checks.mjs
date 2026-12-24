@@ -43,7 +43,7 @@ const phases = ['arterial','venous']
 const overlapEvidence={mixed:'患者编号与另一组病例目录相同',patient:'患者编号相同',folder:'病例目录编号相同',study:'检查 UID 相同',series:'序列 UID 相同'}
 const containsBoth = set => phases.every(p=>set.has(p))
 export function validPair(c,i,m) {
-  if(!i || !m || !validImage(i) || c.absent || c.sourceConflict || c.identityConflict || c.issues.some(x=>x.code==='unclassified')) return false
+  if(!i || !m || m.dicomTrial || !validImage(i) || c.absent || c.sourceConflict || c.identityConflict || c.issues.some(x=>x.code==='unclassified')) return false
   if(!m.labels?.length || m.nonzero===0 || m.overLimit || m.phaseConflict ||
       (m.phase && i.phase && m.phase!==i.phase) || (m.studyKey && i.studyKey && m.studyKey!==i.studyKey)) return false
   return i.format==='DICOM' ? m.state==='dicom' && m.dicomImage===i.path : m.state==='ok' && m.image===i.path

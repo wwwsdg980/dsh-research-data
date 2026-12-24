@@ -68,6 +68,7 @@ export async function inspectResults(engine,record,data,signal) {
       layer.secondary=native
       if(native)continue
       const mask={path:layer.path,originalPath:layer.originalPath,labels:layer.labels,nonzero:layer.nonzero,shape:layer.shape,spacing:layer.spacing,
+        annotationName:layer.annotationName,nameSource:layer.nameSource,labelNames:layer.labelNames,
         modality:im.modality,phase:im.phase,studyKey:im.studyKey,eligible:[],external:layer.id,
         state:im.format==='DICOM'?'dicom':'ok',
         ...(im.format==='DICOM'?{image:'',dicomImage:im.path,dicomKey:links.find(l=>l.image===im.path).dicomKey}:{image:im.path})}

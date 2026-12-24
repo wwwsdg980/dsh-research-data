@@ -13,9 +13,9 @@ import {phaseNames,splitNames,researchFields,sidecarFields,imagingTypes} from '.
 export const toolInject = ['tools', 'workingDirectory', 'workspaceRegistry']
 const demo = fileURLToPath(new URL('./demo-data', import.meta.url))
 const issues = ['reviewed','unreviewed','needs_primary','manual_label','clinical_changed','label_conflict','missing_modality', 'missing_mask', 'absent_case', 'extra_case', 'no_mask',
-  'empty_mask', 'invalid_mask', 'invalid_image', 'invalid_dicom', 'zero_byte', 'zero_only', 'volume_limit', 'grid_mismatch',
+  'empty_mask', 'invalid_mask', 'invalid_image', 'invalid_dicom', 'zero_byte', 'zero_only', 'partial_zero', 'volume_limit', 'grid_mismatch',
   'unmatched_mask', 'ambiguous_mask', 'multiple_images', 'multiple_masks',
-  'unknown_modality', 'unclassified', 'dicom_inventory', 'dicom_overlay', 'dicom_candidate', 'missing_label', 'has_label', 'has_mask',
+  'unknown_modality', 'unclassified', 'dicom_inventory', 'dicom_overlay', 'dicom_candidate', 'dicom_review', 'dicom_preview', 'dicom_date_conflict', 'missing_label', 'has_label', 'has_mask',
   'complete_modalities','mask_foreground','usable_mask','missing_observed','duplicate_source_id','crop_candidate',
   'has_directory_label','missing_directory_label','mask_candidate','unknown_role','identity_conflict','sidecar','split_overlap','unmatched_table',
   'usable_image','verified_pair','repeated_patient','pending_study']
@@ -158,7 +158,7 @@ const filterParams = {
     description:'要求已核对病例表中的各字段有填写值，例如 ["结局"] 或 ["outcome"]。按值比较用 labelEquals。'},
   status: {type:'string', enum:statuses, description:'全部、未见异常、有缺项、待复核对应 all、pass、miss、review。'},
   folderGroup: {type:'string', enum:folderGroups, description:'按上级目录来源筛选，可叠加其他条件。不能据此判定病理分级。'},
-  issue: {type:'string', enum:issues, description:'zero_byte 含零字节文件，empty_mask 标注无前景，invalid_dicom 序列头异常，dicom_inventory 有可清点的 DICOM 序列，dicom_overlay 有几何匹配的 DICOM 和 Mask。has_mask 有标注，no_mask 有影像但无任何标注，missing_mask 缺指定标注，absent_case 名单中整例未收。has_label 和 missing_label 优先查病例表，未指定表格列时查目录标签。has_directory_label、missing_directory_label 专查目录标签。'},
+  issue: {type:'string', enum:issues, description:'zero_byte 含零字节文件，zero_only 全为空，partial_zero 只查部分为空的组，usable_image 有核对通过的底图。empty_mask 标注无前景，invalid_dicom 序列头异常，dicom_inventory 有可清点的 DICOM 序列，dicom_overlay 有几何匹配的 DICOM 和 Mask，dicom_preview 可阅片，dicom_date_conflict 检查日期冲突，dicom_review 编号或日期待核、可试叠加但不计入配对。has_mask 有标注，no_mask 有影像但无任何标注，missing_mask 缺指定标注，absent_case 名单中整例未收。has_label 和 missing_label 优先查病例表，未指定表格列时查目录标签。has_directory_label、missing_directory_label 专查目录标签。'},
   modality: {type:'string', enum:modalities, description:'筛选缺少该必需序列的病例，仅与 missing_modality 搭配。'},
   query: {type:'string', description:'用户已明确给出的研究编号或编号片段。'},
   refine: {type:'boolean', description:'兼容旧调用，true 追加，false 从整批替换。优先使用 action。'}
@@ -265,17 +265,33 @@ export function filterRules(args,params=filterParams) {
 
 // Literal selectors may only refer to user text. Programmatic callers are
 // also checked against the one-time, session-local layout by compileLayout.
+// Only the user's statement about this prefix may change its meaning.
+// A different prefix's explanation or a question elsewhere is not evidence.
+function confirmedRoiPrefix(text,word) {
+  if(typeof word!=='string'||!/^[a-z]\d{1,2}$/i.test(word))return false
+  const code=word.toLowerCase()
+  const clauses=text.normalize('NFKC').toLowerCase()
+    .replace(/([a-z]\d{1,2})\s*,\s*(?=[a-z]\d{1,2}(?![a-z0-9]))/g,'$1、')
+    .split(/(?<=[?。;!\n])|,(?=\s*(?:[a-z]\d|不是\s*[a-z]\d))/)
+    .filter(s=>s.match(/[a-z0-9]+/g)?.includes(code))
+    .map(s=>s.replace(/(?:不是|并非|非)\s*(?:患者|病人|病例|病历)(?:编?号|id)?/g,''))
+  return clauses.some(s=>/标注|病灶|掩膜|分割|勾画|mask|roi/.test(s)&&/编号|编码|序号|前缀|代码|id\b/.test(s)) &&
+    !clauses.some(s=>/不确定|是否|可能是|暂不确认|先别|不要把|不是|并非|[?]|(?:患者|病人|病例|病历)\s*(?:编?号|id)/.test(s))
+}
+
 function checkScope(args,turn) {
   const text=turn?.text?.replace(turn.target??'','')
-  if(!text)return
   const roles=args.roleRules??[]
+  for(const r of roles)if(r?.role==='roi_code')
+    check(confirmedRoiPrefix(text??'',r.word),'请先让用户明确说明具体的标注编号前缀，不能根据文件名猜测。')
+  if(!text)return
   for(const r of [...roles,...(args.phaseRules??[])]) {
     for (const literal of [r?.word,r?.folder]) if(literal!==undefined)
       check(typeof literal==='string' && text.toLowerCase().includes(literal.toLowerCase()),'请只使用本轮用户明确写出的目录名或文件名词，或用本次摘要中的唯一候选。')
   }
   // An inventory request alone is not consent to resolve pending roles.
   if(!args.maskCodes?.length && !roles.some(r=>r?.role!=='auto'))return
-  check(/标注|掩膜|分割|勾画|底图|原图|影像用途|作[为]?影像|确认|算作|当成|就是|是的|同意|mask|\broi\b/i.test(text),
+  check(/标注|病灶|掩膜|分割|勾画|底图|原图|影像用途|作[为]?影像|确认|算作|当成|就是|是的|同意|mask|\broi\b/i.test(text),
     '尚未确认文件用途。请先保留候选，核实后再指定。')
   const phaseHints={arterial:/动脉|arterial/i,venous:/(?<!门)静脉|venous/i,plain:/平扫|plain/i,
     portal:/门脉|门静脉|portal/i,delayed:/延迟|delayed/i}
@@ -292,7 +308,8 @@ const counts = ['total', 'shown', 'pass', 'miss', 'review']
 const optionalCounts = [...clinicalFields,...datasetFields,...researchFields,...sidecarFields,'files', 'received', 'completeModalities', 'unclassified', 'images','directoryLabels','directoryClasses','manualCount',
   'dicomSeries','dicomFiles','dicomCases','emptyDicom','emptyNifti','zeroByteCases','zeroOnlyCases','invalidDicom','invalidDicomCases',
   'dicomPreviewableSeries','dicomOverlayMasks','dicomOverlayCases','overLimitMasks','overLimitImages','overLimitCases',
-  'dicomCandidateOverlays','dicomCandidateGroups',
+  'dicomCandidateOverlays','dicomCandidateGroups','dicomReviewMasks','dicomReviewGroups','dicomDateReviewMasks',
+  'dicomPreviewableGroups','dicomDateConflictGroups','roiCodeMasks','streamedMasks',
   'masks', 'maskCases', 'usableMaskCases', 'labelCases', 'inventoryGroups', 'imageErrors',
   'tableMatched','tableUnmatched','tableFilled','tableBlank','tableConflicts','pendingLevel','branchesPerCase',
   'maskErrors', 'emptyMasks', 'gridMismatch', 'unmatchedMask', 'unknownSeries', 'completeObserved',
@@ -464,7 +481,7 @@ const meaning = 'total 和 files 是整批组数和文件数，shown 是当前�
   'dicomPatients 是可区分的患者编号数，dicomStudies 是已核实的检查数，均非目录数。mixedCandidateGroups、niftiOnlyCandidateGroups、dicomOnlyCandidateGroups 按扩展名，mixedGroups、niftiOnlyGroups、dicomOnlyGroups 剔除辅助文件后统计。sidecarOnlyGroups 是只有辅助文件的组数，phaseConflicts 是期相线索冲突组数。' +
   'niftiHeaders 为头可读份数，readableNifti 为读取通过份数，均含标注和疑似标注。maskCandidates 是尚未确认用途的文件，不计入 images 和 masks，candidateNamed 和 candidateBinary 是其中按名称和二值内容提示的重叠计数。' +
   'confirmedRoleMasks 是当前清单已逐份人工确认用途的标注数。已保存的数据集可在右栏选中对应试叠加层，查看位置后由用户点「确认这份是标注」。仍需根据 confirmedPairGroups 判断配对。' +
-  'dicomCandidateOverlays 和 dicomCandidateGroups 为可在右栏随对应 DICOM 试叠加的疑似标注份数和组数（筛选 dicom_candidate）。标注文件为 NIfTI，DICOM 是底图格式。没有试叠加时无需确认用途。needsPrimaryGroups 大于零则提示从已有标注选主 ROI。' +
+  'dicomCandidateOverlays 和 dicomCandidateGroups 为可在右栏随对应 DICOM 试叠加的疑似标注份数和组数（筛选 dicom_candidate）。标注文件为 NIfTI，DICOM 是底图格式。dicomReviewMasks 和 dicomReviewGroups 表示空间核对通过、可试叠加但不计入配对的份数和组数（dicom_review），其中 dicomDateReviewMasks 份有跨序列日期冲突。roiCodeMasks 是按用户说明识别编号的标注数，streamedMasks 已分块核验，不再计为超限。needsPrimaryGroups 大于零则提示从已有标注选主 ROI。' +
   '候选分类仅按 candidateKinds 报份数，已排除辅助文件，每份只计一次。探查阶段的词数和模板数含辅助文件，不可用作分类结果。' +
   'usableImageGroups 有用途明确并通过检查的底图，DICOM 能预览不代表可入选。unknownRoles 为其他用途未明文件。confirmedPairGroups 至少一份非空且空间核对通过。dualPhaseStudies 是同次检查动静脉期均有底图的检查数，dualPhaseGroups 是涉及组数，pairedPhaseGroups 还需同次分别配对。pendingStudyGroups 不能确认同次，separateStudyGroups 分属不同检查。' +
   'splitOverlapGroups 是训练验证测试间编号重叠风险组数，splitUnknown 表示未定划分，repeatedPatientGroups 是同一患者编号跨组的组数。distinctShapes、distinctSpacings 按可用底图统计不同尺寸、间距数量。不能宣称已能训练或提取组学。' +
@@ -473,8 +490,8 @@ const meaning = 'total 和 files 是整批组数和文件数，shown 是当前�
   'lastReview.action 为最近一次人工确认 confirm 或撤销 undo，included 是那组当前是否在候选清单中。编号仅在右栏和本机 CSV 核对。' +
   'steps 为当前生效的条件，按步报告 before、remaining、excluded、reasons。只用工具计算的组数，不推算入组人数。' +
   'manualCount 是整批人工指定的对应关系数，仍需通过非空和空间检查。reviewReset=true 表示原人工指定无法可靠沿用，提醒用户在右栏重新确认。' +
-  '当前筛选中，dicomSeries、dicomFiles、dicomCases 分别是读头成功的 DICOM 序列套数、文件数、涉及组数。dicomModalities 按已识别模态统计套数。dicomPreviewableSeries 是可逐层预览的套数，dicomOverlayMasks 和 dicomOverlayCases 是几何核对通过的 Mask 份数和涉及组数（筛选 dicom_overlay）。像素按需解码，不能据此断言完整性或标注正确。' +
-  'emptyDicom、emptyNifti 是零字节文件数，zeroByteCases 是涉及组数，zeroOnlyCases 是支持的文件全部为零字节的组数（筛选 zero_only）。received 按目录计，包含这些组。invalidDicom 为非空 DICOM 读头失败数，invalidDicomCases 是序列头异常组数。' +
+  '当前筛选中，dicomSeries、dicomFiles、dicomCases 分别是读头成功的 DICOM 序列套数、文件数、涉及组数。dicomModalities 按已识别模态统计套数。dicomPreviewableSeries 和 dicomPreviewableGroups 为可阅片的套数、组数。先报告可阅片再报实验底图。dicomDateConflictGroups 为检查号下不同序列日期不一致的组数，不作为同次检查，不能因此说无法阅片。dicomOverlayMasks 和 dicomOverlayCases 是几何核对通过的 Mask 份数和涉及组数（筛选 dicom_overlay）。像素按需解码，不能据此断言完整性或标注正确。' +
+  'emptyDicom、emptyNifti 是零字节文件数，zeroByteCases 是涉及组数，zeroOnlyCases 是支持的文件全部为零字节的组数（筛选 zero_only）。部分零字节用 partial_zero。报告时优先说明全空、部分为空、usableImageGroups 可用底图组数，提醒核对来源，不推断损坏原因。received 按目录计，包含这些组。invalidDicom 为非空 DICOM 读头失败数，invalidDicomCases 是序列头异常组数。' +
   'overLimitImages、overLimitMasks 和 overLimitCases 是超过单体积内存上限而未核验的影像数、标注数与涉及组数（筛选 volume_limit），不能视为损坏。' +
   '逐份标注只按 maskCheckCounts 报告，每份只归一类。gridFailures 为网格异常总份数，已经包含尺寸不同和同尺寸空间不一致，gridMismatch 是涉及组数，不可叠加。fieldCoverage 是当前清单各已识别字段的填写组数，不是字段值。' +
   'pairedCounts 按序列统计当前范围内明确对应且可叠加的候选组数，未确认标签语义和身份。shapeFailures 为尺寸不同、coordinateFailures 为同尺寸空间校验失败的 Mask 文件数。' +
@@ -506,14 +523,19 @@ const failures = {
 const meanings={TUMOR:'肿瘤相关',LESION:'病灶相关',PERITUMOR:'瘤周相关',ROI:'轮廓或靶区相关',
   MULTIPLE:'多种命名线索',UNSPECIFIED:'无明确命名线索'}
 function renderSummary(value) {
+  if(value.dicomPreviewableGroups && (value.dicomDateConflictGroups || value.zeroByteCases)) {
+    value={当前阅片与实验核对:{可逐层阅片组数:value.dicomPreviewableGroups,可逐层阅片套数:value.dicomPreviewableSeries,
+      检查号相同但不同序列日期不一致的组数:value.dicomDateConflictGroups,通过实验底图检查的组数:value.usableImageGroups},...value}
+  }
   if(value.centerEvidenceGroups) {
     value={整批中心目录核对:{与根表中心列和完整编号吻合的组数:value.centerEvidenceGroups,
       涉及中心数:value.centerEvidenceSites},...value}
   }
-  if(value.needsPrimaryGroups || value.dicomCandidateOverlays || value.dicomOverlayMasks) {
+  if(value.needsPrimaryGroups || value.dicomCandidateOverlays || value.dicomOverlayMasks || value.dicomReviewMasks) {
     value={当前标注核对:{待选主ROI组数:value.needsPrimaryGroups,已知NIfTI标注份数:value.masks,
       叠在DICOM底图的NIfTI标注份数:value.dicomOverlayMasks,DICOM底图上用途待确认的NIfTI试叠加份数:value.dicomCandidateOverlays,
-      已有明确配对组数:value.confirmedPairGroups},...value}
+      可在原序列试叠加但未计配对的份数:value.dicomReviewMasks,其中检查日期冲突份数:value.dicomDateReviewMasks,
+      用户已明确编号含义的标注份数:value.roiCodeMasks,已有明确配对组数:value.confirmedPairGroups},...value}
   }
   if(value.clinicalTables && Number.isSafeInteger(value.sourceRows)) {
     // Show direction and units together. Only counts from the sanitized tool
@@ -657,7 +679,7 @@ export function registerTools(ctx, manager, turns) {
     '本轮已绑定目录、已读取结构或明确要重新解释当前清单时传空对象 {}。未绑定的新目录只传用户指定的本机 path。' +
     '请结合 imaging-curation 技能，按层级从 1 计数，比较各层 distinct、groups 和 *Hints（覆盖文件数），不要把中心和访视当成标签。' +
     '各层另按目录组计数。stemMatches 表示与 NIfTI 文件名前缀相符的组数，imageAndMaskHints 表示同时出现影像和标注命名线索的组数，branchedGroups 有多个子目录，repeatedBranches 有相同的一组子目录。仅作组织假设，不能证明配对。' +
-    'UID 表示序列编号样式的目录，uidHints 是涉及文件数。CASE/UID 布局使用 caseLevel=1、sequenceLevel=0。模态需整理时读取 DICOM 头才能统计。零字节不计入有效数据，仍须整理非空部分。' +
+    'UID 表示序列编号样式的目录，uidHints 是涉及文件数。CASE/UID 布局使用 caseLevel=1、sequenceLevel=0。模态需整理时读取 DICOM 头才能统计。zeroOnlyGroups 和 partialZeroGroups 是该层仅零字节和部分为空的目录数。零字节不计入有效数据，仍须继续整理非空部分。' +
     '模板只有归一化语义，不含原名。病例下出现重复的陌生子目录，先用 caseLevel=0 自动分组盘点，追问含义；获得用户解释后用 phaseRules 映射各期。未明确用途的文件留作候选，禁止将内部代号显示给用户。',
     {path:scanParams.path},async (args,exec,sessionId)=>{
       // Some models emit an empty string for an optional path. Only retrieve
@@ -692,10 +714,10 @@ export function registerTools(ctx, manager, turns) {
       phaseRules:{type:'array',maxItems:24,description:'由用户解释目录期相，逐个给出目录层、原名和期相。auto 撤销一项。',items:{
         type:'object',additionalProperties:false,required:['level','folder','phase'],
         properties:{...scope,phase:{type:'string',enum:[...acquisitionPhases,'auto']}}}},
-      roleRules:{type:'array',maxItems:24,description:'限定文件用途。word 用户原词、code 文件名候选、concept 唯一概念三选一。phase 或 level+folder 限制范围，组合为交集。auto 撤销该范围。',items:{
+      roleRules:{type:'array',maxItems:24,description:'限定文件用途。用户明确说明某前缀是病灶或标注编号而非患者编号时，每个前缀用原词 word 和 role=roi_code。不得自行猜测。word 用户原词、code 文件名候选、concept 唯一概念三选一。phase 或 level+folder 限制范围，组合为交集。auto 撤销该范围。',items:{
         type:'object',additionalProperties:false,required:['role'],properties:{...scope,word:{type:'string'},code,
           concept:{type:'string',enum:maskConcepts},phase:{type:'string',enum:acquisitionPhases},
-          role:{type:'string',enum:['mask','image','auto']}}}},
+          role:{type:'string',enum:['mask','image','roi_code','auto']}}}},
       undoCorrection:{type:'boolean',description:'撤销最近一次目录或用途纠正，只附 layoutId、caseLevel、labelLevel，不改变筛选或课题要求。'},
       maskCodes:{type:'array',items:code,maxItems:24,description:'仅用于用户确认全目录的标注词。限定期相或目录必须使用 roleRules。'},
       clearRequirements:{type:'boolean',description:'取消必需序列和标注目标，保留原名单及标签列。与清空临时筛选无关。'},

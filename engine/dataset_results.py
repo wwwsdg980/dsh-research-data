@@ -1,6 +1,7 @@
 """Propose external masks without assigning them to any experiment."""
 import numpy as np
 
+from annotation_names import annotate
 from dicom_overlay import bind_mask
 from dicom_stack import recover_stack
 from layout import Layout
@@ -23,6 +24,7 @@ def _check_one(root, item, rows, rules):
     try:
         vol, pixels = load_volume(member(root, rel))
         proposal.update(vol.metadata(), labels=labels_of(pixels), nonzero=int(np.count_nonzero(pixels)))
+        annotate(proposal, vol)
         if not proposal['labels']:
             return dict(proposal, state='empty', reason='标注没有前景。')
         fingerprint = binary_fingerprint(pixels)

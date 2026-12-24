@@ -105,3 +105,25 @@ def check_large_candidate(row, path):
         return
     with open_volume(path, 512 * 1024**2, 2 * 1024**3) as (vol, stream, offset):
         _binary_evidence(row, _chunks(vol, stream, offset))
+
+def inspect_large_mask(path):
+    """Read an explicit ROI one bounded block at a time, including the gzip trailer."""
+    from dicom_overlay import MASK_LIMITS
+    from ra_core import file_stamp
+    before = file_stamp(path)
+    count, labels = 0, set()
+    with open_volume(path, *MASK_LIMITS) as (vol, stream, offset):
+        for block in _chunks(vol, stream, offset):
+            if (block.dtype.kind == 'f' and not np.isfinite(block).all()) or block.min() < 0 or block.max() > 65535:
+                raise ValueError("标注值不在有效范围内。")
+            nonzero = int(np.count_nonzero(block))
+            if not nonzero:
+                continue
+            values = block[block != 0]
+            if values.dtype.kind == 'f' and np.any(values != np.floor(values)):
+                raise ValueError("标注含非整数，需确认是否为概率图。")
+            count += nonzero
+            labels.update(int(x) for x in np.unique(values))
+    if before != file_stamp(path):
+        raise ValueError("检查期间文件发生变化。")
+    return vol, sorted(labels), count

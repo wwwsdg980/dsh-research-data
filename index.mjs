@@ -8,6 +8,7 @@ import {fileURLToPath} from 'node:url'
 import {createInterface} from 'node:readline'
 import {createCatalog,preparePreviews,previewRequest} from './catalog.mjs'
 import {registerTools,toolInject} from './host-tools.mjs'
+import {LayoutError} from './layout-plan.mjs'
 import {registerCommands} from './commands.mjs'
 import {registerImagingSkill} from './imaging-skill.mjs'
 import {registerImagingTurns} from './imaging-turns.mjs'
@@ -30,12 +31,12 @@ const python = () => {
 // Keep one interpreter warm for interactive slices. Do not pass DSH account secrets to it.
 export function worker() {
   let child, pending, idle, queue = Promise.resolve(), disposed=false, count=0
-  function stop() {
+  function stop(reason) {
     clearTimeout(idle)
     const c=child
     child=null
     if (c) c.kill()
-    if (pending) pending(new Error('读取已终止，请缩小数据范围后重试。'))
+    if (pending) pending(reason instanceof LayoutError ? reason : new Error('读取已终止，请缩小数据范围后重试。'))
   }
   function start() {
     const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>
@@ -73,7 +74,9 @@ export function worker() {
       if(!child)start()
       // Large DICOM studies may take many minutes. A case completing renews
       // the idle timeout, while cancellation still terminates the worker.
-      const timeout=setTimeout(stop,payload.op==='preview'?30000:payload.op==='scan'?720000:180000)
+      const interrupted=payload.op==='layout'?new LayoutError('读取目录结构连续 3 分钟没有进展，已停止。请检查磁盘连接和读取状态，或先选一个子目录。'):
+        payload.op==='scan'?new LayoutError('检查影像连续 12 分钟没有进展，已停止。请核对磁盘连接或先检查较小范围。'):undefined
+      const timeout=setTimeout(stop,payload.op==='preview'?30000:payload.op==='scan'?720000:180000,interrupted)
       pending=(e,v)=>{
         signal?.removeEventListener('abort',stop)
         pending=null;clearTimeout(timeout)

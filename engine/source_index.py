@@ -6,18 +6,21 @@ import hashlib
 import json
 from pathlib import Path
 
-from ra_core import check_root, file_stamp, member, VirtualRoot
+from ra_core import apple_double, check_root, file_stamp, member, VirtualRoot
 from scan import _inventory
 
 
 def _file_digest(file, before):
     h = hashlib.sha256()
     with file.open('rb') as stream:
+        first = stream.read(26)
+        companion = apple_double(file.name, int(before[0]), first)
+        h.update(first)
         for chunk in iter(lambda: stream.read(1024 * 1024), b''):
             h.update(chunk)
     if file_stamp(file) != before:
         raise ValueError('生成文件指纹期间数据发生变化，请重新比较。')
-    return h.hexdigest()
+    return h.hexdigest(), companion
 
 
 def _roots(sources):
@@ -60,7 +63,11 @@ def source_index(arg, progress=None):
         path = member(roots[sid], rel)
         stamp = file_stamp(path)
         old = previous.get((sid, rel))
-        sha = old['sha256'] if old and old['stamp'] == stamp else _file_digest(path, stamp)
+        if old and old['stamp'] == stamp:
+            sha, companion = old['sha256'], old.get('sidecar', False)
+        else:
+            sha, companion = _file_digest(path, stamp)
+        side = side or (fmt == 'DICOM' and companion)
         records.append(dict(source=sid, path=rel, format=fmt, stamp=stamp, sha256=sha,
                             **({'sidecar': True} if side else {})))
         if progress and (n % 64 == 0 or n+1 == len(inventory)):
@@ -78,7 +85,7 @@ def verify_members(arg):
     for item in arg['files']:
         try:
             path = member(check_root(Path(roots[item['source']])), item['path'])
-            digest = _file_digest(path, file_stamp(path))
+            digest, _ = _file_digest(path, file_stamp(path))
             result['unchanged' if digest == item['sha256'] else 'modified'] += 1
         except (KeyError, OSError, ValueError):
             result['unavailable'] += 1

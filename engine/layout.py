@@ -1,5 +1,6 @@
 """Interpret declarative NIfTI naming rules locally, without evaluating user code."""
 import re
+from numbered_layers import ordinal_code
 from pathlib import PurePosixPath
 
 from ra_core import (ALIASES, CASE_PATTERN, CASE_PREFIX, COLLECTION, MASK_TOKENS,
@@ -120,7 +121,10 @@ class Layout:
         for rule in _corrections(spec, 'roleRules', fields | {'word', 'role'}):
             scope = _scope(rule) if 'level' in rule or 'folder' in rule else None
             word, role = _token(rule.get('word')), rule.get('role')
-            if role not in ('mask', 'image') or ';' in word:
+            if role == 'roi_code' and (not re.fullmatch(r'[a-z]\d{1,2}', word, re.ASCII)
+                                       or word.upper() in self.aliases or word.upper() in MODALITIES):
+                raise ValueError("请提供明确的标注编号前缀，不能使用序列名称。")
+            if role not in ('mask', 'image', 'roi_code') or ';' in word:
                 raise ValueError("请明确文件词和用途。")
             self.roles.append((scope, word, rule.get('phase'), role))
 
@@ -136,7 +140,8 @@ class Layout:
         words = role_words(re.sub(r'\.nii(?:\.gz)?$', '', path.name, flags=re.I))
         folders, phase = set(enumerate(path.parent.parts, 1)), self.phase(rel)
         return [r for r in self.roles if r[1] in words and (not r[0] or r[0] in folders)
-                and (not r[2] or r[2] == phase)]
+                and (not r[2] or r[2] == phase)
+                and (r[3] != 'roi_code' or (series_scope(rel) and r[1] == ordinal_code(rel)))]
 
     def role(self, rel):
         roles = {r[-1] for r in self.matching_roles(rel)}
@@ -162,7 +167,7 @@ class Layout:
                 or name.upper() in self.aliases)
 
     def _subjects(self, stem, rel):
-        return file_subjects(stem, self.aliases, self.masks.union(r[1] for r in self.matching_roles(rel)))
+        return file_subjects(stem, self.aliases, self.masks.union(r[1] for r in self.matching_roles(rel) if r[3] != 'roi_code'))
 
     def _file_context(self, rel, cid):
         stem = re.sub(r'\.nii(?:\.gz)?$', '', PurePosixPath(rel).name, flags=re.I)
@@ -222,7 +227,7 @@ class Layout:
 
     def _prefix(self, stem, rel):
         """Keep an apparent second ID, including arbitrary words before a series."""
-        first = filename_id(stem, self.aliases, self.masks.union(r[1] for r in self.matching_roles(rel)))
+        first = filename_id(stem, self.aliases, self.masks.union(r[1] for r in self.matching_roles(rel) if r[3] != 'roi_code'))
         words = tokens(stem)
         if CASE_PREFIX.match(first) or any(modality(word, aliases=self.aliases) for word in words[1:]):
             return first.casefold()

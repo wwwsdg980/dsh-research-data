@@ -37,9 +37,19 @@ export function preparePreviews(scan) {
       return image
     })
     function grantOverlay(row,key) {
-      const target=local.get(row.dicomImage)
-      if (target?.stackKey && digest(key)) target.masks.set(row.path,{dicomKey:key})
-      else delete row.dicomImage
+      const target=local.get(row.dicomImage||row.dicomTrial)
+      // The scanner must have verified the physical grid in this exact series.
+      // Trial-only grants cannot stand in for assigned images or formal pairs.
+      const safe=!row.dicomTrial || (!row.dicomImage && !row.image && !row.maskCandidate &&
+        !c.sourceConflict && !c.identityConflict && ['unmatched','limit'].includes(row.state) &&
+        row.dicomFolderHint===row.dicomTrial && path.posix.dirname(row.path)===path.posix.dirname(row.dicomTrial) &&
+        images.some(i=>i.format==='DICOM' && i.path===row.dicomTrial && !i.previewIssue && !i.unavailableCount &&
+          !i.phaseConflict && !i.seriesConflict && (i.usable===true || (i.isolatedPreview && i.studyDateConflict))))
+      if (safe && target?.stackKey && digest(key)) target.masks.set(row.path,{dicomKey:key})
+      else {
+        delete row.dicomImage
+        delete row.dicomTrial
+      }
     }
     // A candidate often precedes its stack. Resolve grants only after indexing
     // every series in this case. Never promote a trial overlay to a study or Mask.
@@ -173,8 +183,9 @@ function count(cases) {
   }
   const r = {pass:0, miss:0, review:0, images:0, masks:0, maskCheckCounts:{}, maskCases:0, usableMaskCases:0,
     dicomSeries:0, dicomFiles:0, dicomCases:0, dicomModalities:{},
-    dicomPreviewableSeries:0, dicomOverlayMasks:0, dicomOverlayCases:0,
-    dicomCandidateOverlays:0, dicomCandidateGroups:0,
+    dicomPreviewableSeries:0, dicomPreviewableGroups:0, dicomDateConflictGroups:0,
+    dicomOverlayMasks:0, dicomOverlayCases:0, roiCodeMasks:0, dicomDateReviewMasks:0, streamedMasks:0,
+    dicomCandidateOverlays:0, dicomCandidateGroups:0, dicomReviewMasks:0, dicomReviewGroups:0,
     emptyDicom:0, emptyNifti:0, zeroByteCases:0, zeroOnlyCases:0, invalidDicom:0, invalidDicomCases:0,
     overLimitMasks:0, overLimitImages:0, overLimitCases:0,
     labelCases:0, tableLabels:0, tableMatched:0, tableUnmatched:0, tableBlank:0, tableFilled:0, tableConflicts:0,
@@ -208,9 +219,17 @@ function count(cases) {
       if (dicomModalities.includes(m)) r.dicomModalities[m]=(r.dicomModalities[m]||0)+1
     }
     if (dicom) r.dicomCases++
+    if (c.images.some(i=>i.format==='DICOM' && i.previewable))r.dicomPreviewableGroups++
+    if (c.images.some(i=>i.studyDateConflict))r.dicomDateConflictGroups++
+    r.roiCodeMasks+=c.masks.filter(m=>m.roiCode).length
+    r.dicomDateReviewMasks+=c.masks.filter(m=>m.dicomTrial&&m.studyDateConflict).length
+    r.streamedMasks+=c.masks.filter(m=>m.streamChecked).length
     const candidates=c.images.filter(i=>i.maskCandidate && i.dicomImage).length
     if(candidates) r.dicomCandidateGroups++
     r.dicomCandidateOverlays+=candidates
+    const review=c.masks.filter(m=>m.dicomTrial).length
+    if(review)r.dicomReviewGroups++
+    r.dicomReviewMasks+=review
     const overlays=c.masks.filter(m=>m.dicomImage).length
     if(overlays) r.dicomOverlayCases++
     r.dicomOverlayMasks+=overlays
@@ -369,6 +388,24 @@ export function createCatalog(engine, safeRoot, demo,options={}) {
   const viewedOverlays = new WeakMap()
   const datasets=createDatasets({engine,safeRoot,assemble,restore,folder:options.libraryRoot,
     adapter:options.adapter,python:options.python})
+  // Expose only aggregate, non-negative counters. Never put file paths or
+  // unverified cases in a partial report while a scan is running.
+  function progressFor(id) {
+    const state=busy.get(id)
+    const count=n=>Number.isSafeInteger(n) && n>=0
+    return value=>{
+      if(!state || busy.get(id)!==state || !value)return
+      const {done,total,phase,files,emptyFiles,zeroOnlyGroups,partialZeroGroups}=value
+      if(!count(done)||!count(total)||done>total)return
+      if(phase==='inventory' && count(files) && count(emptyFiles) && emptyFiles<=files)
+        state.progress={phase,done,total,files,emptyFiles}
+      else if(phase==='checking' && [files,emptyFiles,zeroOnlyGroups,partialZeroGroups].every(count) &&
+        emptyFiles<=files && zeroOnlyGroups+partialZeroGroups<=total)
+        state.progress={phase,done,total,files,emptyFiles,zeroOnlyGroups,partialZeroGroups}
+      else if(!phase && total>0)
+        state.progress={...(state.progress?.phase==='checking'?state.progress:{}),done,total}
+    }
+  }
   function draftFor(id) {
     const draft=drafts.get(id)
     if (draft && Date.now()>=draft.expires) drafts.delete(id)
@@ -451,7 +488,7 @@ export function createCatalog(engine, safeRoot, demo,options={}) {
       check(await safeRoot(root)===root,'目录已改变，请重新选择。')
       const current=batches.get(sessionId)
       const previous=current?.root===root ? current : undefined
-      const snapshot=previous?.dataset ? await datasets.probe(previous,signal):await engine.run({op:'layout',root,tableHints:true},signal)
+      const snapshot=previous?.dataset ? await datasets.probe(previous,signal):await engine.run({op:'layout',root,tableHints:true,compactDicom:true},signal,progressFor(sessionId))
       signal?.throwIfAborted()
       const draft=createDraft(root,snapshot,previous?.config.layout,previous?.layoutHash)
       if (drafts.size>=8) drafts.delete(drafts.keys().next().value)
@@ -516,10 +553,7 @@ export function createCatalog(engine, safeRoot, demo,options={}) {
       const layout=execution?.layout
       const {inventoryHash,tableStamp,tableStamps,...scanResult} = await engine.run({op:'scan',root,required,maskFor,manifest,labelColumn,reviewable:true,localIdentity:true,discover:!manifest,recordEvidence:true,
         ...(layout?{layout:engineLayout(layout),expectedLayoutHash:execution.expectedLayoutHash}:{})},signal,
-        ({done,total})=>{
-          if(Number.isSafeInteger(done)&&Number.isSafeInteger(total)&&total>0&&done>=0&&done<=total)
-            busy.get(sessionId).progress={done,total}
-        })
+        progressFor(sessionId))
       const isDemo = root === await safeRoot(demo)
       signal?.throwIfAborted()
       const config={source:isDemo?'demo':'local',title:isDemo?'内置合成示例':path.basename(root),
@@ -838,7 +872,7 @@ export function createCatalog(engine, safeRoot, demo,options={}) {
       if (p.paired) return filter({sessionId,filter:{paired:p.paired},signal})
       if (['HGG','LGG'].includes(p.status)) return filter({sessionId,filter:{folderGroup:p.status},signal})
       if (['missing_observed','duplicate_source_id','grid_mismatch','crop_candidate','usable_mask','invalid_image',
-        'unmatched_mask','missing_directory_label','zero_byte','zero_only','volume_limit','invalid_dicom','dicom_inventory','dicom_overlay','dicom_candidate'].includes(p.status))
+        'unmatched_mask','missing_directory_label','zero_byte','zero_only','partial_zero','volume_limit','invalid_dicom','dicom_inventory','dicom_overlay','dicom_candidate','dicom_review','dicom_preview','dicom_date_conflict'].includes(p.status))
         return filter({sessionId,filter:{issue:p.status},signal})
       check(['pass','miss','review','all'].includes(p.status),'清单已更新，请重试。')
       return filter({sessionId,filter:{status:p.status},signal})

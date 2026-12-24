@@ -147,7 +147,8 @@
 .rd-report .rd-readout .rd-current{flex:1 1 100px;font-size:12px}
 .rd-report .rd-readout .viewer{height:clamp(200px,min(49vh,60cqw),680px)}
 .rd-report .rd-masks{margin:10px;padding:12px}
-.rd-report .inspector .rd-masks{margin:0;padding:0;border:none;box-shadow:none;max-height:170px;overflow:auto}
+.rd-report .inspector .rd-masks{margin:0;padding:0;border:none;box-shadow:none}
+.rd-report .inspector .rd-layer-options{max-height:136px;overflow:auto;overscroll-behavior:contain}
 .rd-report .inspector .rd-masks h2{font-size:12px;margin:0 0 5px}
 .rd-report .inspector .rd-masks button{min-height:30px;padding:5px 8px}
 .rd-report .rd-unbound{font-size:12px;margin:10px;padding:12px;overflow-wrap:anywhere;color:var(--muted)}
@@ -174,3 +175,17 @@
   .rd-report .rd-readout{flex:1}
 }
 @container rd (max-width:380px){.rd-report .rd-inventory{padding:10px;gap:8px}.rd-report .tabs button{font-size:11px;gap:3px}.rd-report .rd-totals{grid-template-columns:repeat(2,1fr);gap:8px}.rd-report .rd-totals>div:nth-child(3){border:none}.rd-report .rd-fact{font-size:11px}.rd-report .rd-case small{font-size:11px}}
+.rd-report .rd-empty-files{display:grid;gap:5px;background:#fff7eb;border-left:3px solid #c68a36;padding:9px 10px;border-radius:6px;font-size:12px;line-height:1.55}
+.rd-report .rd-empty-files p,.rd-report .rd-progress p{margin:0;color:var(--muted)}
+.rd-report .rd-progress{font-size:13px;line-height:1.6;font-variant-numeric:tabular-nums}
+.rd-report .rd-access{display:grid;gap:5px;padding:9px 10px;background:#edf8f7;border-left:3px solid #168478;border-radius:6px;font-size:12px;line-height:1.55}
+.rd-report .rd-access p{margin:0;color:var(--muted)}
+.rd-report .rd-next button{flex-shrink:0}
+.rd-report .rd-annotation-names{padding:4px 2px;font-size:12px;line-height:1.5;overflow-wrap:anywhere;color:var(--muted);max-height:84px;overflow:auto}
+.rd-report .rd-annotation-names b{color:var(--ink)}
+.rd-report .rd-masks input[type=search]{width:100%;height:30px;font-size:12px;margin-bottom:6px}
+.rd-report .rd-masks button small{white-space:normal;text-align:right;flex:1}
+.rd-report .rd-masks button span{max-width:57%}
+.rd-report .rd-ordinal summary{cursor:pointer;color:#006c5f;font-weight:600}
+.rd-report .rd-ordinal>div{padding:5px 0;border-bottom:1px solid #cde7e2;font-variant-numeric:tabular-nums}
+.rd-report .rd-ordinal>p{margin-top:5px}

@@ -16,7 +16,7 @@ const positive = v=>Number.isSafeInteger(v)&&v>=0
 const levelKeys = ['level','distinct','groups','files','directFiles','caseHints','uidHints','siteHints','timeHints',
   'classHints','sequenceHints','maskHints','imageHints','phaseHints','splitHints',
   'mixedGroups','niftiOnlyGroups','dicomOnlyGroups','dualPhaseGroups']
-const relationKeys=['imageAndMaskHints','stemMatches','branchedGroups','repeatedBranches']
+const relationKeys=['imageAndMaskHints','stemMatches','branchedGroups','repeatedBranches','zeroOnlyGroups','partialZeroGroups']
 const projectLevel=row=>{
   const levels=numeric(row,levelKeys)
   for(const key of relationKeys){
@@ -24,7 +24,7 @@ const projectLevel=row=>{
     check(positive(value)&&value<=levels.groups)
     levels[key]=value
   }
-  check(levels.repeatedBranches<=levels.branchedGroups)
+  check(levels.repeatedBranches<=levels.branchedGroups && levels.zeroOnlyGroups+levels.partialZeroGroups<=levels.groups)
   return levels
 }
 const sidecarKeys = ['nifti','dicom','folders','other']
@@ -37,7 +37,7 @@ const list = properties=>({type:'array',items:object(properties)})
 const codeField={type:'string'}, conceptField={type:'string',enum:['',...maskConcepts]}
 export const correctionsSchema=object({
   phaseRules:list({...ints(['level']),phase:{type:'string',enum:acquisitionPhases},code:codeField}),
-  roleRules:list({role:{type:'string',enum:['mask','image']},code:codeField,concept:conceptField,
+  roleRules:list({role:{type:'string',enum:['mask','image','roi_code']},code:codeField,concept:conceptField,
     phase:{type:'string',enum:['',...acquisitionPhases]},...ints(['level']),folderCode:codeField})
 })
 export const profileSchema = object({
@@ -59,7 +59,7 @@ function projectCorrections({phaseRules=[],roleRules=[]}={},codes) {
       return {level,phase,code}
     }),
     roleRules:roleRules.map(({role,code,concept,phase,level,folderCode})=>{
-      check(['mask','image'].includes(role) && codeOk(code) && conceptField.enum.includes(concept) &&
+      check(['mask','image','roi_code'].includes(role) && codeOk(code) && conceptField.enum.includes(concept) &&
         (phase==='' || acquisitionPhases.includes(phase)) && levelOk(level) && codeOk(folderCode))
       return {role,code,concept,phase,level,folderCode}
     })
@@ -121,7 +121,7 @@ export function createDraft(root, snapshot,previousLayout,previousHash) {
   const {profile,dictionary,groups}=buildLayoutProfile(snapshot.files)
   check(profile.files,'目录中没有支持的影像。请核对目录或影像格式。')
   check(/^[0-9a-f]{64}$/.test(snapshot.layoutHash))
-  const emptyDicom=snapshot.files.filter(f=>f.zeroByte&&f.format==='DICOM').length
+  const emptyDicom=snapshot.files.reduce((n,f)=>n+(f.zeroByte&&f.format==='DICOM'?(f.instances??1):0),0)
   const emptyNifti=snapshot.files.filter(f=>f.zeroByte&&f.format==='NIfTI').length
   const correctionsChanged=previousHash!==undefined && previousHash!==snapshot.layoutHash &&
     !!(previousLayout?.phaseRules?.length || previousLayout?.roleRules?.length)
@@ -228,7 +228,9 @@ function scopedRules(draft,updates,previous,kind,changed) {
       row.phase=item.phase
     }
     if (!byPhase) {
-      check(['mask','image','auto'].includes(item.role),'请明确指定标注、底图或撤销指定。')
+      check(['mask','image','roi_code','auto'].includes(item.role),'请明确指定标注、底图或撤销指定。')
+      if(item.role==='roi_code')check(typeof item.word==='string' && /^[a-z]\d{1,2}$/i.test(item.word)
+        && !sequences.includes(item.word.toUpperCase()),'请按用户提供的完整标注编号前缀指定，不能用模态、目录编号或匿名词码。')
       row.word=filenameWord(draft,item)
       row.role=item.role
     }

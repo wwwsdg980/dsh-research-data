@@ -22,7 +22,7 @@ def cached_reviewer(review, root, groups, cache, layout, required, mask_for):
             item = root.members[rel]
             files.append((rel, fmt, item['source'], item['path'], item['stamp'], item['sha256']))
             cache['caseByFile'][rel] = cid
-        keys[cid] = digest('case-v1', cid, files, layout, required, mask_for)
+        keys[cid] = digest('case-v2', cid, files, layout, required, mask_for)
 
     def evaluate(root, cid, *args):
         key = keys[cid]
@@ -210,7 +210,7 @@ def local_scan(root, arg, progress):
                 choices=arg.get('choices') or {}, manifest=manifest, layout=arg.get('layout'),
                 expected_layout_hash=arg.get('expectedLayoutHash'), progress=progress,
                 reviewable=arg.get('reviewable') is True, local_identity=True,
-                record_evidence=True, tables=names)
+                record_evidence=True, tables=names, notify=progress if arg.get('progress') else None)
     data['warnings'].extend(notes)
     if manifest:
         names.append(manifest)

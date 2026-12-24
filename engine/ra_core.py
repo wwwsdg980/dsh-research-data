@@ -60,11 +60,23 @@ def series_scope(rel):
 
 
 def ensure_unlinked(p: Path):
-    info = p.lstat()
+    return check_unlinked_stat(p.lstat())
+
+
+def check_unlinked_stat(info):
     if stat.S_ISLNK(info.st_mode) or (getattr(info, "st_file_attributes", 0) &
                                        stat.FILE_ATTRIBUTE_REPARSE_POINT):
         raise ValueError("不允许符号链接、目录联接或重解析点。")
     return info
+
+
+def apple_double(name, length, data):
+    """Check directory bounds as well as the magic for renamed companions."""
+    if data[:4] != b"\x00\x05\x16\x07":
+        return False
+    return (name.startswith("._") or
+            (len(data) >= 26 and int.from_bytes(data[4:8], 'big') in (65536, 131072)
+             and 0 < int.from_bytes(data[24:26], 'big') <= (length - 26) // 12))
 
 
 def file_stamp(path):
@@ -304,6 +316,7 @@ class Volume:
     spacing: tuple
     header: object
     affine: np.ndarray
+    names: dict | None = None
 
     def metadata(self):
         try:
@@ -354,7 +367,9 @@ def open_volume(path, max_voxels, max_bytes):
                 raise _VolumeError("空间变换矩阵无效。")
             if size > max_voxels or size * dtype.itemsize > max_bytes:
                 raise VolumeLimitError("超过单体积读取上限，未核验像素，请单独复核。")
-            yield Volume(shape, spacing, header, affine), source, int(offset)
+            from annotation_names import embedded_names
+            names = embedded_names(source, header, int(offset))
+            yield Volume(shape, spacing, header, affine, names), source, int(offset)
     except _VolumeError:
         raise
     except Exception:

@@ -46,6 +46,8 @@ export function freeze(b,name,now) {
       const masks=layers.map(m=>{
         const result=m.external && d.layers.find(l=>l.id===m.external)
         return {file:ref(byPath.get(m.path)),labels:m.labels,nonzero:m.nonzero,
+          ...(m.annotationName?{annotationName:m.annotationName,nameSource:m.nameSource}:{}),
+          ...(m.labelNames?.length?{labelNames:m.labelNames,labelSource:'nifti_header'}:{}),
           origin:result?'external':'original',pairing:m.manual?'manual':result?'reviewed':'verified',
           ...(result?{resultId:result.id,method:result.method,modelVersion:result.modelVersion,
             reviewedAt:result.reviewedAt,taskId:result.taskId,taskVersion:result.taskVersion}:{}),selected:m===primary,

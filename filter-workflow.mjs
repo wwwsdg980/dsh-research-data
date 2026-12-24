@@ -29,10 +29,10 @@ const issues={
   repeated_patient:'患者编号跨组重复',pending_study:'双期检查归属待核对',
   missing_modality:'缺必需序列',missing_mask:'缺指定标注',absent_case:'整组未收',extra_case:'名单外资料',
   no_mask:'无标注',empty_mask:'空标注',invalid_mask:'标注异常',invalid_image:'影像异常',
-  invalid_dicom:'DICOM 序列头异常',zero_byte:'零字节文件',zero_only:'仅零字节',volume_limit:'超出读取上限',
+  invalid_dicom:'DICOM 序列头异常',zero_byte:'零字节文件',zero_only:'仅零字节',partial_zero:'部分零字节',volume_limit:'超出读取上限',
   grid_mismatch:'网格不符',unmatched_mask:'标注未配对',ambiguous_mask:'配对待定',
   multiple_images:'多套影像',multiple_masks:'多份标注',unknown_modality:'模态待定',unclassified:'未分组',
-  dicom_inventory:'有 DICOM 序列',dicom_overlay:'DICOM 可叠加 Mask',dicom_candidate:'DICOM 可试叠加',missing_label:'病例表字段未填',
+  dicom_inventory:'有 DICOM 序列',dicom_overlay:'DICOM 可叠加 Mask',dicom_candidate:'DICOM 可试叠加',dicom_review:'标注试叠加',dicom_preview:'DICOM 可阅片',dicom_date_conflict:'检查日期冲突',missing_label:'病例表字段未填',
   unmatched_table:'未匹配病例表记录',unknown_role:'文件用途待确认',
   has_label:'病例表标签已填',has_mask:'有标注',complete_modalities:'必需序列齐全',mask_foreground:'标注有前景',
   usable_mask:'可叠加标注',missing_observed:'缺常见序列',duplicate_source_id:'编号重复',crop_candidate:'疑似裁剪',
@@ -207,6 +207,7 @@ function same(a,b) {
 }
 
 const opposite=[
+  ['zero_only','partial_zero','zero_byte'],['zero_only','usable_image'],['zero_only','dicom_preview'],['zero_only','dicom_review'],
   ['reviewed','unreviewed'],['missing_label','has_label'],['missing_label','unmatched_table'],['has_directory_label','missing_directory_label'],
   ['missing_modality','complete_modalities'],['absent_case','extra_case'],['has_mask','no_mask']
 ]
@@ -280,6 +281,7 @@ function issueMatches(c,code,b) {
     case 'pending_study': return !!c.phaseChecks?.pendingStudy
     case 'has_mask': return c.masks.length>0
     case 'zero_only': return onlyZero(c)
+    case 'partial_zero': return has(c,'zero_byte') && !onlyZero(c)
     case 'has_directory_label': return !!b.byCase.get(c.id)
     case 'missing_directory_label': return !b.byCase.get(c.id)
     // Explicit rosters can include expected cases that have not arrived.
@@ -292,6 +294,9 @@ function issueMatches(c,code,b) {
     case 'missing_observed': return inventoryCase(c) && !covered(c,b.observed)
     case 'mask_foreground': return c.masks.some(m=>m.labels?.length)
     case 'usable_mask': return c.masks.some(m=>m.state==='ok')
+    case 'dicom_preview': return c.images.some(i=>i.format==='DICOM' && i.previewable)
+    case 'dicom_date_conflict': return c.images.some(i=>i.studyDateConflict)
+    case 'dicom_review': return c.masks.some(m=>m.dicomTrial)
     case 'dicom_overlay': return c.masks.some(m=>m.dicomImage)
     case 'dicom_candidate': return c.images.some(i=>i.maskCandidate && i.dicomImage)
     case 'crop_candidate': return c.masks.some(m=>m.cropOffset)

@@ -108,8 +108,10 @@ function parse(file) {
   const path = file.path.split(/[\\/]/)
   const stem = fold(path.pop()).replace(/\.(?:nii(?:\.gz)?|dcm|dicom|ima)$/,'')
   const dirs = path.map(text=>part(fold(text),true))
-  const name = part(stem,false)
   const dicom = file.format==='DICOM'
+  // A compact DICOM bucket represents instance paths, not a single stem.
+  // Neither UID nor instance name should become a series or patient hint.
+  const name = dicom && file.instances ? {words:['UNK']} : part(stem,false)
   if (/^\d$/.test(path[0]) && (dirs[1]?.id || (!dicom && name.id))) dirs[0]={words:['CLASS']}
 
   // Count a candidate at most once per case, even across visits and multiple
@@ -125,7 +127,9 @@ function parse(file) {
       dirs[i]={words:['CASE']}
     }
   }
-  return {path,dirs,name,id,dicom,stem,usable:!file.sidecar&&!file.zeroByte}
+  const weight=dicom?file.instances??1:1
+  if(!Number.isSafeInteger(weight)||weight<1)throw Error('无效的 DICOM 清点数量。')
+  return {path,dirs,name,id,dicom,stem,weight,empty:!!file.zeroByte,usable:!file.sidecar&&!file.zeroByte}
 }
 
 function levelStats(level) {
@@ -134,12 +138,13 @@ function levelStats(level) {
 }
 
 const DICOM=1, NIFTI=2, ARTERIAL=4, VENOUS=8
-const BASE_HINT=16, MASK_HINT=32, STEM_MATCH=64, MULTIPLE_CHILDREN=128
+const BASE_HINT=16, MASK_HINT=32, STEM_MATCH=64, MULTIPLE_CHILDREN=128, EMPTY=256, NONEMPTY=512
 // Prefixes, child names and subject stems stay local. A repeated layout
 // helps select a grouping hypothesis. It is never a pairing decision.
 function summarizeLevel({branches,...row}) {
   let mixedGroups=0,niftiOnlyGroups=0,dicomOnlyGroups=0,dualPhaseGroups=0
   let imageAndMaskHints=0,stemMatches=0,branchedGroups=0,repeatedBranches=0
+  let zeroOnlyGroups=0,partialZeroGroups=0
   const seen=new Map()
   for(const children of branches.values()){
     if(children.size<2)continue
@@ -149,6 +154,10 @@ function summarizeLevel({branches,...row}) {
   for(const count of seen.values())if(count>1)repeatedBranches+=count
   for (const flags of row.groups.values()) {
     if ((flags & (BASE_HINT|MASK_HINT))===(BASE_HINT|MASK_HINT)) imageAndMaskHints++
+    if(flags & EMPTY) {
+      if(flags & NONEMPTY)partialZeroGroups++
+      else zeroOnlyGroups++
+    }
     if (flags & STEM_MATCH)stemMatches++
     if (flags & MULTIPLE_CHILDREN)branchedGroups++
     if ((flags & (DICOM|NIFTI))===(DICOM|NIFTI)) mixedGroups++
@@ -157,11 +166,11 @@ function summarizeLevel({branches,...row}) {
     if ((flags & (ARTERIAL|VENOUS))===(ARTERIAL|VENOUS)) dualPhaseGroups++
   }
   return {...row,distinct:new Set([...row.distinct].map(fold)).size,groups:row.groups.size,
-    mixedGroups,niftiOnlyGroups,dicomOnlyGroups,dualPhaseGroups,imageAndMaskHints,stemMatches,branchedGroups,repeatedBranches}
+    mixedGroups,niftiOnlyGroups,dicomOnlyGroups,dualPhaseGroups,imageAndMaskHints,stemMatches,branchedGroups,repeatedBranches,zeroOnlyGroups,partialZeroGroups}
 }
 
 function collect(row,levels,candidates) {
-  const {path,dirs,name,id,dicom}=row
+  const {path,dirs,name,id,dicom,weight}=row
   const seen = new Map()
   function observe(words,location) {
     for (const token of words) if (typeof token==='object' && (id || possibleMasks.has(token.word))) {
@@ -185,7 +194,9 @@ function collect(row,levels,candidates) {
     const child=dirs[i+1]?.words
     if (child?.length===1 && child[0]==='ARTERIAL') flags|=ARTERIAL
     if (child?.length===1 && child[0]==='VENOUS') flags|=VENOUS
+    if(row.empty)flags|=EMPTY
     if(row.usable) {
+      flags|=NONEMPTY
       if(base)flags|=BASE_HINT
       if(mask)flags|=MASK_HINT
       const directory=fold(path[i])
@@ -199,18 +210,18 @@ function collect(row,levels,candidates) {
       }
     }
     r.groups.set(prefix,(r.groups.get(prefix)||0)|flags)
-    r.files++
-    if (i===dirs.length-1) r.directFiles++
-    if (words.includes('CASE')) r.caseHints++
-    if (words.includes('UID')) r.uidHints++
-    if (words.includes('SITE')) r.siteHints++
-    if (words.some(w=>timepoints.has(w))) r.timeHints++
-    if (words.some(w=>classes.has(w))) r.classHints++
-    if (words.some(w=>phases.has(w))) r.phaseHints++
-    if (words.some(w=>splits.has(w))) r.splitHints++
-    if (words.some(w=>modalities.has(w))) r.sequenceHints++
-    if (words.includes('MASK')) r.maskHints++
-    if (words.includes('IMAGE')) r.imageHints++
+    r.files+=weight
+    if (i===dirs.length-1) r.directFiles+=weight
+    if (words.includes('CASE')) r.caseHints+=weight
+    if (words.includes('UID')) r.uidHints+=weight
+    if (words.includes('SITE')) r.siteHints+=weight
+    if (words.some(w=>timepoints.has(w))) r.timeHints+=weight
+    if (words.some(w=>classes.has(w))) r.classHints+=weight
+    if (words.some(w=>phases.has(w))) r.phaseHints+=weight
+    if (words.some(w=>splits.has(w))) r.splitHints+=weight
+    if (words.some(w=>modalities.has(w))) r.sequenceHints+=weight
+    if (words.includes('MASK')) r.maskHints+=weight
+    if (words.includes('IMAGE')) r.imageHints+=weight
   }
   if (!dicom) observe(name.words,2)
   // These counts describe naming evidence only. Count each NIfTI filename
@@ -226,10 +237,10 @@ function collect(row,levels,candidates) {
       c={count:0,cases:new Set(),directoryFiles:0,nameFiles:0,phaseFiles:new Map()}
       candidates.set(word,c)
     }
-    c.count++
+    c.count+=weight
     if (id) c.cases.add(id)
-    if (location&1) c.directoryFiles++
-    if (location&2) c.nameFiles++
+    if (location&1) c.directoryFiles+=weight
+    if (location&2) c.nameFiles+=weight
     if ((location&2) && phase) c.phaseFiles.set(phase,(c.phaseFiles.get(phase)||0)+1)
   }
 }
@@ -256,13 +267,16 @@ function template({dirs,name,dicom},codes) {
 
 export function buildLayoutProfile(files) {
   const levels=[], candidates=new Map(), dictionary=new Map(), codes=new Map()
-  let dicom=0,candidateMasks=0,candidateMaskSidecars=0
+  let dicom=0,nifti=0,candidateMasks=0,candidateMaskSidecars=0
   for (const file of files) {
     const row=parse(file)
-    if (row.dicom) dicom++
-    else if (row.name.words.some(w=>possibleMasks.has(w.word))) {
-      candidateMasks++
-      if (file.sidecar) candidateMaskSidecars++
+    if (row.dicom) dicom+=row.weight
+    else {
+      nifti++
+      if(row.name.words.some(w=>possibleMasks.has(w.word))) {
+        candidateMasks++
+        if (file.sidecar) candidateMaskSidecars++
+      }
     }
     collect(row,levels,candidates)
   }
@@ -281,12 +295,13 @@ export function buildLayoutProfile(files) {
   // slice in memory. No raw paths or word keys are copied into profile.
   const counts=new Map()
   for (const file of files) {
-    const pattern=template(parse(file),codes)
-    counts.set(pattern,(counts.get(pattern)||0)+1)
+    const row=parse(file)
+    const pattern=template(row,codes)
+    counts.set(pattern,(counts.get(pattern)||0)+row.weight)
   }
   const patterns=[...counts].map(([pattern,count])=>({pattern,count}))
     .sort((a,b)=>b.count-a.count).slice(0,MAX_PATTERNS)
-  const profile={files:files.length,nifti:files.length-dicom,dicom,candidateMasks,candidateMaskSidecars,
+  const profile={files:nifti+dicom,nifti,dicom,candidateMasks,candidateMaskSidecars,
     levels:levels.map(summarizeLevel),patterns,tokens}
   // Local only. The UI and a user's explicit split order share this ordering.
   const groups=levels.filter(r=>r.distinct.size<=MAX_CODES)

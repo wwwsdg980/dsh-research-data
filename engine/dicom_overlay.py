@@ -10,7 +10,7 @@ from dicom_stack import ViewError, digest, signature
 from ra_core import GRID_TOLERANCE_MM, _grid, member, open_volume, VolumeLimitError
 
 # Two masks at most, 64 MiB each when packed. Never materialize a whole float volume.
-_MASK_LIMITS = (512 * 1024**2, 2 * 1024**3)
+MASK_LIMITS = (512 * 1024**2, 2 * 1024**3)
 _CHANGED = "标注已变化，请重新整理后再预览。"
 
 
@@ -52,7 +52,7 @@ def bind_mask(root, stack, image, row):
     try:
         path = member(root, rel)
         stamp = signature(path)
-        with open_volume(path, *_MASK_LIMITS) as (volume, _, _):
+        with open_volume(path, *MASK_LIMITS) as (volume, _, _):
             row.update(volume.metadata())
         placement(stack, volume)
         row.update(dicomImage=image, dicomKey=_identity(stack, rel, stamp, volume))
@@ -68,7 +68,7 @@ def bind_mask(root, stack, image, row):
 def _stream(root, rel, stamp, key, transform, unavailable):
     """Index all foreground layers once, retaining only bit-packed binary foreground."""
     swap, (sx, sy, sz) = transform
-    with open_volume(member(root, rel), *_MASK_LIMITS) as (volume, src, offset):
+    with open_volume(member(root, rel), *MASK_LIMITS) as (volume, src, offset):
         nx, ny, depth = volume.shape
         src.seek(offset)
         slope, intercept = volume.header.get_slope_inter()
@@ -101,7 +101,7 @@ def overlay(root, stack, image, rel, key, index):
         raise ViewError("标注不属于当前序列。")
     path = member(root, rel)
     stamp = signature(path)
-    with open_volume(path, *_MASK_LIMITS) as (volume, _, _):
+    with open_volume(path, *MASK_LIMITS) as (volume, _, _):
         pass
     if _identity(stack, rel, stamp, volume) != key:
         raise ViewError(_CHANGED)

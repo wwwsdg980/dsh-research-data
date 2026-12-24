@@ -41,16 +41,25 @@ window.__ModuleLoader__.load({
     const studyRisks=r=>[r.identityConflict&&'编号冲突',r.repeatedPatient&&'患者编号跨组',
       r.splitOverlap&&!r.issuerKnown&&'身份未核实',
       r.splitOverlap&&('跨集合重复'+(r.overlapReasons?.length?'（'+r.overlapReasons.join('、')+'）':''))].filter(Boolean).join(' · ')
-    Object.assign(title,{zero_only:'仅零字节',volume_limit:'整卷未检查'})
+    Object.assign(title,{zero_only:'仅零字节',partial_zero:'部分零字节',volume_limit:'整卷未检查'})
     Object.assign(title,{identity_conflict:'编号冲突',phase_conflict:'期相冲突',mask_candidate:'用途待确认',sidecar:'疑似辅助文件',repeated_patient:'患者跨组',
       split_overlap:'跨集合重复',pending_study:'同次检查待核',usable_image:'有可读影像',verified_pair:'有已核配对'})
     caption.limit='超限未做整卷检查'
     function maskStatus(m){
       if(m.maskCandidate)return '候选叠加 · 用途待确认'
+      if(m.dicomTrial)return (m.studyDateConflict&&m.roiCode?'试叠加 · 日期待核':'试叠加 · 归属待核')+(m.overLimit?' · 整卷未检查':'')
       if(!m.dicomImage)return caption[m.state]||'待核对'
       return 'DICOM 几何通过'+(m.state==='limit'||m.overLimit?' · 整卷未检查':m.state==='empty'?' · 空标注':'')
     }
-    const maskTarget=m=>m?.image||m?.dicomImage
+    const namedValues=m=>(m?.labelNames||[]).map(l=>l.value+' = '+l.name).join('、')
+    function AnnotationNames({layer:m}){
+      if(!m||(!m.annotationName&&!m.labelNames?.length))return null
+      return <div className="rd-annotation-names">
+        {m.annotationName&&<div>{m.nameSource==='roi_code'?'标注编号':'文件名线索'}　<b>{m.annotationName}</b></div>}
+        {!!m.labelNames?.length&&<div>文件内标签表　{namedValues(m)}{m.labels?.length>1?' · 显示全部非零标签':''}</div>}
+      </div>
+    }
+    const maskTarget=m=>m?.image||m?.dicomImage||m?.dicomTrial
     const isCandidateOverlay=i=>i.maskCandidate&&!!i.dicomImage
     // Overlay candidates live in images, never in the research Mask list.
     // The host alone grants a link after checking the physical coordinates.
@@ -63,7 +72,7 @@ window.__ModuleLoader__.load({
     const nearbyFor=(r,path)=>[...r.masks,...r.images.filter(i=>i.maskCandidate)]
       .filter(m=>!maskTarget(m)&&m.dicomFolderHint&&m.dicomFolderHint===path)
     const defaultImage=r=>r.masks.find(m=>m.dicomImage)?.dicomImage||r.images.find(isCandidateOverlay)?.dicomImage||
-      r.masks.find(m=>m.state==='ok'&&m.image)?.image||
+      r.masks.find(m=>m.state==='ok'&&m.image)?.image||r.masks.find(m=>m.dicomTrial)?.dicomTrial||
       r.masks.find(m=>m.image)?.image||r.images.find(i=>i.usable)?.path||
       r.images.find(i=>!unknownRole(i)&&!isDicom(i)&&!i.overLimit&&i.shape?.length)?.path||
       r.images.find(i=>i.previewable)?.path||r.images.find(i=>!unknownRole(i))?.path||r.images[0]?.path
@@ -118,7 +127,7 @@ window.__ModuleLoader__.load({
       if(d.totals)lines[0].push(cfg.useDirectoryLabels?'病例标签（'+directoryTitle(cfg.layout?.labelLevel)+'）':'目录分组（未核实）','当前条件','整批组数','当前候选组数','筛选过程',
         ...sequences.flatMap(m=>['影像数','标注数','唯一影像可读','标注非零体素数','有标注','标注非空','空间一致','配对候选'].map(name=>m+' '+name)),'人工复核意见')
       for(const row of d.cases)lines.push([row.id,label(row),concerns(row).map(x=>x.message).join(' | '),cfg.required?.join('、'),cfg.maskFor,
-        row.images.filter(m=>!isDicom(m)&&!unknownRole(m)).map(m=>m.path).join(' | '),row.masks.map(m=>(m.originalPath||m.path)+' → '+(maskTarget(m)||'未指定')).join(' | '),
+        row.images.filter(m=>!isDicom(m)&&!unknownRole(m)).map(m=>m.path).join(' | '),row.masks.map(m=>(m.originalPath||m.path)+' → '+(m.dicomTrial?(m.studyDateConflict&&m.roiCode?'未指定（试叠加，日期待核）':'未指定（试叠加，归属待核）'):maskTarget(m)||'未指定')).join(' | '),
           row.masks.map(m=>m.cropOffset?'疑似裁剪，待核偏移 '+m.cropOffset.join(','):maskStatus(m)).join(' | '),row.masks.filter(m=>choices[m.path]).map(m=>m.path+' → '+choices[m.path]).join(' | '),d.warnings.join(' | '),
         row.masks.map(m=>(m.labels||[]).join('、')||'—').join(' | '),...(d.labelFields||[]).map((f,j)=>fieldStatus(row,f,j))])
       if(d.totals)d.cases.forEach((row,i)=>lines[i+1].push(cfg.useDirectoryLabels?row.directoryLabel||'':row.folderGroup||'',criteria,d.total,d.cases.length,flow,...sequences.flatMap(m=>{
@@ -165,6 +174,12 @@ window.__ModuleLoader__.load({
         d.cases.forEach((row,i)=>lines[i+1].push(row.center||'',row.reviewedAt||'',
           (row.manualFields||[]).join(' | '),row.masks.filter(m=>m.primary).map(m=>m.originalPath||m.path).join(' | '),
           row.masks.filter(m=>m.confirmedRoleAt).map(m=>m.path).join(' | ')))
+      }
+      if(d.cases.some(c=>c.masks.some(m=>m.nameSource==='roi_code'||m.labelNames?.length))){
+        lines[0].push('用户确认的标注编号','文件内标签表（实测非零值）')
+        d.cases.forEach((row,i)=>lines[i+1].push(
+          row.masks.filter(m=>m.nameSource==='roi_code').map(m=>m.annotationName).join(' | '),
+          row.masks.filter(m=>m.labelNames?.length).map(m=>short(m.originalPath||m.path)+' · '+namedValues(m)).join(' | ')))
       }
       if(cfg.layout)lines.forEach((row,i)=>row.push(i?layoutText(cfg.layout):'整理规则'))
       const blob=new Blob(['\uFEFF'+lines.map(l=>l.map(csvCell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'})
@@ -223,8 +238,8 @@ window.__ModuleLoader__.load({
     }
     // Remount on series, mask or crop changes. Keep the requested slice
     // separate from the last response so a late frame can never be mislabelled.
-    function SliceViewer({base,id,token,call,mask,locating,heading,trial,candidate,onOverlay}){
-      const [visible,show]=state(!trial),[transparency,setTransparency]=state(34)
+    function SliceViewer({base,id,token,call,mask,locating,heading,trial,candidate,uncertain,dateReview,onOverlay}){
+      const [visible,show]=state(!trial&&(!uncertain||dateReview)),[transparency,setTransparency]=state(34)
       const [frame,draw]=state(null),[ix,seek]=state(null),[err,fail]=state(''),[attempt,retry]=state(0)
       const viewer=ref(null)
       const depth=frame?.depth||base.shape?.[2]||1
@@ -284,15 +299,16 @@ window.__ModuleLoader__.load({
       const foreground=actual?.foreground!==false
       return <>
         <div className="between subhead">{heading}
-          <button className={'switch'+(trial||candidate?' rd-trial-toggle':'')} disabled={!canOverlay} role="switch" aria-checked={canOverlay&&visible} onClick={()=>show(!visible)}><i/>{trial?'试叠加':candidate?'候选叠加':'标注叠加'}</button>
+          <button className={'switch'+(trial||candidate||uncertain?' rd-trial-toggle':'')} disabled={!canOverlay} role="switch" aria-checked={canOverlay&&visible} onClick={()=>show(!visible)}><i/>{trial||uncertain?'试叠加':candidate?'候选叠加':'标注叠加'}</button>
         </div>
         <div className={'viewer'+(dicom?' rd-dicom-view':'')} ref={viewer} title={depth>1?'滚动鼠标滚轮切换切片':''}>
           {err?<div role="alert">{err} <button onClick={()=>retry(v=>v+1)}>重试</button></div>:actual?<><div key={actual.index} className="slice" style={{'--ratio':ratio}}>
             <img alt={id+' 切片'} src={'data:image/png;base64,'+actual.png}/>
-            {actual.overlay&&visible&&canOverlay&&foreground&&<img alt={trial?'未确认的试叠加层':candidate?'用途待确认的候选层':'标注叠加层'} className="overlay" style={{opacity:(100-transparency)/100}} src={'data:image/png;base64,'+actual.overlay}/>}
+            {actual.overlay&&visible&&canOverlay&&foreground&&<img alt={trial||uncertain?'未确认的试叠加层':candidate?'用途待确认的候选层':'标注叠加层'} className="overlay" style={{opacity:(100-transparency)/100}} src={'data:image/png;base64,'+actual.overlay}/>}
           </div>
           <span className="v1">{base.modality||base.format} · Z {actual.index+1}</span>
           {canOverlay&&visible&&(trial?<span className="v2 rd-trial-label">试叠加 · 未确认</span>:
+            uncertain?<span className="v2 rd-trial-label">{foreground?dateReview?'试叠加 · 日期待核':'试叠加 · 归属待核':'本层无试叠加前景'}</span>:
             candidate?<span className="v2 rd-candidate-label">{foreground?'候选叠加 · 用途待确认':'本层无候选前景'}</span>:
             <span className="v2">{!foreground?'本层无标注':locating?'● 裁剪位置待核':'● Mask'}</span>)}
           </>:<span>{ix===null?'正在读取切片…':'正在读取第 '+(sel+1)+' 层…'}</span>}
@@ -335,7 +351,7 @@ window.__ModuleLoader__.load({
       const [reviewCrop,locate]=state('')
       const canLocate=seriesMode&&m?.cropOffset&&m.image===which
       const locating=!!canLocate&&reviewCrop===m.path
-      const mask=trial?.path||(m&&(dcm?m.dicomImage===which:(m.state==='ok'||locating)&&m.image===which)?m.path:'')
+      const mask=trial?.path||(m&&(dcm?maskTarget(m)===which:(m.state==='ok'||locating)&&m.image===which)?m.path:'')
       const eligible=r.images.filter(i=>!isDicom(i)&&!unknownRole(i)&&m?.eligible?.includes(i.path))
       const canAssign=!seriesMode&&assign&&m&&['unmatched','ambiguous'].includes(m.state)&&eligible.length>0&&r.id!=='未分组'
       const [choice,choose]=state('')
@@ -368,7 +384,7 @@ window.__ModuleLoader__.load({
         {clinicalPanel}
         {seriesMode&&base&&<div className="rd-series-state">
           <span>{[base.studyKey&&studyTitle(studies,base),phaseTitle(base),seriesTitle(base)+' '+imageState].filter(Boolean).join(' · ')}</span>
-          {!unknownRole(base)&&<span>{trial?'候选标注 · 未确认':base.usable===false?'未计为实验底图':candidate?'候选不计入科研配对':m?'当前标注 · '+maskStatus(m):'本序列暂无对应标注'}</span>}
+          {!unknownRole(base)&&<span>{trial?'候选标注 · 未确认':m?.dicomTrial?maskStatus(m):base.usable===false?'未计为实验底图':candidate?'候选不计入科研配对':m?'当前标注 · '+maskStatus(m):'本序列暂无对应标注'}</span>}
         </div>}
         {unknownRole(base)&&<div className="hint">{candidateReason(base)}。可在对话中说明文件用途，当前不作为底图或 Mask 参与配对。
           {base.candidateNonzero!=null&&<div>{base.candidateNonzero} 个非零体素
@@ -379,6 +395,7 @@ window.__ModuleLoader__.load({
           {!m&&<option value="" disabled>当前序列无对应标注</option>}{masks.map(a=><option key={a.path} value={a.path}>{a.maskCandidate?'候选 · ':''}{a.path}</option>)}</select>}
         {!seriesMode&&dcm&&nearbyFor(r,which).map(i=><div className="note" key={i.path}>{short(i.path)} · {i.dicomReason||'空间对应未经核实，不能叠加。'}</div>)}
         {maskPicker}
+        {!trial&&<AnnotationNames layer={unknownRole(base)?base:m}/>}
         {primaryPanel}
         {canAssign&&<AssignMask mask={m} paths={eligible.map(i=>i.path)} choice={choice}
           choose={path=>{choose(path);if(path)pick(path)}} assign={assign} busy={busy}/>}
@@ -388,7 +405,7 @@ window.__ModuleLoader__.load({
             <button aria-pressed={locating} onClick={()=>locate(locating?'':m.path)}>{locating?'关闭定位预览':'预览裁剪位置'}</button>
           </div>}
         {base?<>{blocked?<>{heading}<div className="hint">{dcm?base.previewIssue||'当前 DICOM 序列仅支持查看序列头。':base.overLimit?'超过单体积读取上限，未做整卷检查。':'文件读取异常，暂不能预览。'}</div></>:
-          <SliceViewer key={JSON.stringify([token,which,mask,locating,!!trial])} base={base} id={r.id} token={token} call={call} mask={mask} locating={locating} heading={heading} trial={trial} candidate={candidate} onOverlay={onOverlay}/>}
+          <SliceViewer key={JSON.stringify([token,which,mask,locating,!!trial])} base={base} id={r.id} token={token} call={call} mask={mask} locating={locating} heading={heading} trial={trial} candidate={candidate} uncertain={!!m?.dicomTrial} dateReview={!!(m?.roiCode&&m?.studyDateConflict)} onOverlay={onOverlay}/>}
           <div className={'meta'+(dcm?' rd-dicom':'')}>
             {dcm?<><div>DICOM</div><b>{dicomName(base,dicomIndex??dicom.indexOf(base))}</b>
               <div>序列描述</div><b>{base.seriesDescription||'未提供'}</b>

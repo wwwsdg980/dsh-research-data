@@ -24,7 +24,7 @@ const imageKey=(c,i,files)=>hash([c.id,c.center,i.path,i.format,i.modality,i.pha
   })])
 
 function near(i,m) {
-  const linked=m.image||m.dicomImage
+  const linked=m.image||m.dicomImage||m.dicomTrial||m.dicomFolderHint
   if(linked)return linked===i.path
   if(m.eligible?.length)return m.eligible.includes(i.path)
   return (!m.phase||!i.phase||m.phase===i.phase) && (!m.modality||!i.modality||m.modality===i.modality)

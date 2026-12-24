@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import hashlib
 import re
@@ -9,7 +10,7 @@ import warnings
 
 import numpy as np
 
-from ra_core import GRID_TOLERANCE_MM, VirtualRoot, ensure_unlinked, member, series_scope
+from ra_core import GRID_TOLERANCE_MM, VirtualRoot, apple_double, ensure_unlinked, member, series_scope
 from pathlib import PurePosixPath
 
 HEADER = ["Modality", "SeriesInstanceUID", "SeriesNumber", "SeriesDescription",
@@ -25,6 +26,10 @@ _STACKS = OrderedDict()
 
 class ViewError(ValueError):
     """Viewer messages must not expose decoder errors, metadata or local paths."""
+
+
+class CompanionFile(ValueError):
+    """A renamed AppleDouble file, excluded from the DICOM inventory."""
 
 
 def signature(path):
@@ -94,7 +99,14 @@ def _geometry(ds, stamp, pixel_tag=None):
 def header(path):
     import pydicom
     stamp = signature(path)
+    if not stamp[0]:
+        raise ViewError("文件为零字节。")
     with path.open("rb") as stream:
+        # Share the buffered read with DICOM parsing. Do not open every
+        # instance once to probe for AppleDouble and again to read its header.
+        if apple_double(path.name, stamp[0], stream.read(26)):
+            raise CompanionFile()
+        stream.seek(0)
         ds = pydicom.dcmread(stream, stop_before_pixels=True,
                             specific_tags=HEADER + ["PatientID", "IssuerOfPatientID"])
         pixel_tag = stream.tell()
@@ -218,16 +230,22 @@ def recover_stack(root, image, key):
         else:
             siblings = [path.relative_to(root).as_posix() for path in sorted(target.parent.iterdir())
                         if path.suffix.lower() in ("", ".dcm", ".dicom", ".ima")]
-        for rel in siblings:
+        # A cold preview after the worker idles must not reopen hundreds of
+        # slices serially on a removable drive. Preserve scan order and digest.
+        def read(rel):
             try:
-                file = member(root, rel)
-                if not signature(file)[0]:
-                    continue
-                info = header(file)
+                info = header(member(root, rel))
+                if info[0] == uid:
+                    return rel, info[-1]
             except Exception:
-                continue
-            if info[0] == uid:
-                frames.append((rel, info[-1]))
+                pass
+            return None
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            for start in range(0, len(siblings), 256):
+                batch = siblings[start:start+256]
+                results = pool.map(read, batch) if len(batch) >= 8 else map(read, batch)
+                frames.extend(item for item in results if item is not None)
         if frames and frames[0][0] == image:
             stack = make_stack(root, uid, frames)
             if stack.key == key:

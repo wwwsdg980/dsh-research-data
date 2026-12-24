@@ -300,7 +300,8 @@ def run(arg, progress=None):
     if isinstance(root, Path) and (not root.is_dir() or root.parent == root):
         raise ValueError("请选择具体的数据文件夹。")
     if arg['op'] == 'layout':
-        return probe_layout(root, arg.get('tableHints') is True)
+        return probe_layout(root, arg.get('tableHints') is True, compact=arg.get('compactDicom') is True,
+                            notify=progress if arg.get('progress') else None)
     if arg['op'] == 'review':
         return review_group(root, arg)
     if arg['op'] == 'reviewPreview':
@@ -362,8 +363,8 @@ def run(arg, progress=None):
                 row['issues'].append({'code': 'extra_case', 'message': '应收名单外的资料，请确认编号。'})
     return data
 
-def report_progress(done, total):
-    print(json.dumps({'progress': {'done': done, 'total': total}}), flush=True)
+def report_progress(done, total, **fields):
+    print(json.dumps({'progress': {'done': done, 'total': total, **fields}}), flush=True)
 
 
 if __name__ == '__main__':
