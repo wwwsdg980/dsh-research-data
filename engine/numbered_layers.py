@@ -7,7 +7,7 @@ from collections import defaultdict
 from pathlib import PurePosixPath
 import re
 
-from dicom_overlay import bind_mask
+from dicom_overlay import bind_mask, bind_partial
 from ra_core import MODALITIES, series_scope
 
 
@@ -26,7 +26,8 @@ def ordinal_code(rel):
 
 def check_numbered_layer(root, mask, series, stack, patient, rules, cid):
     """Collect local evidence only. No viewer grant until batch corroboration."""
-    if (not stack or not patient or not (series.get('usable') or series.get('isolatedPreview'))
+    partial = series.get('partialPreview', False)
+    if (not stack or not patient or not (series.get('usable') or series.get('isolatedPreview') or partial)
             or not series.get('studyUidKey')
             or mask.get('maskCandidate') or mask.get('state') in ('invalid', 'empty')
             or mask.get('modality') or rules.pending):
@@ -35,6 +36,9 @@ def check_numbered_layer(root, mask, series, stack, patient, rules, cid):
     if not code:
         return
     confirmed = rules.role(mask['path']) == 'roi_code'
+    if partial and (not confirmed or not mask.get('roiCode') or mask.get('overLimit')
+                    or not mask.get('nonzero') or not mask.get('labels')):
+        return
     # Require both UIDs from the actual header at their respective folder
     # boundaries, a unique local series, and the usual dated-visit checks.
     folder = series_scope(mask['path'])
@@ -45,10 +49,15 @@ def check_numbered_layer(root, mask, series, stack, patient, rules, cid):
             not rules.dicom_compatible((folder / 'mask.nii').as_posix(), cid, first.study_date, patient)):
         return
     probe = {'path': mask['path']}
-    bind_mask(root, stack, series['path'], probe)
+    if partial:
+        bind_partial(root, stack, probe)
+    else:
+        bind_mask(root, stack, series['path'], probe)
     mask.update({k: probe[k] for k in ('spacing', 'shape', 'unit') if k in probe})
-    mask['_numbered'] = (code, series['studyUidKey'], series['path'], probe.get('dicomKey'),
-                         probe.get('dicomReason'), confirmed, series.get('studyKey'))
+    mask['_numbered'] = dict(code=code, study=series['studyUidKey'], image=series['path'],
+                             key=probe.get('dicomKey'), reason=probe.get('dicomReason'),
+                             confirmed=confirmed, studyKey=series.get('studyKey'),
+                             partial=probe.get('partialReview'))
 
 
 def _identity(text):
@@ -65,8 +74,10 @@ def finish_numbered_layers(cases, previous=None):
         if patient:
             ids.add(patient)
         for layer in case['masks']:
-            if patient and layer.get('_numbered') and layer['_numbered'][3]:
-                code, study = layer['_numbered'][:2]
+            # Incomplete series cannot corroborate an unconfirmed convention.
+            evidence = layer.get('_numbered')
+            if patient and evidence and evidence['key'] and not evidence['partial']:
+                code, study = evidence['code'], evidence['study']
                 patients[code].add(patient)
                 studies[code].add(study)
     for case in cases:
@@ -74,10 +85,15 @@ def finish_numbered_layers(cases, previous=None):
             candidate = layer.pop('_numbered', None)
             if not candidate:
                 continue
-            code, _, image, key, reason, confirmed, study_key = candidate
+            code, image, key = candidate['code'], candidate['image'], candidate['key']
+            confirmed, study_key, partial = candidate['confirmed'], candidate['studyKey'], candidate['partial']
             stem = PurePosixPath(layer['path']).name.casefold().split('.')[0].rsplit('_', 1)[0]
             parts = stem.split('_')
-            if not case.get('patientId') or any('_'.join(parts[:end]) in ids for end in range(1, len(parts) + 1)):
+            if not case.get('patientId'):
+                continue
+            if any('_'.join(parts[:end]) in ids for end in range(1, len(parts) + 1)):
+                if confirmed:
+                    layer['dicomReason'] = '标注编号与已有病例标识重合，请核实归属。'
                 continue
             if previous is not None:
                 # A one-case NIfTI recheck cannot infer a cohort convention.
@@ -88,10 +104,10 @@ def finish_numbered_layers(cases, previous=None):
                 continue
             layer['dicomFolderHint'] = image
             if not key:
-                layer['dicomReason'] = reason or '无法核实标注空间。'
+                layer['dicomReason'] = candidate['reason'] or '无法核实标注空间。'
                 continue
             layer['dicomKey'] = key
-            if confirmed and study_key:
+            if confirmed and study_key and not partial:
                 # Explicit vocabulary never settles a conflicting date. A
                 # verified pair also requires an actual foreground below.
                 layer.update(dicomImage=image, studyKey=study_key)
@@ -100,14 +116,19 @@ def finish_numbered_layers(cases, previous=None):
                 case['issues'][:] = [i for i in case['issues']
                                      if i.get('file') != layer['path'] or i['code'] != 'unmatched_mask']
                 continue
-            # A confirmed vocabulary resolves filename semantics, not the
-            # date conflict between sibling series. No cross-series consent.
+            # Resolving a name cannot resolve dates or restore absent CT planes.
             layer['dicomTrial'] = image
             if not study_key:
                 layer['studyDateConflict'] = True
-            layer['dicomReason'] = ('本序列空间核对通过，但同一检查号下的序列日期不同。仅供查看，未计入配对。'
-                                    if not study_key else
-                                    '多个病例重复使用此类编号，空间核对通过。请核对标注归属，未计入配对。')
+            if partial:
+                layer['partialReview'] = partial
+                dates = '同一检查号下的序列日期不同。' if not study_key else ''
+                layer['dicomReason'] = (f"序列不完整。标注共 {partial['total']} 层有前景，"
+                                        f"其中 {partial['visible']} 层可在原图核对。{dates}未计入配对。")
+            elif not study_key:
+                layer['dicomReason'] = '本序列空间核对通过，但同一检查号下的序列日期不同。仅供查看，未计入配对。'
+            else:
+                layer['dicomReason'] = '多个病例重复使用此类编号，空间核对通过。请核对标注归属，未计入配对。'
             for issue in case['issues']:
                 if issue.get('file') == layer['path'] and issue['code'] == 'unmatched_mask':
                     issue['message'] = layer['dicomReason']

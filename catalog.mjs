@@ -11,7 +11,7 @@ import {acquisitionPhases,candidateKind} from './layout-profile.mjs'
 import {assessCase,annotateInventory,researchCounts,engineLayout,validPair,knownNiftiImage,selectedMask} from './research-checks.mjs'
 
 import {applyFilters, replayFilters, reconcileFilters, publicSteps, publicInvalidations, FilterError,
-  has, onlyZero, status, labeled, covered, inventoryCase, knownField, received} from './filter-workflow.mjs'
+  has, onlyZero, blockedNumberedMask, status, labeled, covered, inventoryCase, knownField, received} from './filter-workflow.mjs'
 
 const known = new Set(sequences)
 // Mirror the engine's DICOM Modality allowlist. Never use a free-text
@@ -20,6 +20,26 @@ export const dicomModalities = Object.freeze(['CT','MR','PT','US','CR','DX','MG'
 const check = (ok, message) => { if (!ok) throw new Error(message) }
 
 const digest = value => typeof value==='string' && /^[a-f0-9]{64}$/.test(value)
+
+function allowTrial(c,images,row) {
+  if (!row.dicomTrial) return !row.partialReview
+  if (row.dicomImage || row.image || row.maskCandidate || row.phaseConflict || c.sourceConflict || c.identityConflict ||
+      !['unmatched','limit'].includes(row.state) || row.dicomFolderHint!==row.dicomTrial ||
+      path.posix.dirname(row.path)!==path.posix.dirname(row.dicomTrial)) return false
+  const image=images.find(i=>i.format==='DICOM' && i.path===row.dicomTrial)
+  if (!image?.previewable || image.phaseConflict || image.seriesConflict || image.unreadableMembers) return false
+  if (!row.partialReview) return !image.previewIssue && !image.unavailableCount && !image.partialPreview &&
+    (image.usable===true || (image.isolatedPreview && image.studyDateConflict))
+  // A grant limited to the received planes is valid only for an explicit
+  // numbered mask on this exact incomplete series, never a study pair.
+  const {visible,total}=row.partialReview
+  return row.roiCode && row.nameSource==='roi_code' && row.state==='unmatched' &&
+    !row.overLimit && row.nonzero>0 && row.labels?.length && !row.studyKey &&
+    Number.isSafeInteger(visible) && visible>0 && Number.isSafeInteger(total) && total>=visible &&
+    visible<=image.shape?.[2]-(image.unavailableCount||0) && total<=row.shape?.[2] &&
+    image.partialPreview===true && image.usable===false && !!(image.unavailableCount || image.previewIssue) &&
+    !!image.studyDateConflict===!!row.studyDateConflict
+}
 
 // Snapshot authorization from the worker, not from a later UI request. Keep
 // the digests off the wire, including in legacy scan responses.
@@ -36,19 +56,20 @@ export function preparePreviews(scan) {
       local.set(image.path,{id:c.id,stackKey:image.format==='DICOM'?stackKey:'',masks:new Map()})
       return image
     })
+    function measuredLabels(row) {
+      // Grants are stored as JSON when saving a dataset.
+      return row.labels?.length>1 ? {labelValues:[...row.labels]} : {}
+    }
     function grantOverlay(row,key) {
       const target=local.get(row.dicomImage||row.dicomTrial)
       // The scanner must have verified the physical grid in this exact series.
       // Trial-only grants cannot stand in for assigned images or formal pairs.
-      const safe=!row.dicomTrial || (!row.dicomImage && !row.image && !row.maskCandidate &&
-        !c.sourceConflict && !c.identityConflict && ['unmatched','limit'].includes(row.state) &&
-        row.dicomFolderHint===row.dicomTrial && path.posix.dirname(row.path)===path.posix.dirname(row.dicomTrial) &&
-        images.some(i=>i.format==='DICOM' && i.path===row.dicomTrial && !i.previewIssue && !i.unavailableCount &&
-          !i.phaseConflict && !i.seriesConflict && (i.usable===true || (i.isolatedPreview && i.studyDateConflict))))
-      if (safe && target?.stackKey && digest(key)) target.masks.set(row.path,{dicomKey:key})
+      const safe=allowTrial(c,images,row)
+      if (safe && target?.stackKey && digest(key)) target.masks.set(row.path,{dicomKey:key,...measuredLabels(row)})
       else {
         delete row.dicomImage
         delete row.dicomTrial
+        delete row.partialReview
       }
     }
     // A candidate often precedes its stack. Resolve grants only after indexing
@@ -61,7 +82,7 @@ export function preparePreviews(scan) {
     const masks=c.masks.map(({dicomKey,...mask})=>{
       const nifti=local.get(mask.image)
       if (nifti && !nifti.stackKey) {
-        if (mask.state==='ok') nifti.masks.set(mask.path,{})
+        if (mask.state==='ok') nifti.masks.set(mask.path,measuredLabels(mask))
         if (mask.state==='grid' && Array.isArray(mask.cropOffset))
           nifti.masks.set(mask.path,{reviewOffset:[...mask.cropOffset]})
       }
@@ -72,7 +93,8 @@ export function preparePreviews(scan) {
     })
     for(const layer of c.results??[])for(const {image,dicomKey} of layer.candidates) {
       const grant=local.get(image)
-      if(grant && (!grant.stackKey || digest(dicomKey)))grant.masks.set(layer.path,dicomKey?{dicomKey}:{})
+      if(grant && !grant.masks.has(layer.path) && (!grant.stackKey || digest(dicomKey)))
+        grant.masks.set(layer.path,dicomKey?{dicomKey}:{})
     }
     for (const [image,grant] of local) previews.set(image,grant)
     const issues=(c.issues??[]).filter(i=>i.code!=='dicom_inventory')
@@ -83,7 +105,7 @@ export function preparePreviews(scan) {
   return {data:{...scan,cases},previews,reviews}
 }
 
-export function previewRequest(batch,{image,mask='',index=null,reviewCrop=false}) {
+export function previewRequest(batch,{image,mask='',index=null,reviewCrop=false,labelValue=null}) {
   const grant=batch?.previews.get(image)
   const denied='影像或配对不在当前清单，请重新选择。'
   check(grant && typeof image==='string' && image && typeof mask==='string' &&
@@ -92,6 +114,14 @@ export function previewRequest(batch,{image,mask='',index=null,reviewCrop=false}
   check((!mask || pair) && typeof reviewCrop==='boolean',denied)
   check(index===null || (Number.isSafeInteger(index)&&index>=0&&index<100000),'切片位置无效。')
   const request={op:'preview',root:batch.root,image,mask,index}
+  if (labelValue!==null) {
+    // Older saved grants contain only the pair key. Use the original
+    // measurements of this exact mask, never a proposed label table.
+    const values=pair?.labelValues??batch.rows?.find(c=>c.id===grant.id)?.masks.find(m=>m.path===mask)?.labels
+    check(pair && !reviewCrop && Number.isSafeInteger(labelValue) && labelValue>0 && labelValue<=65535 &&
+      Array.isArray(values) && values.length>1 && values.includes(labelValue),'请选择当前标注实际存在的非零标签。')
+    request.labelValue=labelValue
+  }
   if (batch.config?.layout) request.layout=engineLayout(batch.config.layout)
   if (grant.stackKey) {
     check(!reviewCrop,denied)
@@ -185,6 +215,8 @@ function count(cases) {
     dicomSeries:0, dicomFiles:0, dicomCases:0, dicomModalities:{},
     dicomPreviewableSeries:0, dicomPreviewableGroups:0, dicomDateConflictGroups:0,
     dicomOverlayMasks:0, dicomOverlayCases:0, roiCodeMasks:0, dicomDateReviewMasks:0, streamedMasks:0,
+    blockedRoiMasks:0, blockedRoiGroups:0, partialReviewMasks:0, partialReviewGroups:0,
+    partialMarkedLayers:0, partialVisibleLayers:0, partialHiddenMasks:0,
     dicomCandidateOverlays:0, dicomCandidateGroups:0, dicomReviewMasks:0, dicomReviewGroups:0,
     emptyDicom:0, emptyNifti:0, zeroByteCases:0, zeroOnlyCases:0, invalidDicom:0, invalidDicomCases:0,
     overLimitMasks:0, overLimitImages:0, overLimitCases:0,
@@ -222,6 +254,19 @@ function count(cases) {
     if (c.images.some(i=>i.format==='DICOM' && i.previewable))r.dicomPreviewableGroups++
     if (c.images.some(i=>i.studyDateConflict))r.dicomDateConflictGroups++
     r.roiCodeMasks+=c.masks.filter(m=>m.roiCode).length
+    const blocked=c.masks.filter(blockedNumberedMask).length
+    if(blocked)r.blockedRoiGroups++
+    r.blockedRoiMasks+=blocked
+    const partial=c.masks.filter(m=>m.dicomTrial&&m.partialReview)
+    if(partial.length)r.partialReviewGroups++
+    r.partialReviewMasks+=partial.length
+    // Count marked planes per mask. Two different ROIs on the same CT
+    // slice are two opportunities to verify an annotation.
+    for(const {partialReview:{total,visible}} of partial){
+      r.partialMarkedLayers+=total
+      r.partialVisibleLayers+=visible
+      if(visible<total)r.partialHiddenMasks++
+    }
     r.dicomDateReviewMasks+=c.masks.filter(m=>m.dicomTrial&&m.studyDateConflict).length
     r.streamedMasks+=c.masks.filter(m=>m.streamChecked).length
     const candidates=c.images.filter(i=>i.maskCandidate && i.dicomImage).length
@@ -289,6 +334,35 @@ function requirementChecks(b) {
   }
   return {required:checkFor(b.config.required.length,'missing_modality'),
     maskFor:checkFor(b.config.maskFor,'missing_mask')}
+}
+
+// Return positional counts only. The tool verifies that the requested words
+// came from this turn. Never enumerate the dataset's prefixes to a model.
+function numberedCounts(b,codes) {
+  const rules=new Set((b.config.layout?.roleRules??[]).filter(r=>r.role==='roi_code').map(r=>r.word.toUpperCase()))
+  const results=codes.map((code,i)=>({position:i+1,confirmed:rules.has(code),groups:0,masks:0,
+    overlay:0,trial:0,partial:0,hidden:0,blocked:0}))
+  const byCode=new Map(codes.map((code,i)=>[code,results[i]]))
+  for(const row of b.rows){
+    const seen=new Set()
+    for(const m of row.masks){
+      if(!m.roiCode)continue
+      const r=byCode.get(m.roiCode.toUpperCase())
+      if(!r?.confirmed)continue
+      if(!seen.has(r)){seen.add(r);r.groups++}
+      r.masks++
+      if(blockedNumberedMask(m))r.blocked++
+      else if(!m.dicomTrial)r.overlay++
+      else {
+        r.trial++
+        if(m.partialReview){
+          r.partial++
+          if(m.partialReview.visible<m.partialReview.total)r.hidden++
+        }
+      }
+    }
+  }
+  return results
 }
 
 function summarize(b) {
@@ -754,12 +828,13 @@ export function createCatalog(engine, safeRoot, demo,options={}) {
     commit(sessionId,{...b,revision:randomUUID(),exportRequest:randomUUID(),exportUntil:Date.now()+60000})
     return {...summary,exportRequested:true}
   }
-  function describe({sessionId,signal,includeSimulation=false}) {
+  function describe({sessionId,signal,includeSimulation=false,roiCodes}) {
     signal?.throwIfAborted()
     if(draftFor(sessionId))throw new LayoutError('已读取目录结构，请先用 probe_imaging_layout 空参数获取结构，再用 organize_imaging_data 整理。')
     check(!busy.has(sessionId),'正在更新清单，请稍后查询。')
     const b=current(sessionId)
     const result=summarize(b)
+    if(roiCodes)result.roiCodeCounts=numberedCounts(b,roiCodes)
     if(includeSimulation) {
       const proposal=simulations.get(b)
       const preview=proposal && replayFilters(b,proposal)
@@ -872,7 +947,7 @@ export function createCatalog(engine, safeRoot, demo,options={}) {
       if (p.paired) return filter({sessionId,filter:{paired:p.paired},signal})
       if (['HGG','LGG'].includes(p.status)) return filter({sessionId,filter:{folderGroup:p.status},signal})
       if (['missing_observed','duplicate_source_id','grid_mismatch','crop_candidate','usable_mask','invalid_image',
-        'unmatched_mask','missing_directory_label','zero_byte','zero_only','partial_zero','volume_limit','invalid_dicom','dicom_inventory','dicom_overlay','dicom_candidate','dicom_review','dicom_preview','dicom_date_conflict'].includes(p.status))
+        'unmatched_mask','missing_directory_label','zero_byte','zero_only','partial_zero','volume_limit','invalid_dicom','dicom_inventory','dicom_overlay','dicom_candidate','dicom_review','blocked_roi','dicom_partial_review','dicom_preview','dicom_date_conflict'].includes(p.status))
         return filter({sessionId,filter:{issue:p.status},signal})
       check(['pass','miss','review','all'].includes(p.status),'清单已更新，请重试。')
       return filter({sessionId,filter:{status:p.status},signal})
@@ -880,6 +955,7 @@ export function createCatalog(engine, safeRoot, demo,options={}) {
     if (method==='sessionPreview') {
       check(b.token===p.token,'影像不在当前清单，请重新选择。')
       let request
+      check(p.labelValue==null || (p.resultId===undefined && !p.trial),'待确认的配对只支持查看全部标签。')
       if(p.resultId!==undefined) {
         reviewScope(sessionId,b,p)
         const layer=b.dataset?.layers.find(l=>l.id===p.resultId)
@@ -897,7 +973,7 @@ export function createCatalog(engine, safeRoot, demo,options={}) {
       if(b.dataset)datasets.available(b)
       const result=await engine.run(withIndex(b,request),signal)
       check(batches.get(sessionId)===b && !busy.has(sessionId) && !draftFor(sessionId),'清单已更新，请重试。')
-      if(b.dataset && p.mask && request.dicomKey && !p.resultId && !p.trial && result.overlay && result.foreground!==false && !result.overlayIssue) {
+      if(b.dataset && p.mask && request.dicomKey && request.labelValue==null && !p.resultId && !p.trial && result.overlay && result.foreground!==false && !result.overlayIssue) {
         if(!viewedOverlays.has(b))viewedOverlays.set(b,new Set())
         viewedOverlays.get(b).add(JSON.stringify([p.image,p.mask]))
       }

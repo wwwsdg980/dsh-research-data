@@ -22,7 +22,7 @@ def cached_reviewer(review, root, groups, cache, layout, required, mask_for):
             item = root.members[rel]
             files.append((rel, fmt, item['source'], item['path'], item['stamp'], item['sha256']))
             cache['caseByFile'][rel] = cid
-        keys[cid] = digest('case-v2', cid, files, layout, required, mask_for)
+        keys[cid] = digest('case-v3', cid, files, layout, required, mask_for)
 
     def evaluate(root, cid, *args):
         key = keys[cid]

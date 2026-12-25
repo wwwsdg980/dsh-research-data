@@ -20,6 +20,15 @@ test('dataset follow-ups stay scoped to the current session, including elliptica
   }
 })
 
+test('numbered mask counts are read-only follow-ups, never new inventories',()=>{
+  for(const prompt of ['H5 和 Q7 各有多少份','Q7还有几份','H5 里有多少份不能叠加？']){
+    assert.equal(request(prompt),undefined)
+    const intent=imagingIntent(message(prompt),'report')
+    assert.equal(intent.kind,'current')
+    assert.equal(intent.readOnly,true)
+  }
+})
+
 test('binds one literal path from the direct request, preserving study names and spaces',()=>{
   for(const text of [prompt,directory+' 帮我整理一下数据',directory+'，帮我整理一下',
     '请把这个文件夹的数据整理一下\n'+directory,'整理 “'+directory+'” 中的影像和 Mask',

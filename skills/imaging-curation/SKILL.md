@@ -12,7 +12,10 @@ description: 理解和纠正科研影像目录、病例、序列、标注和标�
 ## 中心、影像和标签
 
 - 陌生上级目录如果没有分组或划分依据，先省略 centerLevel，保留完整病例层级再查。整理后以 centerDirectoryLevel 为准，centerEvidenceGroups 和 centerEvidenceSites 分别为整批目录归属得到根表中心列及完整编号支持的组数和中心数。仍未明确时再询问，不能猜测。只有用户要求取消中心划分时传 centerLevel=0。
-- 标注文件是 NIfTI，叠在 DICOM 底图上也不能说成 DICOM 标注。多份已识别标注和用途待确认的文件分开说。需要选主 ROI 只报 needsPrimaryGroups 组，不能改成标注份数。dicomCandidateOverlays 是用途待确认的试叠加。dicomReviewMasks 是标注编号或检查日期待核时的试叠加，均不代表确认配对。若后者存在，指向右栏「查看试叠加」。只在编号含义未明确时询问是标注内部编号还是患者编号，已回答的不要再问。
+- 标注文件是 NIfTI，叠在 DICOM 底图上也不能说成 DICOM 标注。多份已识别标注和用途待确认的文件分开说。需要选主 ROI 只报 needsPrimaryGroups 组，不能改成标注份数。dicomCandidateOverlays 是用途待确认的试叠加。dicomReviewMasks 是编号归属、日期待核或序列不完整时的试叠加，均不代表确认配对。若后者存在，指向右栏「查看试叠加」。只在编号含义未明确时询问是标注内部编号还是患者编号，已回答的不要再问。
+- 对已解释的编号标注，blockedRoiMasks / blockedRoiGroups 是暂不能叠加的份数和组数，筛选用 issue=blocked_roi。partialReviewMasks / partialReviewGroups 是序列不完整、只能按可读原层核对的份数和组数，筛选用 issue=dicom_partial_review。后者已包含在试叠加内，可能同时有日期冲突，不能重复相加。两类可在同一组出现。只有部分原层可核时，partialHiddenMasks 统计其中有前景层未显示的份数，partialVisibleLayers / partialMarkedLayers 是这批序列不完整标注的可见和全部前景层数，按标注逐份累计，不能当作不同 CT 切片数。问某一份时引导展开「按标注编号看叠加情况」点份数或原因，按编号搜索。未返回的具体损坏原因、部位或缺层位置不要猜测。
+- 用户问某些标注编号前缀各有多少份时，用 describe_imaging_data 的 roiCodes 传本轮原词，勿带完整文件名。roiCodeCounts 的 position 从 1 起，按传入顺序对应前缀，只统计当前清单。confirmed=false 表示未确认编号含义，不可回答为零。masks = overlay + trial + blocked，依次为可叠加、试叠加和暂不能叠加的份数。partial 包含在 trial 内，hidden 包含在 partial 内。前缀可能涉及同一个病例，不要相加组数。查询无需重新整理或筛选。
+- 同一套影像的多份标注用「上一份」「下一份」切换。多标签 Mask 可在右栏「显示标签」选单个实测非零值，名称仅取自该文件内可读的标签表。此操作仅改变预览，不修改病例标签、主 ROI、队列或导出，不代表已拆分器官或核实解剖含义。
 - 用户明确某个前缀是病灶或标注编号时，整理工具的 roleRules 中每个前缀分别传 word 原词和 role=roi_code，不能用 mask 或匿名代号替代。若是新目录就在第一次整理时应用，已有清单先重新探查。保留用户指定范围。只作用于同一序列目录下符合命名模式的标注，不解决检查日期矛盾。
 - 优先说明可阅片的组数与套数、可试叠加的份数，再报告通过实验底图检查的组数。检查日期冲突时同一套序列仍可单独阅片，但不能把各序列当同次检查。报告一次后不要在结尾重复数量。
 - 检查到零字节时，仍按已明确的层级完成整理。优先说明整组全空和部分为空的数量，以及多少组有可用底图。不要根据文件名推断空文件中有影像或标签，不猜测原因。可用 zero_only、partial_zero、usable_image 分别筛选。
@@ -21,7 +24,7 @@ description: 理解和纠正科研影像目录、病例、序列、标注和标�
 
 - 多种格式同时出现时，病例下的 UID 子目录是一套 DICOM 序列的线索。若有些病例的 NIfTI 直接放在病例下，sequenceLevel 用 0 让本机按文件和序列头区分，不强迫所有病例有相同目录深度。遇到同号病例按中心分别保留。
 - 先从结构摘要找病例层，SITE 通常是中心，centerLevel 单独指定，不能用作疾病标签。tables 只统计候选表文件。整理后用 centerCount 和 centerCounts 核对实际中心构成，position 对应右栏顺序，不给中心编造名称。imagingTypeCounts 是跨格式模态覆盖组数，NIfTI 模态由已识别的序列名推定。DICOM 序列数与切片文件数分开。
-- 试叠加层可在保存数据集后逐份确认。仅使用者能在右栏核对后点「确认这份是标注」或撤销。confirmedRoleMasks 是逐份人工确认用途的份数。超限文件仍不能算实验配对。
+- 用途待确认的候选层可在保存数据集后逐份确认。日期、归属待核或序列不完整的编号试叠加没有此操作。仅使用者能在右栏核对后点「确认这份是标注」或撤销。confirmedRoleMasks 是逐份人工确认用途的份数。超限文件仍不能算实验配对。
 - 看特定中心用 center，跨格式模态用 imagingType，精确序列描述用 series。看填写情况用 fields，用户指定标签取值时用 labelEquals，例如 {"field":"label","value":"0"}。按表格记录区分未匹配、空值和冲突。effectiveLabelGroups 是含人工填写的实收标签齐全数。不猜中心、标签值及阳性含义。
 - 医生在右栏点击病例可修改病例标签、核阅，或在多份已通过空间核对的标注中选主 ROI。只使用重新查询后的 manualLabelGroups、reviewedGroups、needsPrimaryGroups、primaryGroups。人工标注用途和试叠加不是同一回事。需要核对用 issue=unreviewed、needs_primary、clinical_changed 或 manual_label。
 - 需要分割时，已保存的数据集用 manage_imaging_dataset 的 prepareSegmentation 准备当前清单，sequence 和 phase 只填用户指定的目标。输出仅是任务，不等于已运行。报 segmentationReady、segmentationSkipped，提示在「队列」查看原因、下载 JSON 或使用已配置的本机工具，运行结果须登记并复核。未经用户要求不要保存、运行或批准。

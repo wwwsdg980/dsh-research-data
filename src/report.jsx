@@ -1,5 +1,5 @@
     const buckets={all:'全部',pass:'未见异常',miss:'有缺项',review:'待复核'}
-    Object.assign(title,{complete_modalities:'必需序列均有',mask_foreground:'Mask 有前景',usable_mask:'有可叠加标注',dicom_overlay:'DICOM 可叠加 Mask',dicom_candidate:'DICOM 可试叠加',dicom_review:'标注试叠加',dicom_date_conflict:'检查日期冲突',dicom_preview:'DICOM 可阅片',
+    Object.assign(title,{complete_modalities:'必需序列均有',mask_foreground:'Mask 有前景',usable_mask:'有可叠加标注',dicom_overlay:'DICOM 可叠加 Mask',dicom_candidate:'DICOM 可试叠加',dicom_review:'标注试叠加',blocked_roi:'编号标注暂不能叠加',dicom_partial_review:'不完整序列试叠加',dicom_date_conflict:'检查日期冲突',dicom_preview:'DICOM 可阅片',
       duplicate_source_id:'编号重复',missing_observed:'缺常见序列',crop_candidate:'疑似裁剪',
       has_directory_label:'有目录标签',missing_directory_label:'缺目录标签'})
     function filterLabel(f){
@@ -277,10 +277,13 @@
           if(currentData.current===data){writeError.current=fmt(e);retry(n=>n+1)}
         }finally{if(currentData.current===data)spin(false)}
       }
-      function pick(i){
+      function pick(i,location=null,button=null){
         if(busy)return
-        if(!active&&i!==null)returnSpot.current={top:pane.current.scrollTop}
-        select(i);setOutside(null);restore(null);notify('');pane.current?.scrollTo(0,0)
+        if(!active&&i!==null){
+          const list=button?.closest('.rd-layer-hits')
+          returnSpot.current={top:pane.current.scrollTop,button,list,listTop:list?.scrollTop}
+        }
+        select(i);setOutside(null);restore(location);notify('');pane.current?.scrollTo(0,0)
       }
       effect(()=>{
         const spot=returnSpot.current
@@ -356,34 +359,15 @@
       </div>
     }
 
-    // Describe evidence already in the report, without creating a series
-    // link from a directory name or enabling an unverified overlay.
-    function blockedLayerReason(r,m){
-      if(m.dicomReason)return m.dicomReason.replace(/[。.]$/,'')
-      if(m.state==='empty')return '标注没有前景'
-      if(m.state==='invalid')return '标注读取或标签检查未通过'
-      if(m.overLimit)return '标注超过读取上限'
-      if(r.identityConflict||r.sourceConflict)return '患者或来源归属冲突'
-      const folder=path=>path.slice(0,path.lastIndexOf('/')+1)
-      const local=r.images.filter(i=>isDicom(i)&&folder(i.path)===folder(m.path))
-      if(!local.length)return '同目录没有可核对的 DICOM 序列'
-      if(local.length>1)return '同目录有多套序列，标注归属待核'
-      const [i]=local
-      if(i.unreadableMembers)return '同目录序列含空文件或不可读切片'
-      if(i.unavailableCount)return '同目录序列有像素不完整的切片'
-      if(i.previewIssue)return '同目录序列 · '+i.previewIssue.replace(/[。.]$/,'')
-      if(i.seriesConflict||i.phaseConflict||m.phaseConflict)return '序列信息或期相有冲突'
-      return '原序列或标注归属未核实'
-    }
-
     const needsPairing=m=>!maskTarget(m)&&m.eligible?.length&&m.nonzero!==0&&!m.overLimit&&['ambiguous','unmatched'].includes(m.state)
     function CaseBrowser({inspectResult,data,chosen,pick,preview,focus,assign,busy,excluded,tools}){
       const r=excluded?.row||data.cases[chosen]
       const [selected,setSeries]=state(focus), [query,search]=state('')
       const [seen,mark]=state('')
       const linked=defaultImage(r)
+      const blocked=selected?.id===r.id&&selected.blocked&&r.masks.find(m=>m.path===selected.mask&&!m.dicomImage&&!m.dicomTrial&&!(m.image&&m.state==='ok'))
       const image=r.images.find(i=>selected?.id===r.id&&i.path===selected.path)
-        ||r.images.find(i=>i.path===linked)||r.images.find(i=>i.format==='NIfTI')||r.images[0]
+        ||(blocked?null:r.images.find(i=>i.path===linked)||r.images.find(i=>i.format==='NIfTI')||r.images[0])
       const dicom=r.images.filter(isDicom)
       const dicomIndex=dicom.indexOf(image)
       const bound=image?overlaysFor(r,image.path):[]
@@ -392,7 +376,7 @@
       const unbound=r.masks.filter(m=>!maskTarget(m)&&!m.dicomFolderHint&&!pending.includes(m))
       const applicable=pending.filter(m=>!unknownRole(image)&&(!m.studyKey||m.studyKey===image?.studyKey)&&
         (!m.phase||m.phase===image?.phase))
-      const reviewing=(selected?.id===r.id&&applicable.find(m=>m.path===selected.review))||applicable[0]
+      const reviewing=!blocked&&((selected?.id===r.id&&applicable.find(m=>m.path===selected.review))||applicable[0])
       const choice=selected?.id===r.id&&selected.review===reviewing?.path&&selected.candidate||''
       const trial=reviewing&&choice&&choice===image?.path?{
         path:reviewing.path,
@@ -413,10 +397,12 @@
         <p>{!choice?'选择底图后可试叠加，确认前不会更改清单。':selected.verified===false?'暂不能确认这组对应关系，请查看底图和检查原因。':
           selected.verified?'可试叠加查看位置。请核对采集来源，确认后会重查并更新会话清单。':'正在检查候选影像与标注的空间关系…'}</p>
       </section>
-      const relevant=new Set([image?.path,...bound.map(m=>m.path)])
-      const issues=r.issues.filter(i=>!i.file||relevant.has(i.file)||i.code==='zero_byte'||i.code==='invalid_dicom')
-      const selectedMask=(selected?.id===r.id&&bound.find(m=>m.path===selected.mask))||bound.find(m=>m.primary)||bound[0]
-      const where={id:r.id,path:image?.path,mask:selectedMask?.path,before:data.cases.length,outside:!!excluded}
+      const selectedMask=blocked?null:(selected?.id===r.id&&bound.find(m=>m.path===selected.mask))||bound.find(m=>m.primary)||bound[0]
+      // The badge still describes the whole group. Avoid copying warnings
+      // from other CT series and their masks into the selected slice view.
+      const relevant=new Set([image?.path,...(isDicom(image)?[selectedMask?.path]:bound.map(m=>m.path))])
+      const issues=r.issues.filter(i=>!i.file||relevant.has(i.file)||i.code==='zero_byte')
+      const where={id:r.id,path:image?.path,mask:blocked?.path||selectedMask?.path,blocked:!!blocked,before:data.cases.length,outside:!!excluded}
       const locked=busy||!!data.dataset?.stale||!!data.dataset?.outdated||!!data.dataset?.pending?.entries.length
       const commit=(values,edit=false)=>tools.run('clinical',{caseId:r.id,...values},{...where,edit})
       const saveHere=name=>tools.run('save',{name},{...where,edit:true})
@@ -447,15 +433,20 @@
         if(item.top<box.top)list.scrollTop+=item.top-box.top
         else if(item.bottom>box.bottom)list.scrollTop+=item.bottom-box.bottom
       },[r.id,image?.path,selectedMask?.path,maskQuery])
-      const maskMatches=bound.filter(m=>!maskQuery.trim()||[short(m.originalPath||m.path),m.annotationName,namedValues(m)]
-        .join(' ').toLowerCase().includes(maskQuery.trim().toLowerCase()))
+      const term=maskQuery.trim().toLowerCase()
+      const maskMatches=bound.filter(m=>!term||[short(m.originalPath||m.path),m.annotationName,namedValues(m)]
+        .join(' ').toLowerCase().includes(term)||(/^\d+$/.test(term)&&m.labels?.includes(Number(term))))
+      const chooseLayer=m=>setSeries({id:r.id,path:image.path,mask:m.path})
+      const layerIndex=maskMatches.indexOf(selectedMask)
+      const layerJump=!trial&&layerIndex>=0&&maskMatches.length>1&&
+        <LayerJump layers={maskMatches} index={layerIndex} choose={chooseLayer} busy={busy}/>
       const maskPicker=image&&(!isDicom(image)||!!bound.length)&&<section className="box rd-masks"><h2>{image.modality||'当前序列'} {hasCandidates?'叠加层':'Mask'} <small>{bound.length}</small></h2>
         {!bound.length&&<p className="note">当前序列没有已配对的 Mask</p>}
         {bound.length>=5&&<input type="search" aria-label="查找标注" placeholder="查名称、编号或文件内标签" value={maskQuery} onChange={e=>searchMask(e.target.value)}/>}
         {!!bound.length&&!maskMatches.length&&<p className="note">没有匹配的标注，当前图层未变</p>}
         <div className="rd-layer-options" ref={layerList}>
         {maskMatches.map(m=><button key={m.path} title={m.path} className={m.maskCandidate||m.dicomTrial?'rd-overlay-candidate':''}
-          aria-pressed={m===selectedMask} onClick={()=>setSeries({id:r.id,path:image.path,mask:m.path})}>
+          aria-pressed={m===selectedMask} onClick={()=>chooseLayer(m)}>
           <span>{m.primary?'主 ROI · ':''}{m.roiCode?m.annotationName||m.roiCode:short(m.originalPath||m.path)}</span><small>{m.external?'外部结果 · 已复核':m.maskCandidate?'候选 · 用途待确认':m.cropOffset?'疑似裁剪':maskStatus(m)}{m.labels?.length?' · 非零值 '+m.labels.slice(0,12).join('、')+(m.labels.length>12?' 等 '+m.labels.length+' 种':''):''}</small>
         </button>)}
         </div>
@@ -478,13 +469,13 @@
         <SeriesList row={r} image={image} dicom={dicom} missing={missing} select={s=>setSeries({id:r.id,path:s.path})}/>
         <div className="rd-readout" key={r.id}>
           <Detail seriesMode={true} labelLevel={data.config.layout?.labelLevel}
-            clinicalPanel={clinicalPanel} primaryPanel={primaryPanel}
+            clinicalPanel={clinicalPanel} primaryPanel={primaryPanel} layerJump={layerJump}
             onOverlay={!trial&&(selectedMask?.primaryOption||roleOption)?()=>mark(selectedMask.path):undefined}
-            caseRow={r} reviewPanel={reviewPanel} assign={assign} busy={busy} trial={trial} excluded={excluded}
+            caseRow={r} blockedLayer={blocked&&<BlockedLayer row={r} mask={blocked} image={image}/>} reviewPanel={reviewPanel} assign={assign} busy={busy} trial={trial} excluded={excluded}
             r={{...r,issues,images:image?[image]:[],masks:selectedMask&&!trial?[selectedMask]:[]}} maskPicker={isDicom(image)&&maskPicker}
             token={data.token} manual={data.manual||{}} labelFields={data.labelFields} total={data.cases.length} at={chosen} dicomIndex={dicomIndex}
             move={delta=>pick(chosen+delta)} focusTable={()=>pick(null)} call={preview}/>
-          {!isDicom(image)&&!unknownRole(image)&&!trial&&maskPicker}
+          {!blocked&&!isDicom(image)&&!unknownRole(image)&&!trial&&maskPicker}
           <CaseOrigins data={data} row={r} image={image} mask={selectedMask} inspect={inspectResult}/>
           {!!nearby.length&&<section className="box rd-unbound"><h2>本序列无法叠加 · {nearby.length} 份</h2>
             {nearby.map(m=><div key={m.path}><b>{short(m.path)}</b>
@@ -641,9 +632,13 @@
         <button disabled={busy} onClick={()=>pick(example)}>查看叠加</button>
       </div>
       const trial=d.cases.findIndex(r=>r.masks.some(m=>m.dicomTrial))
-      if(trial>=0)return <div className="rd-next">
-        <span>{d.filteredTotals.dicomReviewGroups} 组有 {d.filteredTotals.dicomReviewMasks} 份标注可试叠加。{d.filteredTotals.dicomDateReviewMasks?'仅限原序列查看，日期待核。':'请核实重复编号的含义。'}暂不计入配对。</span>
-        <button disabled={busy} onClick={()=>pick(trial)}>查看试叠加</button>
+      const layer=d.cases[trial]?.masks.find(m=>m.dicomTrial)
+      if(layer)return <div className="rd-next">
+        <span>{d.filteredTotals.dicomReviewGroups} 组有 {d.filteredTotals.dicomReviewMasks} 份标注可试叠加，不计入配对。
+          {!!d.filteredTotals.dicomDateReviewMasks&&<>{d.filteredTotals.dicomDateReviewMasks} 份日期待核。</>}
+          {!!d.filteredTotals.partialReviewMasks&&<>{d.filteredTotals.partialReviewMasks} 份序列不完整，其中 {d.filteredTotals.partialHiddenMasks} 份有前景层看不到。</>}
+          {!d.filteredTotals.dicomDateReviewMasks&&!d.filteredTotals.partialReviewMasks&&'请核实重复编号的含义。'}</span>
+        <button disabled={busy} onClick={()=>pick(trial,{id:d.cases[trial].id,path:layer.dicomTrial,mask:layer.path})}>查看试叠加</button>
       </div>
       const primary=d.cases.findIndex(r=>r.needsPrimary)
       if(primary>=0)return <div className="rd-next">
@@ -657,38 +652,6 @@
         row.images.some(unknownRole)?'文件用途待核，可在对话中说明哪些是标注。':concerns(row)[0]?.message
       return <div className="rd-next"><span>{reason}</span>
         <button disabled={busy} onClick={()=>pick(d.cases.indexOf(row))}>查看 {row.id}</button></div>
-    }
-    // Only the pane sees the literal prefixes. Count the active rows using
-    // the same grants as the viewer, without interpreting an ordinal as a class.
-    function NumberedMasks({rows}){
-      const byCode=new Map()
-      for(const r of rows){
-        const seen=new Set()
-        for(const m of r.masks){
-          if(!m.roiCode)continue
-          const code=m.roiCode.toUpperCase()
-          const x=byCode.get(code)||{groups:0,total:0,overlay:0,trial:0,blocked:new Map()}
-          if(!seen.has(code)){x.groups++;seen.add(code)}
-          x.total++
-          if(m.dicomTrial)x.trial++
-          else if(m.dicomImage)x.overlay++
-          else{
-            const reason=blockedLayerReason(r,m)
-            x.blocked.set(reason,(x.blocked.get(reason)||0)+1)
-          }
-          byCode.set(code,x)
-        }
-      }
-      if(!byCode.size)return null
-      return <details className="rd-ordinal">
-        <summary>当前清单 · 按标注编号看叠加情况</summary>
-        {[...byCode].map(([code,x])=><div key={code}>
-          <b>{code} · {x.groups} 组 · {x.total} 份</b>
-          <p>可叠加 {x.overlay} 份 · 试叠加 {x.trial} 份 · 暂不能叠加 {x.total-x.overlay-x.trial} 份</p>
-          {[...x.blocked].map(([reason,n])=><p key={reason}>{n} 份 · {reason}</p>)}
-        </div>)}
-        <p>按原 DICOM 序列统计。试叠加不计入实验配对。</p>
-      </details>
     }
     function Inventory({data:d,change,pick,busy,limit,more,inspectRemoved,download,tools}){
       const {mode,view}=tools
@@ -751,13 +714,15 @@
             {metrics.map(([v,n])=>
               <div key={n}><b>{v}</b><span>{n}</span></div>)}
           </div>
-          {!!t.dicomPreviewableGroups&&!!(t.zeroByteCases||t.dicomDateConflictGroups||t.dicomReviewMasks||t.roiCodeMasks)&&<div className="rd-access">
+          {!!(t.roiCodeMasks||t.dicomPreviewableGroups&&(t.zeroByteCases||t.dicomDateConflictGroups||t.dicomReviewMasks))&&<div className="rd-access">
             <b>可阅片 {t.dicomPreviewableGroups} 组 · {t.dicomPreviewableSeries} 套 DICOM</b>
             {!!t.dicomDateConflictGroups&&<p>{t.dicomDateConflictGroups} 组的同一检查号下有不同日期，分序列查看，不计入同次检查配对。</p>}
             {!!t.roiCodeMasks&&<p>按标注编号识别 {t.roiCodeMasks} 份{t.streamedMasks?'，其中 '+t.streamedMasks+' 份已分块检查':''}。</p>}
-            {!!t.roiCodeMasks&&<NumberedMasks rows={cases}/>}
+            {!!t.roiCodeMasks&&<NumberedMasks rows={cases} revision={d.revision} busy={busy} pick={pick}/>}
             <div className="rd-chips">
-              <button {...control('issue','dicom_preview')}>可阅片 {t.dicomPreviewableGroups} 组</button>
+              {!!t.dicomPreviewableGroups&&<button {...control('issue','dicom_preview')}>可阅片 {t.dicomPreviewableGroups} 组</button>}
+              {!!t.blockedRoiGroups&&<button {...control('issue','blocked_roi')}>有未叠加编号标注 {t.blockedRoiGroups} 组</button>}
+              {!!t.partialReviewGroups&&<button {...control('issue','dicom_partial_review')}>不完整序列试叠加 {t.partialReviewGroups} 组</button>}
               {!!t.dicomReviewGroups&&<button {...control('issue','dicom_review')}>可试叠加 {t.dicomReviewGroups} 组</button>}
             </div>
           </div>}

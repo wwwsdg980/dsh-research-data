@@ -87,7 +87,79 @@ def populate_named(root):
     named_mask(third / 'spleen_mask.nii.gz', third / 'organs_mask.nii.gz')
 
 
+def truncate_middle(folder):
+    path = folder / 'slice2.dcm'
+    path.write_bytes(path.read_bytes()[:-64])
+
+
+def sparse_series(folder):
+    """CT physical z = 0,1,3. A four-layer mask has its largest mark at missing z=2."""
+    last = folder / 'slice1.dcm'
+    plane = pydicom.dcmread(last)
+    plane.ImagePositionPatient[2] += float(plane.SpacingBetweenSlices)
+    plane.save_as(last, enforce_file_format=True)
+    path = next(folder.glob('*.nii.gz'))
+    obj = nib.load(path)
+    pixels = np.asarray(obj.dataobj).copy()
+    labels = pixels[:, :, [0, 1, 1, 2]]
+    labels[25:49, 18:34, 2] = 1
+    nib.save(nib.Nifti1Image(labels, obj.affine, obj.header), path)
+
+
+def many_labels(root):
+    """One NIfTI mask with measured values beyond the first page of the selector."""
+    case = root / 'P101'
+    case.mkdir(parents=True)
+    mask = np.zeros((48, 40, 3), dtype=np.uint16)
+    for i in range(120):
+        x, y = (i % 8) * 6, (i % 40 // 8) * 8
+        mask[x+1:x+5, y+2:y+6, i // 40] = i + 1
+    image = nib.Nifti1Image(np.arange(mask.size, dtype=np.int16).reshape(mask.shape), np.eye(4))
+    image.header.set_xyzt_units('mm')
+    nib.save(image, case / 'T2.nii.gz')
+    volume = nib.Nifti1Image(mask, np.eye(4))
+    volume.header.set_xyzt_units('mm')
+    table = (b'<CaretExtension><VolumeInformation><LabelTable>'
+             b'<Label Key="119">example_region</Label><Label Key="121">not_measured</Label>'
+             b'</LabelTable></VolumeInformation></CaretExtension>')
+    volume.header.extensions.append(nib.nifti1.Nifti1Extension(0, table))
+    nib.save(volume, case / 'T2_mask.nii.gz')
+
+
+def populate_partial(root):
+    first = add_series(root, 1)
+    add_peer(first)
+    # The missing payload is on the largest foreground plane. Another mask
+    # has no foreground at all outside it; the latter must stay ungranted.
+    truncate_middle(first)
+    _single_slice(first / 'H5_split_2_1_mask.nii.gz', first / 'H5_8_mask.nii.gz', 1)
+    # The whole file still has visible foreground. Value 6 on its own does not.
+    path = first / 'H5_split_2_1_mask.nii.gz'
+    original = nib.load(path)
+    pixels = np.asarray(original.dataobj).copy()
+    pixels[:, :, 1] *= 6
+    nib.save(nib.Nifti1Image(pixels, original.affine, original.header), path)
+    second = add_series(root, 2, 'H5_2_mask.nii.gz')
+    sparse_series(second)
+    # The same incomplete series can still cover *all* marks of a different ROI.
+    _single_slice(second / 'H5_2_mask.nii.gz', second / 'H5_4_mask.nii.gz', 1)
+    add_series(root, 3, 'H5_3_mask.nii.gz')
+
+
 if __name__ == '__main__':
+    if sys.argv[2] == 'many-labels':
+        many_labels(Path(sys.argv[1]))
+        sys.exit(0)
+    if sys.argv[2] == 'mask-only':
+        folder = Path(sys.argv[1]) / '1.2.840.100.5_Site' / '1.2.840.100.5.3'
+        folder.mkdir(parents=True)
+        mask = nib.Nifti1Image(np.ones((3, 3, 2), dtype=np.uint8), np.eye(4))
+        mask.header.set_xyzt_units('mm')
+        nib.save(mask, folder / 'H5_12_mask.nii.gz')
+        sys.exit(0)
+    if sys.argv[2] == 'partial':
+        populate_partial(Path(sys.argv[1]))
+        sys.exit(0)
     if sys.argv[2] == 'named':
         populate_named(Path(sys.argv[1]))
         sys.exit(0)

@@ -33,15 +33,15 @@ def _signature(path):
         raise ValueError("文件已变化，请重新扫描。") from None
 
 
-def _dicom_preview(root, image, mask, index, stack_key, dicom_key):
+def _dicom_preview(root, image, mask, index, stack_key, dicom_key, label_value):
     stack = recover_stack(root, image, stack_key)
     depth = stack.shape[2]
     if index is not None and (type(index) is not int or not 0 <= index < depth):
         raise ValueError("切片序号超出范围。")
-    layer, marks, issue = None, [], ""
+    layer, marks, issue, original = None, [], "", {}
     if mask:
         try:
-            index, layer, marks, issue = dicom_overlay(root, stack, image, mask, dicom_key, index)
+            index, layer, marks, issue, original = dicom_overlay(root, stack, image, mask, dicom_key, index, label_value)
         except ViewError:
             raise
         except Exception:
@@ -51,18 +51,21 @@ def _dicom_preview(root, image, mask, index, stack_key, dicom_key):
                     key=lambda i: abs(i - depth // 2))
     return {"png": _png(read_slice(root, stack, index)), "index": index, "depth": depth,
             "foreground": layer is not None, "overlay": _png(layer) if layer is not None else "",
-            "markedIndices": marks, "overlayIssue": issue, "unavailableIndices": stack.unavailable}
+            "markedIndices": marks, "overlayIssue": issue, "unavailableIndices": stack.unavailable, **original}
 
 
 def preview(root: Path, image: str, mask: str = "", index: int | None = None, review_offset=None,
-            layout=None, stack_key="", dicom_key=""):
+            layout=None, stack_key="", dicom_key="", label_value=None):
     """Index is the zero-based native third voxel axis, not anatomical orientation."""
     root = check_root(root)
+    if label_value is not None and (type(label_value) is not int or not 0 < label_value <= 65535
+                                    or not mask or review_offset is not None):
+        raise ValueError("请选择有效的非零标注标签。")
     if stack_key:
         if review_offset is not None:
             raise ValueError("DICOM 预览不允许手动偏移。")
-        return _dicom_preview(root, image, mask, index, stack_key, dicom_key)
-    return _nifti_preview(root, image, mask, index, review_offset, layout)
+        return _dicom_preview(root, image, mask, index, stack_key, dicom_key, label_value)
+    return _nifti_preview(root, image, mask, index, review_offset, layout, label_value=label_value)
 
 
 def review_preview(root, arg):
@@ -70,14 +73,14 @@ def review_preview(root, arg):
     image, mask = arg.get('image'), arg.get('mask')
     if (not isinstance(image, str) or not image or not isinstance(mask, str) or not mask
             or arg.get('reviewOffset') is not None or arg.get('reviewCrop') or arg.get('stackKey')
-            or arg.get('dicomKey') or 'choices' in arg):
+            or arg.get('dicomKey') or arg.get('labelValue') is not None or 'choices' in arg):
         raise ValueError("仅可预览指定的 NIfTI 候选影像和标注，不支持裁剪偏移。")
     with checked_review(root, arg, {mask: image}) as extra:
         return _nifti_preview(root, image, mask, arg.get('index'), None, arg.get('layout'),
                               extra=extra, candidate=True)
 
 
-def _nifti_preview(root, image, mask, index, review_offset, layout, *, extra=(), candidate=False):
+def _nifti_preview(root, image, mask, index, review_offset, layout, *, extra=(), candidate=False, label_value=None):
     base = member(root, image)
     rules = Layout(layout) if layout is not None else None
     (case, mod, is_mask, _), image_id = rules.describe(image, extra) if rules else (describe(image, extra), '')
@@ -93,7 +96,7 @@ def _nifti_preview(root, image, mask, index, review_offset, layout, *, extra=(),
     depth = vol.shape[2]
     if index is not None and (type(index) is not int or not 0 <= index < depth):
         raise ValueError("切片序号超出范围。")
-    overlay, issue = "", ""
+    overlay, issue, detail = "", "", {}
     if mask:
         other = member(root, mask)
         (mc, mm, flag, _), mask_id = rules.describe(mask, extra) if rules else (describe(mask, extra), '')
@@ -114,7 +117,8 @@ def _nifti_preview(root, image, mask, index, review_offset, layout, *, extra=(),
         mvol, labels = load_volume(other)
         if not image_role['roleConfirmed'] and (fingerprint := binary_fingerprint(data)) and fingerprint == binary_fingerprint(labels):
             raise ValueError("底图和标注的二值前景完全相同，请核实文件用途。")
-        overlay, index, issue = _mask_slice(vol, mvol, labels, index, review_offset, candidate)
+        overlay, index, issue = _mask_slice(vol, mvol, labels, index, review_offset, candidate,
+                                            label_value, detail)
         if _signature(member(root, mask)) != before:
             raise ValueError("标注已变化，请重新扫描。")
     if index is None:
@@ -125,13 +129,13 @@ def _nifti_preview(root, image, mask, index, review_offset, layout, *, extra=(),
     png = _png(gray.astype(np.uint8))
     if _signature(member(root, image)) != signature:
         raise ValueError("影像已变化，请重新扫描。")
-    result = {"png": png, "overlay": overlay, "index": index, "depth": depth}
+    result = {"png": png, "overlay": overlay, "index": index, "depth": depth, **detail}
     if issue:
         result["overlayIssue"] = issue
     return result
 
 
-def _mask_slice(vol, mvol, labels, index, review_offset, candidate):
+def _mask_slice(vol, mvol, labels, index, review_offset, candidate, label_value, detail):
     x, y, z = 0, 0, 0
     if review_offset is None:
         try:
@@ -146,16 +150,30 @@ def _mask_slice(vol, mvol, labels, index, review_offset, candidate):
         if verified is None or verified != review_offset:
             raise ValueError("无法验证标注的裁剪位置，请重新扫描。")
         x, y, z = verified
-    if not labels_of(labels):
+    values = labels_of(labels)
+    if not values:
         raise ValueError("标注无前景，无法叠加。")
+    if label_value is not None and label_value not in values:
+        raise ValueError("所选标签没有前景，请重新盘点。")
     if index is None:
-        counts = np.count_nonzero(labels, axis=(0, 1))
+        if label_value is None:
+            counts = np.count_nonzero(labels, axis=(0, 1))
+        else:
+            # Bound temporary comparisons to one plane; never allocate another
+            # label volume or infer a name from the selected numeric value.
+            counts = np.fromiter((np.count_nonzero(plane == label_value)
+                                  for plane in np.moveaxis(labels, 2, 0)), dtype=np.int64)
+        if len(values) > 1 and not candidate and review_offset is None and len(counts) <= 16384:
+            detail['markedIndices'] = np.flatnonzero(counts).tolist()
         best = np.flatnonzero(counts == counts.max())
         index = int(best[len(best) // 2]) + z
     # Only materialize a single plane. Never create a restored label volume.
     rgba = np.zeros((vol.shape[1], vol.shape[0], 4), dtype=np.uint8)
     if z <= index < z + mvol.shape[2]:
-        foreground = labels[:, :, index - z].T > 0
+        plane = labels[:, :, index - z].T
+        foreground = plane > 0 if label_value is None else plane == label_value
+        if len(values) > 1 and not candidate and review_offset is None:
+            detail['foreground'] = bool(np.any(foreground))
         patch = rgba[y:y + mvol.shape[1], x:x + mvol.shape[0]]
         patch[foreground] = [224, 149, 38, 255] if review_offset is not None else [34, 197, 173, 255]
     return _png(rgba), index, ""

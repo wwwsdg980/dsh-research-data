@@ -1,6 +1,6 @@
 {
   "name": "dsh-research-data",
-  "version": "0.7.2",
+  "version": "0.7.3",
   "description": "影像数据集盘点 · 通过 DSH 对话整理多中心科研影像，核对标注与病例标签，管理分割交接、动态研究队列和实验快照。",
   "private": true,
   "license": "MIT",

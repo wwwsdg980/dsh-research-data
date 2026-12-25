@@ -89,7 +89,12 @@ test('describing a batch binds only the live session and never scans or filters'
   const params=defs.get('describe_imaging_data').parameters
   assert.equal(params.type,'object')
   assert.equal(params.additionalProperties,false)
-  assert.deepEqual(Object.keys(params.properties),['exportCurrent','includeSimulation'])
+  assert.deepEqual(Object.keys(params.properties),['exportCurrent','roiCodes','includeSimulation'])
+  assert.equal(params.properties.roiCodes.items.type,'string')
+  assert.equal(params.properties.roiCodes.maxItems,24)
+  // A model cannot probe words that are absent from the current user turn.
+  await assert.rejects(describe({roiCodes:['H5']}),/本轮/)
+  await assert.rejects(describe({roiCodes:['H5'],exportCurrent:true}),/分开操作/)
   assert.equal(params.properties.exportCurrent.type,'boolean')
   assert.deepEqual(await describe(), stats)
   await describe({}, {...exec, agent:{session:{id:'session-b', header:{}}}})

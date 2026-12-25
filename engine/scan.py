@@ -277,6 +277,8 @@ def _series_rows(root, paths, problems, case, local_identity, rules, empty_folde
                 row["slices"] = [rel for rel, _ in stack.frames]
             row.update(previewable=True, stackKey=stack.key, shape=list(stack.shape),
                        spacing=list(stack.spacing), previewIssue=stack.issue, unavailableCount=len(stack.unavailable))
+            if stack.issue:
+                row["irregularSpacing"] = True
         except ViewError as exc:
             row["previewIssue"] = str(exc)
         except Exception:
@@ -293,6 +295,12 @@ def _series_rows(root, paths, problems, case, local_identity, rules, empty_folde
         row["usable"] = intact and not row.get("studyDateConflict")
         if intact and row.get("studyDateConflict"):
             row["isolatedPreview"] = True
+        # A readable stack may have known holes. This flag permits a stricter
+        # per-plane check, never a study link or an experiment image.
+        if (row["previewable"] and not row.get("unreadableMembers") and
+                not row.get("phaseConflict") and not row.get("seriesConflict") and
+                not case.get("identityConflict") and (row.get("unavailableCount") or row.get("irregularSpacing"))):
+            row["partialPreview"] = True
         if uid not in conflicts and (row["previewIssue"] or row.get("unavailableCount")):
             _issue(case, "invalid_dicom", row["previewIssue"] or "部分切片像素不完整，仅预览其余切片。", row["path"])
     # Keep the header identity local even when localIdentity is off. An explicit

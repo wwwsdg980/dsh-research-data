@@ -6,7 +6,7 @@ const blocked='本轮只允许影像插件处理数据。禁止使用终端、�
 // In an active session terse references and corrections have the same tools
 // as a full request. Unrelated conversations keep DSH's normal tool view.
 const domain=/影像|病例|模态|标注|患者|序列|分割|底图|病灶|期相|双期|动脉期|静脉期|瘤体|瘤周|二值|组学|深度学习|训练集|验证集|测试集|同次检查|随访|数据划分|辅助文件|间距|imaging-curation|dicom|dcm|nifti|mask|\.nii\b|\b(?:MRI|CT|T1C?|T2F?|FLAIR|HGG|LGG|ROI|ADC|DWI|T1CE|cases?)\b/i
-const context=/中心|院区|医院|核阅|审核|label|xlsx|主标注|检查更新|刷新来源|重扫|确认更新|确认应用|确认登记|取消变化|更新来源|导入结果|队列|快照|补交|新一批|登记|比较更新|应用更新|取消更新|应用变化|取消比较|保存|这批|这组|这份|数据集|清单|当前目录|课题|右栏|右侧|配对|标签|条件|字段|结局|分组|筛选|缺项|零字节|0\s*(?:字节|KB)|空文件|空目录|复核|底图|网格|叠加|候选|试算|排除|入组|导出|下载|导成|[一二三四五六七八九十\d]层|K\d+|CSV|outcome|第几组|几组|多少组|几例|多少例|还剩|剩下|刚才|上次|上一条|按这|照这|沿用|恢复全部|^全部[。！]?$/i
+const context=/中心|院区|医院|核阅|审核|label|xlsx|主标注|检查更新|刷新来源|重扫|确认更新|确认应用|确认登记|取消变化|更新来源|导入结果|队列|快照|补交|新一批|登记|比较更新|应用更新|取消更新|应用变化|取消比较|保存|这批|这组|这份|数据集|清单|当前目录|课题|右栏|右侧|配对|标签|条件|字段|结局|分组|筛选|缺项|零字节|0\s*(?:字节|KB)|空文件|空目录|复核|底图|网格|叠加|候选|试算|排除|入组|导出|下载|导成|[一二三四五六七八九十\d]层|K\d+|CSV|outcome|第几组|几组|多少组|几例|多少例|几份|多少份|还剩|剩下|刚才|上次|上一条|按这|照这|沿用|恢复全部|^全部[。！]?$/i
 const requestToInspect=/整理|梳理|盘点|清点|归组|归档|核对|检查|清查|汇总|统计|看看|看下|看一下|分析|展示|导入|打开|加载|列出|读取|查查|过一遍|有什么|有哪些|有多少|什么情况|inventory|organize/i
 const unrelated=/照片|发票|账单|财务|邮件|天气|笑话|问候|聊天记录|文档|源码|代码|脚本|音乐|视频|PDF|Word/i
 const skip=/(?:先别|不要|不用|不需要|暂不|禁止)(?:真的|帮我|实际|直接)?(?:整理|扫描|检查|读取|盘点|调用|打开)|只是想问怎么|如何使用/i
@@ -61,7 +61,7 @@ function scopeForReport(text) {
     /(?:保存(?:为|成|下|这批|当前|数据集|队列|条件)|另存为|存为|存成|帮我保存|请保存|建库|建档|创建|固定|冻结|套用|切换到|使用队列)(?!过|了|的)/.test(part))
   if(!change.test(text) && !apply.test(text) && !manage) {
     if(/用了哪些筛选|什么原因|为什么|是否已|已[经]?纳入/.test(text))return {...current,readOnly:true}
-    if(/多少|几个|几组|几例|有哪些|哪些|是什么|纳入|入选|入围|算上|算进|是否|用了什么|还剩|剩下几|[?？]/.test(text))
+    if(/多少|几个|几组|几例|几份|有哪些|哪些|是什么|纳入|入选|入围|算上|算进|是否|用了什么|还剩|剩下几|[?？]/.test(text))
       return {...current,readOnly:true,simulation:true}
   }
   return current
@@ -194,7 +194,7 @@ export function registerImagingTurns(ctx,catalog) {
     const guidance=['current','library','delivery'].includes(state.kind) ? skill.content.split('<!-- full-guide -->',1)[0] : skill.content
     const content=guidance+(state.simulation?
       '\n本轮只读。假设改变条件时必须用 simulate_imaging_data 试算，查询当前或上次试算用 describe_imaging_data。不能应用或导出。':
-      state.readOnly?'\n本轮仅查询已有清单，调用 describe_imaging_data({})。禁止改变条件、重新盘点或请求导出。':'')
+      state.readOnly?'\n本轮仅查询已有清单，调用 describe_imaging_data。禁止改变条件、重新盘点或请求导出。':'')
     return {...decision,messages:[...decision.messages,instructions(content,state.kind)]}
   })
   function denial(exec) {

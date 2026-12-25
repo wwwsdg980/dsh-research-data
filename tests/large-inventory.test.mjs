@@ -138,7 +138,20 @@ test('reopening a dataset preserves verified names and isolates conflicting date
   assert.equal(conflict.masks.filter(m=>m.dicomTrial).length,7)
   assert.ok(conflict.images.every(i=>!i.usable&&i.previewable))
   assert.equal(stable.masks[0].annotationName,'H5_9')
-  assert.ok(multi.masks.some(m=>m.labelNames?.length===2))
+  const organ=multi.masks.find(m=>m.labelNames?.length===2)
+  assert.ok(organ?.dicomImage)
+  const args={sessionId:other,token:reopened.token,image:organ.dicomImage,mask:organ.path}
+  const liver=await rpc('Preview',{...args,labelValue:6})
+  const spleen=await rpc('Preview',{...args,labelValue:1})
+  assert.deepEqual([liver.index,liver.markedIndices,spleen.index,spleen.markedIndices],[0,[0],1,[1,2]])
+  assert.ok(liver.overlay && spleen.overlay && liver.overlay!==spleen.overlay)
+  for(const labelValue of [0,12,'6',true,65536])await assert.rejects(rpc('Preview',{...args,labelValue}),/非零标签/)
+  await assert.rejects(rpc('Preview',{...args,labelValue:6,sessionId}))
+  await assert.rejects(rpc('Preview',{...args,labelValue:6,reviewCrop:true}))
+  await assert.rejects(rpc('Preview',{...args,labelValue:6,mask:''}))
+  const after=await rpc('Report',{sessionId:other})
+  assert.equal(after.revision,reopened.revision)
+  assert.deepEqual(after.cases[2].masks,multi.masks)
   const shifted=conflict.masks.find(m=>m.annotationName==='Q7_10')
   assert.ok(shifted.dicomFolderHint&&!shifted.dicomImage&&!shifted.dicomTrial)
   await assert.rejects(rpc('Preview',{sessionId:other,token:reopened.token,mask:shifted.path,image:shifted.dicomFolderHint}))
@@ -188,4 +201,115 @@ test('ROI prefixes require the user to identify that exact code, even when other
   const report=await rpc('Report')
   assert.equal(report.cases[0].masks.filter(m=>m.dicomTrial).length,7)
   assert.doesNotMatch(JSON.stringify(answer),privateNames)
+  turn.text='Q7、h5、V6 各有多少份可叠加？'
+  turn.readOnly=true
+  const query=(...roiCodes)=>tool('describe',{roiCodes})
+  const grouped=await query('q7','H5','V6')
+  assert.deepEqual(grouped.roiCodeCounts,[
+    {position:1,confirmed:true,groups:1,masks:2,overlay:0,trial:1,partial:0,hidden:0,blocked:1},
+    {position:2,confirmed:true,groups:2,masks:7,overlay:1,trial:6,partial:0,hidden:0,blocked:0},
+    {position:3,confirmed:false,groups:0,masks:0,overlay:0,trial:0,partial:0,hidden:0,blocked:0}
+  ])
+  assert.doesNotMatch(JSON.stringify(grouped.roiCodeCounts),/H5|Q7|V6|SYNTHETIC|\.nii/i)
+  assert.equal((await tool('describe')).roiCodeCounts,undefined)
+  for(const args of [[],['H5','h5'],['H5_1'],['V7'],[{}],['H5','Q7','T2']])
+    await assert.rejects(query(...args),/编号前缀/)
+  turn.text='H50 有多少份？'
+  await assert.rejects(query('H5'),/编号前缀/)
+  turn.text='H5 有多少份？'
+  turn.target='H5'
+  await assert.rejects(query('H5'),/编号前缀/)
+  assert.equal((await rpc('Report')).revision,report.revision)
+})
+
+test('legacy views can select measured values only on an already authorized file and visible row',()=>{
+  const image='P102/T2.nii.gz', mask='P102/T2_mask.nii.gz'
+  const row={id:'P102',masks:[{path:mask,labels:[2,19],labelNames:[{value:6,name:'unused'}]}]}
+  const request={image,mask,labelValue:19}
+  const legacy={rows:[row],previews:new Map([[image,{id:row.id,masks:new Map([[mask,{}]])}]])}
+  assert.equal(previewRequest(legacy,request).labelValue,19)
+  assert.throws(()=>previewRequest(legacy,{...request,labelValue:6}),/非零标签/)
+  assert.throws(()=>previewRequest({...legacy,rows:[]},request))
+  assert.throws(()=>previewRequest(legacy,{...request,mask:'P102/unknown.nii.gz'}))
+  assert.throws(()=>previewRequest(legacy,{...request,reviewCrop:true}))
+})
+
+test('incomplete stacks require a bounded original-plane grant and confirmed role',()=>{
+  const image={path:'a/series/a.dcm',format:'DICOM',usable:false,previewable:true,stackKey:digest,
+    partialPreview:true,unavailableCount:1,shape:[64,48,3]}
+  const mask={path:'a/series/H5_1_mask.nii.gz',roiCode:'H5',nameSource:'roi_code',state:'unmatched',
+    dicomTrial:image.path,dicomFolderHint:image.path,dicomKey:digest,shape:[64,48,3],
+    partialReview:{visible:2,total:3},labels:[1],nonzero:120}
+  const grant=(m={},i={})=>preparePreviews({cases:[{id:'a',images:[{...image,...i}],masks:[{...mask,...m}],issues:[]}]})
+  const request={image:image.path,mask:mask.path}
+  assert.equal(previewRequest(grant(),request).dicomKey,digest)
+  for(const [m,i] of [[{state:'empty'}],[{nonzero:0}],[{labels:[]}],[{studyKey:'bad'}],[{dicomImage:image.path}],
+    [{nameSource:'filename'}],[{phaseConflict:true}],[{state:'limit'}],[{roiCode:''}],[{partialReview:null}],[{partialReview:{visible:0,total:1}}],
+    [{partialReview:{visible:2,total:1}}],[{partialReview:{visible:3,total:3}}],[{partialReview:{visible:1,total:4}}],
+    [{},{unreadableMembers:1}],[{},{usable:true}],[{},{partialPreview:false}],[{},{phaseConflict:true}],
+    [{},{studyDateConflict:true}],[{},{unavailableCount:0}],[{},{seriesConflict:true}]]){
+    const blocked=grant(m,i)
+    const layer=blocked.data.cases[0].masks[0]
+    assert.ok(!layer.dicomTrial&&!layer.dicomImage&&!layer.partialReview)
+    assert.throws(()=>previewRequest(blocked,request))
+  }
+})
+
+test('partial layers stay local through filters, save, reopen, segmentation and freeze',async t=>{
+  const {root,c,rpc,tool,defs}=fixture(t)
+  execFileSync(process.env.DSH_RESEARCH_PYTHON||'python',['-B',fileURLToPath(new URL('./dsh_large_fixture.py',import.meta.url)),root,'partial'])
+  const {layoutId}=await c.probe({sessionId,root})
+  const roleRules=['H5','Q7'].map(word=>({word,role:'roi_code'}))
+  const initial=await c.organize({sessionId,plan:{layoutId,caseLevel:1,labelLevel:0,roleRules}})
+  const counts=r=>[r.roiCodeMasks,r.dicomReviewMasks,r.dicomDateReviewMasks,r.partialReviewMasks,
+    r.partialReviewGroups,r.blockedRoiMasks,r.blockedRoiGroups,r.confirmedPairGroups,r.usableImageGroups]
+  assert.deepEqual(counts(initial),[6,4,2,3,2,1,1,1,1])
+  const agent=await tool('describe')
+  assert.deepEqual(counts(agent),counts(initial))
+  assert.deepEqual([agent.partialHiddenMasks,agent.partialVisibleLayers,agent.partialMarkedLayers],[2,6,8])
+  assert.doesNotMatch(JSON.stringify(agent),privateNames)
+  assert.doesNotMatch(defs.get('describe_imaging_data').output.render({},agent)[0].text,privateNames)
+  const simulated=await tool('simulate',{issue:'blocked_roi',action:'replace'})
+  assert.equal(simulated.shown,1)
+  assert.equal(simulated.partialVisibleLayers,2)
+  assert.deepEqual(counts(await tool('describe')),counts(initial))
+  assert.equal((await rpc('Report')).cases.length,3)
+  const name='原层核对'
+  await c.manage({action:'save',sessionId,name})
+  const other='reopen-partial'
+  const manage=(action,p={})=>c.manage({sessionId:other,action,...p})
+  await manage('open',{name})
+  const state=await rpc('Report',{sessionId:other})
+  const first=state.cases[0]
+  const hidden=first.masks.find(m=>m.annotationName==='H5_8')
+  const trial=first.masks.find(m=>m.partialReview)
+  assert.equal(trial.partialReview.visible,2)
+  assert.ok(!trial.dicomImage&&!trial.dicomKey&&!trial.studyKey)
+  assert.ok(!validPair(first,first.images[0],trial))
+  const req={token:state.token,image:trial.dicomTrial,mask:trial.path}
+  await assert.rejects(rpc('Preview',req))
+  await assert.rejects(rpc('Preview',{...req,sessionId:other,mask:hidden.path}))
+  await assert.rejects(rpc('Preview',{...req,sessionId:other,image:first.images[1].path}))
+  const frame=await rpc('Preview',{...req,sessionId:other})
+  assert.deepEqual(frame.markedIndices,[0,2])
+  assert.deepEqual(frame.unavailableIndices,[1])
+  assert.ok(frame.overlay&&frame.png)
+  const plan=await manage('prepareSegmentation',{sequence:'CT'})
+  assert.deepEqual([plan.segmentationReady,plan.segmentationUnavailable,plan.segmentationExisting],[0,2,1])
+  for(const [issue,n] of [['blocked_roi',1],['dicom_partial_review',2],['dicom_review',2],['verified_pair',1]]){
+    const summary=await tool('filter',{issue,action:'replace'})
+    const report=await rpc('Report')
+    assert.equal(summary.shown,n)
+    assert.deepEqual(counts(summary),counts(report.filteredTotals))
+    assert.deepEqual(counts(await tool('describe')),counts(report.filteredTotals))
+    assert.doesNotMatch(JSON.stringify(summary),privateNames)
+  }
+  assert.equal(c.filter({sessionId:other,action:'replace',filter:{issue:'dicom_partial_review'}}).shown,2)
+  await assert.rejects(manage('freeze',{name:'不能用于实验'}))
+  assert.equal(c.filter({sessionId:other,action:'replace',filter:{issue:'verified_pair'}}).shown,1)
+  await manage('freeze',{name:'完整序列'})
+  const snapshot=await manage('snapshot',{name:'完整序列'})
+  assert.equal(snapshot.cases.length,1)
+  assert.equal(snapshot.cases[0].images[0].masks[0].annotationName,'H5_3')
+  assert.doesNotMatch(JSON.stringify(snapshot.files),/H5_split|Q7_9|H5_2|H5_8/)
 })

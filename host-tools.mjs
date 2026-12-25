@@ -15,7 +15,7 @@ const demo = fileURLToPath(new URL('./demo-data', import.meta.url))
 const issues = ['reviewed','unreviewed','needs_primary','manual_label','clinical_changed','label_conflict','missing_modality', 'missing_mask', 'absent_case', 'extra_case', 'no_mask',
   'empty_mask', 'invalid_mask', 'invalid_image', 'invalid_dicom', 'zero_byte', 'zero_only', 'partial_zero', 'volume_limit', 'grid_mismatch',
   'unmatched_mask', 'ambiguous_mask', 'multiple_images', 'multiple_masks',
-  'unknown_modality', 'unclassified', 'dicom_inventory', 'dicom_overlay', 'dicom_candidate', 'dicom_review', 'dicom_preview', 'dicom_date_conflict', 'missing_label', 'has_label', 'has_mask',
+  'unknown_modality', 'unclassified', 'dicom_inventory', 'dicom_overlay', 'dicom_candidate', 'dicom_review', 'blocked_roi', 'dicom_partial_review', 'dicom_preview', 'dicom_date_conflict', 'missing_label', 'has_label', 'has_mask',
   'complete_modalities','mask_foreground','usable_mask','missing_observed','duplicate_source_id','crop_candidate',
   'has_directory_label','missing_directory_label','mask_candidate','unknown_role','identity_conflict','sidecar','split_overlap','unmatched_table',
   'usable_image','verified_pair','repeated_patient','pending_study']
@@ -158,7 +158,7 @@ const filterParams = {
     description:'要求已核对病例表中的各字段有填写值，例如 ["结局"] 或 ["outcome"]。按值比较用 labelEquals。'},
   status: {type:'string', enum:statuses, description:'全部、未见异常、有缺项、待复核对应 all、pass、miss、review。'},
   folderGroup: {type:'string', enum:folderGroups, description:'按上级目录来源筛选，可叠加其他条件。不能据此判定病理分级。'},
-  issue: {type:'string', enum:issues, description:'zero_byte 含零字节文件，zero_only 全为空，partial_zero 只查部分为空的组，usable_image 有核对通过的底图。empty_mask 标注无前景，invalid_dicom 序列头异常，dicom_inventory 有可清点的 DICOM 序列，dicom_overlay 有几何匹配的 DICOM 和 Mask，dicom_preview 可阅片，dicom_date_conflict 检查日期冲突，dicom_review 编号或日期待核、可试叠加但不计入配对。has_mask 有标注，no_mask 有影像但无任何标注，missing_mask 缺指定标注，absent_case 名单中整例未收。has_label 和 missing_label 优先查病例表，未指定表格列时查目录标签。has_directory_label、missing_directory_label 专查目录标签。'},
+  issue: {type:'string', enum:issues, description:'zero_byte 含零字节文件，zero_only 全为空，partial_zero 只查部分为空的组，usable_image 有核对通过的底图。empty_mask 标注无前景，invalid_dicom 序列头异常，dicom_inventory 有可清点的 DICOM 序列，dicom_overlay 有几何匹配的 DICOM 和 Mask，dicom_preview 可阅片，dicom_date_conflict 检查日期冲突，dicom_review 能试叠加但不计入配对，dicom_partial_review 其中序列不完整、仅可核对可读原层，blocked_roi 存在无法叠加的已识别编号标注。has_mask 有标注，no_mask 有影像但无任何标注，missing_mask 缺指定标注，absent_case 名单中整例未收。has_label 和 missing_label 优先查病例表，未指定表格列时查目录标签。has_directory_label、missing_directory_label 专查目录标签。'},
   modality: {type:'string', enum:modalities, description:'筛选缺少该必需序列的病例，仅与 missing_modality 搭配。'},
   query: {type:'string', description:'用户已明确给出的研究编号或编号片段。'},
   refine: {type:'boolean', description:'兼容旧调用，true 追加，false 从整批替换。优先使用 action。'}
@@ -185,6 +185,12 @@ function validateArgs(args, params) {
     }
     if (['phaseRules','roleRules','aliases','maskCodes'].includes(key)) {
       check(Array.isArray(value)&&value.length<=24,'词码列表无效。')
+      continue
+    }
+    if (key==='roiCodes') {
+      check(Array.isArray(value) && value.length>0 && value.length<=24 &&
+        value.every(v=>typeof v==='string' && /^[a-z]\d{1,2}$/i.test(v)) &&
+        new Set(value.map(v=>v.toUpperCase())).size===value.length,'请只提供本轮提到的标注编号前缀，不要重复。')
       continue
     }
     if (key==='fields') {
@@ -309,6 +315,8 @@ const optionalCounts = [...clinicalFields,...datasetFields,...researchFields,...
   'dicomSeries','dicomFiles','dicomCases','emptyDicom','emptyNifti','zeroByteCases','zeroOnlyCases','invalidDicom','invalidDicomCases',
   'dicomPreviewableSeries','dicomOverlayMasks','dicomOverlayCases','overLimitMasks','overLimitImages','overLimitCases',
   'dicomCandidateOverlays','dicomCandidateGroups','dicomReviewMasks','dicomReviewGroups','dicomDateReviewMasks',
+  'blockedRoiMasks','blockedRoiGroups','partialReviewMasks','partialReviewGroups',
+  'partialMarkedLayers','partialVisibleLayers','partialHiddenMasks',
   'dicomPreviewableGroups','dicomDateConflictGroups','roiCodeMasks','streamedMasks',
   'masks', 'maskCases', 'usableMaskCases', 'labelCases', 'inventoryGroups', 'imageErrors',
   'tableMatched','tableUnmatched','tableFilled','tableBlank','tableConflicts','pendingLevel','branchesPerCase',
@@ -353,7 +361,10 @@ const schema = {
 }
 const simulationSchema={...schema,required:[...counts,'steps','simulation','currentShown'],
   properties:{...schema.properties,simulation:{type:'boolean',enum:[true]},currentShown:{type:'integer'}}}
-const describeSchema={...schema,properties:{...schema.properties,pendingSimulation:{oneOf:[{type:'null'},
+const roiFields=['position','groups','masks','overlay','trial','partial','hidden','blocked']
+const describeSchema={...schema,properties:{...schema.properties,
+  roiCodeCounts:records({...countFields(roiFields),confirmed:{type:'boolean'}}),
+  pendingSimulation:{oneOf:[{type:'null'},
   {type:'object',additionalProperties:false,required:['shown','steps'],
     properties:{shown:{type:'integer'},steps:schema.properties.steps}}]}}}
 function count(value) {
@@ -367,13 +378,25 @@ function countMap(source, allowed, read = count) {
 }
 // The canonical tool value can also reach programmatic callers. Whitelist
 // aggregate fields here, before rendering, not just in the chat display.
-function summary(result,{simulation=false,includeSimulation=false}={}) {
+function summary(result,{simulation=false,includeSimulation=false,prefixCount=0}={}) {
   const output = Object.fromEntries(counts.map(k => [k, count(result[k])]))
   for (const key of optionalCounts) {
     if (Object.hasOwn(result, key)) output[key] = count(result[key])
   }
   for (const key of ['hasManifest', 'hasRequirements', 'hasDirectoryLabels','exportRequested','reviewReset','canUndoCorrection']) {
     if (typeof result[key] === 'boolean') output[key] = result[key]
+  }
+  if(prefixCount){
+    const fail='编号标注统计不可用，请在右栏核对。'
+    check(Array.isArray(result.roiCodeCounts) && result.roiCodeCounts.length===prefixCount,fail)
+    output.roiCodeCounts=result.roiCodeCounts.map((item,i)=>{
+      const r=countMap(item,roiFields)
+      check(Object.keys(r).length===roiFields.length && r.position===i+1 && typeof item.confirmed==='boolean' &&
+        r.groups<=output.shown && r.groups<=r.masks && !!r.groups===!!r.masks && (item.confirmed||!r.masks) &&
+        r.hidden<=r.partial && r.partial<=r.trial && r.overlay+r.trial+r.blocked===r.masks,fail)
+      return {...r,confirmed:item.confirmed}
+    })
+    check(output.roiCodeCounts.reduce((n,r)=>n+r.masks,0)<=output.roiCodeMasks,fail)
   }
   if(result.imagingTypeCounts)output.imagingTypeCounts=countMap(result.imagingTypeCounts,imagingTypes)
   if(result.centerCounts){
@@ -481,7 +504,7 @@ const meaning = 'total 和 files 是整批组数和文件数，shown 是当前�
   'dicomPatients 是可区分的患者编号数，dicomStudies 是已核实的检查数，均非目录数。mixedCandidateGroups、niftiOnlyCandidateGroups、dicomOnlyCandidateGroups 按扩展名，mixedGroups、niftiOnlyGroups、dicomOnlyGroups 剔除辅助文件后统计。sidecarOnlyGroups 是只有辅助文件的组数，phaseConflicts 是期相线索冲突组数。' +
   'niftiHeaders 为头可读份数，readableNifti 为读取通过份数，均含标注和疑似标注。maskCandidates 是尚未确认用途的文件，不计入 images 和 masks，candidateNamed 和 candidateBinary 是其中按名称和二值内容提示的重叠计数。' +
   'confirmedRoleMasks 是当前清单已逐份人工确认用途的标注数。已保存的数据集可在右栏选中对应试叠加层，查看位置后由用户点「确认这份是标注」。仍需根据 confirmedPairGroups 判断配对。' +
-  'dicomCandidateOverlays 和 dicomCandidateGroups 为可在右栏随对应 DICOM 试叠加的疑似标注份数和组数（筛选 dicom_candidate）。标注文件为 NIfTI，DICOM 是底图格式。dicomReviewMasks 和 dicomReviewGroups 表示空间核对通过、可试叠加但不计入配对的份数和组数（dicom_review），其中 dicomDateReviewMasks 份有跨序列日期冲突。roiCodeMasks 是按用户说明识别编号的标注数，streamedMasks 已分块核验，不再计为超限。needsPrimaryGroups 大于零则提示从已有标注选主 ROI。' +
+  'dicomCandidateOverlays 和 dicomCandidateGroups 为可在右栏随对应 DICOM 试叠加的疑似标注份数和组数（筛选 dicom_candidate）。标注文件为 NIfTI，DICOM 是底图格式。dicomReviewMasks 和 dicomReviewGroups 表示空间核对通过、可试叠加但不计入配对的份数和组数（dicom_review），其中 dicomDateReviewMasks 份有跨序列日期冲突，partialReviewMasks 份限可读原层核对（dicom_partial_review），两者可能重合。partialHiddenMasks 是后者中有前景层未显示的份数，partialVisibleLayers / partialMarkedLayers 是按份累计可见和全部标注前景层。blockedRoiMasks 和 blockedRoiGroups 为暂不能叠加的编号标注份数和所涉组数（blocked_roi），可在右栏点原因看明细。roiCodeMasks 是按用户说明识别编号的标注数，streamedMasks 已分块核验，不再计为超限。needsPrimaryGroups 大于零则提示从已有标注选主 ROI。' +
   '候选分类仅按 candidateKinds 报份数，已排除辅助文件，每份只计一次。探查阶段的词数和模板数含辅助文件，不可用作分类结果。' +
   'usableImageGroups 有用途明确并通过检查的底图，DICOM 能预览不代表可入选。unknownRoles 为其他用途未明文件。confirmedPairGroups 至少一份非空且空间核对通过。dualPhaseStudies 是同次检查动静脉期均有底图的检查数，dualPhaseGroups 是涉及组数，pairedPhaseGroups 还需同次分别配对。pendingStudyGroups 不能确认同次，separateStudyGroups 分属不同检查。' +
   'splitOverlapGroups 是训练验证测试间编号重叠风险组数，splitUnknown 表示未定划分，repeatedPatientGroups 是同一患者编号跨组的组数。distinctShapes、distinctSpacings 按可用底图统计不同尺寸、间距数量。不能宣称已能训练或提取组学。' +
@@ -531,10 +554,12 @@ function renderSummary(value) {
     value={整批中心目录核对:{与根表中心列和完整编号吻合的组数:value.centerEvidenceGroups,
       涉及中心数:value.centerEvidenceSites},...value}
   }
-  if(value.needsPrimaryGroups || value.dicomCandidateOverlays || value.dicomOverlayMasks || value.dicomReviewMasks) {
+  if(value.needsPrimaryGroups || value.dicomCandidateOverlays || value.dicomOverlayMasks || value.dicomReviewMasks || value.blockedRoiMasks) {
     value={当前标注核对:{待选主ROI组数:value.needsPrimaryGroups,已知NIfTI标注份数:value.masks,
       叠在DICOM底图的NIfTI标注份数:value.dicomOverlayMasks,DICOM底图上用途待确认的NIfTI试叠加份数:value.dicomCandidateOverlays,
       可在原序列试叠加但未计配对的份数:value.dicomReviewMasks,其中检查日期冲突份数:value.dicomDateReviewMasks,
+      其中序列不完整份数:value.partialReviewMasks,其中仍有前景层不可见份数:value.partialHiddenMasks,
+      暂不能叠加的编号标注份数:value.blockedRoiMasks,
       用户已明确编号含义的标注份数:value.roiCodeMasks,已有明确配对组数:value.confirmedPairGroups},...value}
   }
   if(value.clinicalTables && Number.isSafeInteger(value.sourceRows)) {
@@ -610,7 +635,8 @@ export function registerTools(ctx, manager, turns) {
           exec.signal.throwIfAborted()
           if(turn && profile)turn.layoutId=result.layoutId
           if(turn && (name==='organize_imaging_data'||name==='inspect_imaging_data'))turn.published=true
-          const response=profile ? publicProfile(result) : summary(result,{simulation,includeSimulation:args.includeSimulation})
+          const response=profile ? publicProfile(result) : summary(result,{simulation,includeSimulation:args.includeSimulation,
+            prefixCount:name==='describe_imaging_data'?args.roiCodes?.length:0})
           if(turn && name==='filter_imaging_data')turn.appliedSimulation=args.applySimulation===true
           return response
         } catch (err) {
@@ -652,8 +678,17 @@ export function registerTools(ctx, manager, turns) {
     '若追问上次试算，可传 includeSimulation=true。pendingSimulation 为最近未应用的试算，null 表示没有可用试算。外层始终是实际清单。' +
     '仅在用户明确要求导出当前结果时传 exportCurrent=true。exportRequested=true 表示已请求本机右栏下载 CSV，请用户查看下载提示。若未下载可在右栏点「导出当前」。不能宣称文件已保存。明细仅在本机查看。',
     {exportCurrent:{type:'boolean',description:'仅用户明确要求时，在右栏请求下载当前候选清单。无路径参数。'},
+      roiCodes:{type:'array',minItems:1,maxItems:24,items:{type:'string'},
+        description:'按本轮用户提到的标注编号前缀分别查询当前清单。roiCodeCounts 按参数顺序从 1 编号，confirmed=false 表示尚未确认含义，不能报成零份。groups 是组数，masks 是份数，overlay 可叠加，trial 试叠加，blocked 暂不能叠加。partial 是 trial 中序列不完整的份数，hidden 是 partial 中仍有前景层不可见的份数。'},
       includeSimulation:{type:'boolean',description:'另附本会话最近一次试算数量和步骤，不能和导出同时使用。'}},
-    (args,exec,sessionId)=>{
+    (args,exec,sessionId,turn)=>{
+      if(args.roiCodes){
+        check(!args.exportCurrent,'按标注编号查询不会筛选或导出，请分开操作。')
+        const words=new Set(turn?.text?.replace(turn.target??'',' ').normalize('NFKC').toUpperCase().match(/[A-Z0-9]+/g))
+        const roiCodes=args.roiCodes.map(s=>s.toUpperCase())
+        check(roiCodes.every(code=>words.has(code)),'请只统计用户本轮明确提到的标注编号前缀。')
+        return manager.describe({sessionId,signal:exec.signal,roiCodes,includeSimulation:args.includeSimulation})
+      }
       check(!args.exportCurrent||!args.includeSimulation,'试算不能直接导出，请先确认并应用后再导出。')
       return args.exportCurrent
         ? manager.requestExport({sessionId,signal:exec.signal})

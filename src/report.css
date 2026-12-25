@@ -189,3 +189,25 @@
 .rd-report .rd-ordinal summary{cursor:pointer;color:#006c5f;font-weight:600}
 .rd-report .rd-ordinal>div{padding:5px 0;border-bottom:1px solid #cde7e2;font-variant-numeric:tabular-nums}
 .rd-report .rd-ordinal>p{margin-top:5px}
+
+.rd-report .rd-ordinal button:is(.rd-count-link,.rd-block-reason){background:transparent;border:0;height:auto;padding:2px 0;font-size:inherit;color:var(--teal)}
+.rd-report .rd-ordinal button.rd-count-link{display:inline;text-decoration:underline;text-underline-offset:3px}
+.rd-report .rd-ordinal button.rd-block-reason{display:flex;justify-content:space-between;width:100%;white-space:normal;text-align:left;color:var(--amber);gap:6px}
+.rd-report .rd-ordinal button:is(.rd-count-link,.rd-block-reason)[aria-pressed=true]{font-weight:700}
+.rd-report .rd-layer-matches{background:white;border:1px solid var(--bd);border-radius:8px;padding:6px;margin:5px 0}
+.rd-report .rd-layer-tools{display:flex;align-items:center;gap:9px;font-variant-numeric:tabular-nums}
+.rd-report .rd-layer-tools input[type=search]{min-width:0;flex:1;height:29px;font-size:12px}
+.rd-report .rd-layer-hits{max-height:216px;overflow:auto;overscroll-behavior:contain;margin-top:5px}
+.rd-report .rd-layer-hits button.rd-layer-hit{width:100%;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr) 14px;align-items:center;gap:6px;height:auto;border:none;border-top:1px solid var(--bd);border-radius:0;text-align:left;padding:6px 3px;font-size:12px;overflow-wrap:anywhere;white-space:normal}
+.rd-report .rd-layer-hit small{display:block;white-space:normal;color:var(--muted);font-size:11px}
+.rd-report .rd-layer-hit b{color:var(--teal)}
+.rd-report .rd-blocked-layer p{margin:3px 0}
+.rd-report .rd-layer-jump{display:flex;align-items:center;gap:6px;margin:6px 0;font-size:12px;font-variant-numeric:tabular-nums}
+.rd-report .rd-layer-jump button{min-width:0;height:29px;font-size:12px;padding:0 6px;gap:2px}
+.rd-report .rd-layer-jump span{display:flex;align-items:center;justify-content:center;gap:6px;flex:1;min-width:0}
+.rd-report .rd-layer-jump b{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.rd-report .rd-layer-jump small{white-space:nowrap;color:var(--muted)}
+
+.rd-report .rd-voxel-labels{display:grid;gap:4px;margin:5px 0 8px;min-width:0;font-size:12px}
+.rd-report .rd-voxel-labels label{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:10px}
+.rd-report .rd-voxel-labels :is(input[type=search],select){height:30px;width:100%;min-width:0;font-size:12px;text-overflow:ellipsis}

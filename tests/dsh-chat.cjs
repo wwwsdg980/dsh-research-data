@@ -287,6 +287,11 @@ async function go(){
       console.log('Turn',firstRequest.filter(Boolean).length,turns[i]===layout?'probe_imaging_layout → organize_imaging_data':name,summary.shown,'/',summary.total)
       return summary
     }
+    if(process.argv.includes('--partial')){
+      await require('./dsh-partial.cjs')({page,ask,turns,firstRequest,run,workspace,downloadCsv,hashFiles})
+      assert.deepEqual(hashFiles(),original)
+      return
+    }
     if(process.argv.includes('--named')){
       await require('./dsh-named.cjs')({page,ask,turns,firstRequest,run,workspace,downloadCsv,hashFiles})
       assert.deepEqual(hashFiles(),original)

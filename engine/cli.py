@@ -309,7 +309,8 @@ def run(arg, progress=None):
     if arg['op'] == 'preview':
         return preview(root, arg['image'], arg.get('mask') or '', arg.get('index'),
                        arg.get('reviewOffset'), layout=arg.get('layout'),
-                       stack_key=arg.get('stackKey'), dicom_key=arg.get('dicomKey'))
+                       stack_key=arg.get('stackKey'), dicom_key=arg.get('dicomKey'),
+                       label_value=arg.get('labelValue'))
     if arg.get('recordEvidence') is True and arg.get('localIdentity') is True:
         from dataset_scan import local_scan
         return local_scan(root, arg, progress)
